@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from plugin.sdk.plugin import (
     Err,
     NekoPluginBase,
@@ -15,17 +17,19 @@ from plugin.sdk.plugin import (
     ui,
 )
 
+from .advisor import TOOL_PARAMETERS as ADVISOR_PARAMETERS
 from .coach import MatchCoach
 from .companion import CompanionSession
 from .desktop_input import GameInputMonitor
 from .equipment import REQUEST_SCHEMA as EQUIPMENT_REQUEST_SCHEMA
-from .game_chat import CHAT_MODE_PARAMETER
+from .game_chat import CHAT_GAME_PARAMETER, CHAT_MODE_PARAMETER
+from .game_profiles import JCC_GAME
 from .invitation import INVITE_ACTION, INVITE_DECISIONS, answer_launch_invitation
 from .observation import BoardObservation
 from .personas import PERSONA_PARAMETER
 from .reactions import OUTCOME_PARAMETER
 from .reference_queries import ReferenceQueries
-from .tactics import LINEUP_MODES, TacticsPanel
+from .tactics import LINEUP_MODES, SEARCH_CATEGORIES, TacticsPanel
 from .tool_registration import register_tools
 
 PANEL_ACTIONS = ("start", "look", "watch", "quiet", "stop", "new_match", "resume_match", "restore_mouse", "pass_mouse")
@@ -64,7 +68,24 @@ class YuiJccCompanion(NekoPluginBase):
 
     @timer_interval(id="detect_game_chat", seconds=2)
     async def detect_game_chat(self, **_):
-        await self.session.game_chat.refresh(self.session.role)
+        transition = await self.session.game_chat.refresh(self.session.role)
+        if transition is None:
+            return
+        if transition.entered(JCC_GAME):
+            # Keep a reference so the warm-up is not collected before it finishes.
+            self._warmup = asyncio.ensure_future(self.references.warm())
+        if transition.left(JCC_GAME) and (notice := self.session.pause_for_game_exit()):
+            try:
+                self.push_message(
+                    source=self.plugin_id,
+                    target_lanlan=self.session.role,
+                    visibility=["chat", "hud"],
+                    ai_behavior="blind",
+                    coalesce_key="jcc-game-exit",
+                    parts=[{"type": "text", "text": notice}],
+                )
+            except Exception as error:
+                self.logger.warning(f"金铲铲退出提示未提交（{type(error).__name__}）")
 
     @timer_interval(id="refresh_equipment_catalogue", seconds=15)
     async def refresh_equipment_catalogue(self, **_):
@@ -116,6 +137,62 @@ class YuiJccCompanion(NekoPluginBase):
         result = await self.tactics.load_equipment({"champion": champion, "form": form, "options": options})
         if result["status"] == "match_confirmation":
             return Err(SdkError("请先确认已经开了新一局，还是继续刚才那局。"))
+        return Ok(result)
+
+    @ui.action(label=tr("tactics.search", default="Search the catalogue"), refresh_context=True)
+    @plugin_entry(
+        id="tactics_search",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "minLength": 1, "maxLength": 60},
+                "category": {"type": "string", "enum": list(SEARCH_CATEGORIES)},
+            },
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+        persist=False,
+        timeout=14,
+    )
+    async def tactics_search(self, query: str, category: str = "auto", **_):
+        if not isinstance(query, str) or not query.strip():
+            return Err(SdkError("请输入要查的弈子、羁绊、装备或强化名称。"))
+        return Ok(await self.tactics.search_catalogue(query, category))
+
+    @ui.action(label=tr("tactics.analyze", default="Catalogue and advice"), refresh_context=True)
+    @plugin_entry(
+        id="tactics_analyze",
+        input_schema={
+            "type": "object",
+            "properties": {
+                key: ADVISOR_PARAMETERS["properties"][key]
+                for key in ("topic", "category", "cost", "kind", "names", "champion", "opponent", "carousel")
+            },
+            "required": ["topic"],
+            "additionalProperties": False,
+        },
+        persist=False,
+        timeout=14,
+    )
+    async def tactics_analyze(self, topic: str, **request):
+        result = await self.tactics.analyze({"topic": topic, **request})
+        if result["status"] == "invalid_topic":
+            return Err(SdkError("请选择要看的资料库或建议类型。"))
+        if result["status"] == "match_confirmation":
+            return Err(SdkError("请先确认已经开了新一局，还是继续刚才那局。"))
+        return Ok(result)
+
+    @ui.action(label=tr("tactics.refreshCatalogue", default="Refresh catalogue"), refresh_context=True)
+    @plugin_entry(
+        id="tactics_refresh_catalogue",
+        input_schema={"type": "object", "additionalProperties": False},
+        persist=False,
+        timeout=14,
+    )
+    async def tactics_refresh_catalogue(self, **_):
+        result = await self.tactics.refresh_catalogue()
+        if result["status"] == "too_soon":
+            return Err(SdkError("刚刚刷新过官网资料，请半分钟后再试。"))
         return Ok(result)
 
     @ui.action(label=tr("tactics.report", default="Report outcome"), refresh_context=True)
@@ -187,15 +264,15 @@ class YuiJccCompanion(NekoPluginBase):
         id="set_game_chat_mode",
         input_schema={
             "type": "object",
-            "properties": {"game_mode": CHAT_MODE_PARAMETER},
+            "properties": {"game_mode": CHAT_MODE_PARAMETER, "game": CHAT_GAME_PARAMETER},
             "required": ["game_mode"],
             "additionalProperties": False,
         },
         persist=False,
         timeout=6,
     )
-    async def set_game_chat_mode(self, game_mode: str, **_):
-        result = await self.session.change_game_chat_mode(game_mode)
+    async def set_game_chat_mode(self, game_mode: str, game: str = "", **_):
+        result = await self.session.change_game_chat_mode(game_mode, game)
         return Ok(result) if result["status"] == "ok" else Err(SdkError(result["message"]))
 
     @ui.action(label="切换陪玩人设", refresh_context=True)

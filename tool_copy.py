@@ -9,7 +9,7 @@ COMPANION_ACTION_DESCRIPTION = (
     "finish=玩家明确说打完了或请求赛后复盘，结束本局。stop=结束陪伴。status=查询陪伴状态。"
     "reaction=玩家明确报出单轮或整局胜负，填写 outcome 并回应情绪，继续陪伴。"
     "persona=玩家明确要求切换金铲铲陪玩人设，填写 persona。"
-    "game_mode=玩家明确要求切换聊天模式，填写 game_mode。"
+    "game_mode=玩家明确要求切换聊天模式，填写 game_mode；切到游戏聊天并说了在玩什么时同时填 game。"
     "restore_mouse=恢复桌宠和聊天浮窗的鼠标点按。pass_mouse=让挡住棋盘的桌宠和聊天浮窗放行鼠标。"
 )
 
@@ -25,7 +25,8 @@ COMPANION_TOOL_DESCRIPTION = (
     "玩家在文字或实时语音明确说「这把切吐槽搭子」等要求时，用 action=persona 并填写对应的 persona。"
     "玩家说「切赌狗」或「开赌狗模式」时，切换到赌狗搭子（reroll）。只聊赌牌打法时用 jcc_coach。"
     "玩家明确说「切到游戏模式」「切回日常」或「恢复自动切换」时，用 game_mode 操作和对应的 game、daily 或 auto。"
-    "询问当前是什么聊天模式时用 status，根据 game_chat 的 preference 和 active 回答。"
+    "玩家说「我在玩原神，切游戏模式」时，game_mode=game 并填 game=原神。"
+    "询问当前是什么聊天模式时用 status，根据 game_chat 的 preference、active 和 game 回答。"
     "询问有哪些人设、各自偏好或会怎么判断时用 status，按 personas 的 approach 回答。"
     "玩家说「这轮赢了」「这轮输了」「我吃鸡了」时，用 reaction 记下明确的结果。"
     "只有明确表示要结束或复盘时才用 finish，已知整局结果可以一并填写 outcome。"
@@ -44,6 +45,14 @@ KNOWLEDGE_TOOL_DESCRIPTION = (
     "单个装备的效果或合成走 equipment。问弈子适配装备、这件给谁、按散件怎么出装时用 jcc_coach 的 equipment。"
     "查询与游戏窗口无关。避免用云顶之弈资料代替。"
     "单独查共享牌库用 jcc_pool。追牌中的「还差几张」用 jcc_coach 的 chase_count。"
+)
+
+ADVISOR_TOOL_DESCRIPTION = (
+    "金铲铲之战资料库和配装参谋，面板与聊天共用。topic=library 浏览弈子、羁绊、装备或强化的完整清单。"
+    "craft 按手里散件列出能合什么、合给谁、先合哪件。loadout 给已穿装备打适配分。"
+    "strength 给装备或强化打强度分。augments 看已选强化和候选能不能搭。"
+    "matchup 按玩家报的对手棋子分析伤害类型和针对装备。emblems 看补哪个纹章能开下一档羁绊。"
+    "单个条目的效果用 jcc_knowledge，这轮三选一选哪个用 jcc_coach 的 augment。"
 )
 
 COACH_TOOL_DESCRIPTION = (
