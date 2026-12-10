@@ -21,3 +21,4 @@ store.db
 .env
 .env.*
 .DS_Store
+pytest-of-*/
