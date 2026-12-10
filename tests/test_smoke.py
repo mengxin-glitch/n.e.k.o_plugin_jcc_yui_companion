@@ -63,6 +63,15 @@ def test_license_and_version_match_between_repository_and_manifest() -> None:
     assert "Version 2.0, January 2004" in (ROOT / "LICENSE").read_text(encoding="utf-8")
 
 
+def test_panel_distinguishes_launcher_from_board_state() -> None:
+    panel = (ROOT / "ui" / "panel.tsx").read_text(encoding="utf-8")
+
+    assert "state?.board_window_available" in panel
+    assert "panel.boardDetected" in panel
+    assert "panel.launcherDetected" in panel
+    assert "panel.waitingForBoardWindow" in panel
+
+
 def test_game_window_needs_matching_executable() -> None:
     game = r"C:\Games\金铲铲之战\game\x64\package\jkchess_hd.exe"
     browser = r"C:\Program Files\Browser\browser.exe"
@@ -78,6 +87,12 @@ def test_panel_locales_cover_dynamic_statuses_and_personas() -> None:
         for locale in ("en", "zh-CN")
     )
     assert english.keys() == chinese.keys()
+    assert {
+        "panel.boardDetected",
+        "panel.launcherDetected",
+        "panel.waitingForGameWindow",
+        "panel.waitingForBoardWindow",
+    } <= english.keys()
     assert {f"look.{status.value}" for status in LookStatus} <= english.keys()
     assert {status: chinese[f"look.{status.value}"] for status in LookStatus} == LOOK_TEXT
     assert {f"persona.{persona}.{field}" for persona in PERSONAS for field in ("label", "preview", "approach")} <= english.keys()

@@ -72,6 +72,12 @@ export default function Panel(props: PluginSurfaceProps<CompanionState>) {
   const watchAction = inviteToken ? answerInvitation : canStartWatching ? control : undefined
   const facts = state?.match_facts ?? {}
   const statusTone = mode === "watching" ? "success" : mode === "quiet" ? "info" : "default"
+  const gameWindowStatus = state?.board_window_available
+    ? "panel.boardDetected"
+    : state?.game_detected
+      ? "panel.launcherDetected"
+      : "panel.gameNotDetected"
+  const gameWindowTone = state?.board_window_available ? "success" : state?.game_detected ? "info" : "default"
   const tacticsUrl = props.host?.origin ? new URL(tacticsPath, props.host.origin).href : undefined
 
   let statusMessage = mode ? t(`mode.${mode}.hint`) : t("panel.startPlugin")
@@ -85,6 +91,10 @@ export default function Panel(props: PluginSurfaceProps<CompanionState>) {
     statusMessage = t("panel.waitingForBoard")
   } else if (state?.look_pending || state?.look_feedback) {
     statusMessage = state.look_feedback ?? t("panel.waitingForBoard")
+  } else if (mode === "idle" && state?.invite_on_launch) {
+    statusMessage = t(
+      state.game_detected ? "panel.waitingForBoardWindow" : "panel.waitingForGameWindow",
+    )
   }
 
   const monitorStatus = mode !== undefined && (
@@ -158,8 +168,8 @@ export default function Panel(props: PluginSurfaceProps<CompanionState>) {
                     {t(gameChat.active ? "gameChat.activeGame" : "gameChat.activeDaily")}
                   </StatusBadge>
                 )}
-                <StatusBadge tone={state?.game_detected ? "success" : "default"}>
-                  {t(state?.game_detected ? "panel.gameDetected" : "panel.gameNotDetected")}
+                <StatusBadge tone={gameWindowTone}>
+                  {t(gameWindowStatus)}
                 </StatusBadge>
                 {state?.mouse_passthrough && <StatusBadge tone="success">{t("panel.mouseReady")}</StatusBadge>}
                 {state?.role && <Text>{t("panel.role", { role: state.role })}</Text>}
