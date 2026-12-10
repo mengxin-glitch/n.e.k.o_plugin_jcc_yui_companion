@@ -50,6 +50,52 @@ SCORE_BASIS = "按官网图鉴效果、同版本官网阵容攻略和已确认�
 LIBRARY_LIMIT = 240
 LIST_LIMIT = 12
 OPPONENT_LIMIT = 12
+# Each advice topic reads only part of the confirmed match facts. An analysis is therefore keyed on
+# the facts its own topic reads: reporting health must not void the opponent analysis, and a spare
+# component must not void the worn-equipment rating.
+TOPIC_FACTS = {
+    "library": (),
+    "stars": (),
+    # A fixed item ranking only weighs the recorded augment picks that carry skill crit.
+    "strength": ("augment_picks",),
+    # The worn-equipment rating reads the board and the picks; the spare item pool plays no part.
+    "loadout": ("board", "bench", "augment_picks"),
+    "craft": ("board", "bench", "items", "components", "augment_picks", "round", "health"),
+    "matchup": ("board", "bench", "items", "components", "augment_picks", "targets"),
+    # Emblems read the confirmed board and its trait analysis. The bench, the board-complete flag and
+    # the slot/level facts only feed synergy options the advisor never shows.
+    "emblems": ("board", "items", "components", "trait_targets"),
+    "needs": ("board", "components", "round", "health", "trait_targets"),
+    "carousel": (
+        "board", "bench", "items", "components", "augment_picks", "targets", "trait_targets", "round", "health",
+    ),
+    # Pairing compares the picks with the active traits and with the official lineup guides.
+    "augments": (
+        "board", "bench", "units", "items", "components", "targets", "augment_picks", "trait_targets",
+    ),
+}
+# Kind "augment" also weighs the picks against health, the round and the active traits.
+AUGMENT_STRENGTH_FACTS = (
+    "board", "augment_picks", "trait_targets", "round", "health", "last_loss_damage", "augment_need",
+)
+# Every fact any topic reads; kept for callers that only need the union.
+ADVICE_FACTS = tuple(dict.fromkeys(
+    [*AUGMENT_STRENGTH_FACTS, *(key for keys in TOPIC_FACTS.values() for key in keys)]
+))
+
+
+def topic_facts(request: dict) -> tuple[str, ...]:
+    """The confirmed match facts this particular request reads."""
+    topic = request.get("topic", "")
+    if topic == "strength" and request.get("kind") == "augment":
+        return AUGMENT_STRENGTH_FACTS
+    return TOPIC_FACTS.get(topic, ())
+
+
+def advice_facts(facts: dict, keys: tuple[str, ...] | None = None) -> dict:
+    """Keep only the confirmed facts this analysis reads, so an unrelated change does not void it."""
+    keys = ADVICE_FACTS if keys is None else keys
+    return {key: facts[key] for key in keys if facts.get(key) not in (None, (), [], "")}
 
 TOPIC_TABLES = {
     "library": {

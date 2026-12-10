@@ -7,6 +7,7 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from .advisor import advice_facts, topic_facts
 from .advisor import clean_request as clean_advisor_request
 from .bilibili import BilibiliSearch
 from .catalogue_entries import normalize
@@ -92,7 +93,7 @@ class EquipmentView:
 @dataclass(frozen=True)
 class AnalysisView:
     generation: int
-    match_revision: int
+    keys: tuple[str, ...]
     facts: dict
     table_revisions: dict[str, int]
     result: dict
@@ -163,8 +164,7 @@ class TacticsPanel:
                 if topic in MATCH_TOPICS and (
                     checking_match
                     or view.generation != generation
-                    or view.match_revision != session.match_revision
-                    or view.facts != facts
+                    or view.facts != advice_facts(facts, view.keys)
                 ):
                     continue
                 stale = bool(view.result.get("stale"))
@@ -347,8 +347,9 @@ class TacticsPanel:
             number = self._analysis_numbers.get(topic, 0) + 1
             self._analysis_numbers[topic] = number
             generation = session.match_generation
-            match_revision = session.match_revision
             facts, _ = session.match.view(time.monotonic())
+            keys = topic_facts(request) if topic in MATCH_TOPICS else ()
+            analysis_facts = advice_facts(facts, keys)
         result = await self.references.advice(
             facts if topic in MATCH_TOPICS else {}, request, include_revisions=True,
         )
@@ -362,9 +363,8 @@ class TacticsPanel:
             latest_facts, _ = session.match.view(time.monotonic())
             if topic in MATCH_TOPICS and (
                 generation != session.match_generation
-                or match_revision != session.match_revision
                 or session.match_needs_confirmation
-                or facts != latest_facts
+                or analysis_facts != advice_facts(latest_facts, keys)
             ):
                 self._analysis.pop(topic, None)
                 return {"status": "updated"}
@@ -376,8 +376,8 @@ class TacticsPanel:
                 return {"status": "updated"}
             self._analysis[topic] = AnalysisView(
                 generation,
-                match_revision,
-                facts if topic in MATCH_TOPICS else {},
+                keys,
+                analysis_facts,
                 table_revisions,
                 result,
             )

@@ -51,6 +51,31 @@ def test_lineup_records_carry_board_positions_and_items():
     ]
 
 
+def test_lineup_board_uses_only_official_portrait_and_item_images():
+    heroes = {
+        "101": {"name": "金克丝", "picture": "https://game.gtimg.cn/images/lol/act/jkzlk/mode19s20/hero/jinx.png"},
+    }
+    gear = {
+        "1": {"name": "羊刀", "picture": "https://game.gtimg.cn/images/lol/act/jkzlk/gamedata/equip/1.png"},
+        "2": {"name": "无尽", "picture": "https://images.example.invalid/item.png"},
+    }
+    rows = {"7": {"detail": json.dumps({"line_name": "金克丝攻略", "hero_location": [
+        {"hero_id": "101", "equipment_id": "1,2", "is_carry_hero": True, "location": "4,3"},
+    ]})}}
+
+    [record] = lineup_records(rows, heroes, gear, SEASON)
+
+    assert record.facts["board"] == [{
+        "hero": "金克丝",
+        "carry": True,
+        "items": ["羊刀", "无尽"],
+        "portrait_url": heroes["101"]["picture"],
+        "item_icons": [{"name": "羊刀", "url": gear["1"]["picture"]}],
+        "row": 3,
+        "col": 2,
+    }]
+
+
 def test_progress_matches_names_and_requires_the_named_form():
     facts = {"board": ({"name": "金克丝"}, {"name": "薇恩"}), "units": ("布隆",)}
     assert lineup_progress(LINEUP, facts) == {"have": ["金克丝", "布隆"], "missing": ["星守 薇恩"]}

@@ -32,6 +32,13 @@ class LineupRecord(Record):
 BOARD_ROWS = 4
 BOARD_COLUMNS = 7
 POSITION_FIELDS = ("location", "position", "hero_position", "pos")
+OFFICIAL_ASSET_ROOT = "https://game.gtimg.cn/images/lol/act/jkzlk/"
+
+
+def official_asset(value: object) -> str:
+    """Keep lineup images on the official game asset host."""
+    url = clean(value)
+    return url if url.startswith(OFFICIAL_ASSET_ROOT) else ""
 
 
 def _position_numbers(value) -> tuple[int, int] | None:
@@ -123,15 +130,26 @@ def lineup_records(
             label = f"{form} {hero_name}" if form else hero_name
             if len(lineup_units) < 12:
                 lineup_units[hero_id] = label
-            unit_items = [
-                clean(equipment[item_id]["name"])
+            equipment_rows = [
+                equipment[item_id]
                 for part in clean(unit.get("equipment_id")).split(",")
-                if (item_id := part.strip()) in equipment and equipment[item_id].get("name")
+                if (item_id := part.strip()) in equipment
             ][:3]
+            unit_items = [clean(item["name"]) for item in equipment_rows if item.get("name")]
             if len(placed) < 12:
-                placed.append((unit, {
+                board_unit = {
                     "hero": label, "carry": unit.get("is_carry_hero") is True, "items": unit_items,
-                }))
+                }
+                if portrait := official_asset(heroes.get(hero_id, {}).get("picture")):
+                    board_unit["portrait_url"] = portrait
+                item_icons = [
+                    {"name": clean(item.get("name")), "url": image}
+                    for item in equipment_rows
+                    if item.get("name") and (image := official_asset(item.get("picture")))
+                ]
+                if item_icons:
+                    board_unit["item_icons"] = item_icons
+                placed.append((unit, board_unit))
             if unit.get("is_carry_hero") is True and hero_id not in carries and len(carries) < 5:
                 items = [
                     clean(equipment[item_id]["name"])

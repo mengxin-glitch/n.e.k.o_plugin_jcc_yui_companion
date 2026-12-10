@@ -262,6 +262,53 @@ def test_contextual_read_only_cache_is_scoped_to_match_and_confirmation_state():
     asyncio.run(check())
 
 
+def test_a_timed_out_lookup_never_answers_for_the_next_match():
+    async def check():
+        live = LiveDialogue()
+        releases = {1: asyncio.Event(), 2: asyncio.Event()}
+        context = {"generation": 1, "revision": 1}
+        calls = []
+
+        async def lookup(*, query, **_):
+            generation = context["generation"]
+            calls.append(generation)
+            await releases[generation].wait()
+            return {"status": "ok", "generation": generation}
+
+        def cache_context(_arguments):
+            return {
+                "match_generation": context["generation"],
+                "match_revision": context["revision"],
+                "season_version": "19.19.1",
+            }
+
+        tool = live.wrap(
+            "jcc_advisor", lookup, budget=0.01,
+            parameters={"properties": {"query": {}}},
+            cache_context=cache_context,
+        )
+        # The first match's slow lookup is still running when the player starts a new match.
+        assert await tool(query="现在该合什么") == STILL_WORKING
+        assert calls == [1]
+        context.update(generation=2, revision=1)
+        assert await tool(query="现在该合什么") == STILL_WORKING
+        # A new match must not join the previous match's lookup.
+        assert calls == [1, 2]
+
+        releases[1].set()
+        releases[2].set()
+        for _ in range(3):
+            await asyncio.sleep(0)
+
+        # Only the current match's answer is retained, and reading it consumes the result.
+        assert len(live._finished) == 1
+        assert await tool(query="现在该合什么") == {"status": "ok", "generation": 2}
+        assert calls == [1, 2]
+        assert live._finished == {}
+
+    asyncio.run(check())
+
+
 def test_failed_calls_are_recorded_and_raised():
     async def check():
         live = LiveDialogue()

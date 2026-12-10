@@ -1,9 +1,10 @@
+import asyncio
 import re
 from inspect import signature
 from string import Formatter
 from unittest.mock import Mock
 
-from plugin.plugins.jcc_yui_companion import prompts, tool_copy
+from plugin.plugins.jcc_yui_companion import prompts, tool_copy, tool_registration
 from plugin.plugins.jcc_yui_companion.coach import MatchCoach
 from plugin.plugins.jcc_yui_companion.companion import CompanionSession
 from plugin.plugins.jcc_yui_companion.personas import PERSONAS
@@ -53,3 +54,55 @@ def test_registered_tools_match_their_descriptions_and_handler_parameters():
     assert {"jcc_coach", "jcc_augment_pool"} <= set(re.findall(r"jcc_[a-z_]+", model_copy)) <= tools.keys()
     assert {field for _, field, _, _ in Formatter().parse(prompts.PERSONA_REPLY_GUIDE) if field} == {"label", "guidance"}
     assert PERSONAS["reroll"].guidance in session.reply_guide(persona=PERSONAS["reroll"])
+
+
+def test_advisor_cache_never_answers_across_a_new_match_or_the_confirmation_gate(monkeypatch):
+    monkeypatch.setattr(tool_registration, "READ_ONLY_BUDGET_SECONDS", 0.01)
+    host = Mock()
+    session = CompanionSession(host)
+    references = ReferenceQueries(session)
+    release = asyncio.Event()
+    calls = []
+
+    async def advise(*, topic, **_):
+        with session.lock:
+            if session.match_needs_confirmation:
+                return {"status": "match_confirmation"}
+            observed = (session.match_generation, session.match_revision)
+        calls.append(observed)
+        await release.wait()
+        return {"status": "ok", "observed": observed, "answer_guide": "guide"}
+
+    references.advise = advise
+    register_tools(host, session, references, MatchCoach(session, references, host.logger))
+    handler = next(
+        call.kwargs["handler"] for call in host.register_llm_tool.call_args_list
+        if call.kwargs["name"] == "jcc_advisor"
+    )
+
+    async def check():
+        first = await handler(topic="craft")
+        assert first["status"] == "still_working"
+        # One match, one set of facts: the repeated slow question joins the running lookup.
+        assert await handler(topic="craft") == first
+        assert len(calls) == 1
+
+        with session.lock:
+            session.reset_match()
+        assert (await handler(topic="craft"))["status"] == "still_working"
+        # The new match opens its own lookup and never joins the previous match's one.
+        assert len(calls) == 2 and calls[0] != calls[1]
+
+        release.set()
+        for _ in range(3):
+            await asyncio.sleep(0)
+        # The finished older answer stays bound to the match that asked it.
+        assert (await handler(topic="craft"))["observed"] == calls[1]
+
+        with session.lock:
+            session.require_match_confirmation()
+        # A pending new match must reach the advisor instead of a cached answer.
+        assert (await handler(topic="craft"))["status"] == "match_confirmation"
+        assert len(calls) == 2
+
+    asyncio.run(check())

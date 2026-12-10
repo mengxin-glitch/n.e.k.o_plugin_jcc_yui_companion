@@ -2,7 +2,14 @@ import asyncio
 import time
 from unittest.mock import AsyncMock, Mock
 
-from plugin.plugins.jcc_yui_companion.advisor import advise, clean_request
+from plugin.plugins.jcc_yui_companion.advisor import (
+    TOPIC_FACTS,
+    TOPICS,
+    advice_facts,
+    advise,
+    clean_request,
+    topic_facts,
+)
 from plugin.plugins.jcc_yui_companion.catalogue import Season
 from plugin.plugins.jcc_yui_companion.companion import CompanionSession
 from plugin.plugins.jcc_yui_companion.equipment_rules import BASIC, NORMAL
@@ -151,6 +158,27 @@ def test_matchup_does_not_recommend_antiheal_for_shields_alone():
     assert not any(entry["need"] == "重伤" for entry in result["counter_items"])
 
 
+def test_matchup_reports_contested_units_even_without_counter_needs():
+    data = {
+        "herourl": {"101": hero("白板戊", 1, "1", "4", "0", "没有额外效果。")},
+        "raceurl": {"1": {"name": "测试羁绊", "numList": "2|3", "desc2": "(2)效果二(3)效果三"}},
+        "joburl": {},
+        "equipurl": {},
+        "lineup": {},
+        "hexurl": {},
+    }
+    result = advise(
+        SEASON, data,
+        {"board": [{"name": "白板戊"}]},
+        clean_request({"topic": "matchup", "opponent": [{"name": "白板戊"}]}),
+    )
+
+    # No damage type, no frontline stack and no sustain: there is nothing to counter.
+    assert result["counter_items"] == []
+    # The shared champion is still worth telling the player about.
+    assert result["contested"] == ["白板戊"]
+
+
 def test_matchup_needs_the_opponent_board():
     assert run({}, topic="matchup")["status"] == "needs_opponent"
 
@@ -289,6 +317,262 @@ def test_panel_hides_match_analysis_when_facts_change_without_a_revision_bump():
         assert "craft" in panel.state()["analysis"]
         session.match.update({"components": ("锁子甲",)}, "player", time.monotonic())
         assert "craft" not in panel.state()["analysis"]
+
+    asyncio.run(check())
+
+
+def test_advice_fingerprint_only_tracks_the_facts_the_topics_read():
+    facts = {
+        "gold": 30, "level": 7, "win_streak": 3, "loss_streak": 0,
+        "pairs": ["坦克甲", "射手乙"], "carry_items": ["羊刀"],
+        "round": "3-2", "health": 60, "board": [{"name": "坦克甲"}], "components": ["锁子甲"],
+    }
+    fingerprint = advice_facts(facts)
+
+    assert "gold" not in fingerprint and "level" not in fingerprint
+    assert "win_streak" not in fingerprint and "loss_streak" not in fingerprint
+    # Pairs and carry items feed the shop and equipment reference, not these advice topics.
+    assert "pairs" not in fingerprint and "carry_items" not in fingerprint
+    assert {"round", "health", "board", "components"} <= set(fingerprint)
+    assert advice_facts({**facts, "health": 40}) != fingerprint
+    assert advice_facts({**facts, "augment_picks": ["小金库"]}) != fingerprint
+    assert advice_facts({**facts, "gold": 55, "win_streak": 4, "pairs": []}) == fingerprint
+
+
+def test_panel_keeps_a_finished_analysis_when_only_gold_or_streak_changes():
+    session, references, panel = make_panel()
+    references.advice = AsyncMock(return_value={"status": "ok", "topic": "craft", "table_revisions": {}})
+
+    async def check():
+        session.match.update({"components": ("锁子甲",), "gold": 30}, "player", time.monotonic())
+        assert (await panel.analyze({"topic": "craft"}))["status"] == "ok"
+        assert "craft" in panel.state()["analysis"]
+
+        # Each recorded snapshot bumps the match revision; a gold-only change must not void the result.
+        with session.lock:
+            session.match.update({"gold": 44, "win_streak": 2}, "player", time.monotonic())
+            session.match_revision += 1
+        assert "craft" in panel.state()["analysis"]
+
+        # A fact the advice really reads still invalidates it.
+        with session.lock:
+            session.match.update({"components": ("锁子甲", "斗篷")}, "player", time.monotonic())
+            session.match_revision += 1
+        assert "craft" not in panel.state()["analysis"]
+
+    asyncio.run(check())
+
+
+def test_panel_keeps_a_finished_analysis_when_only_gold_changes_during_the_lookup():
+    session, references, panel = make_panel()
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def advice(facts, request, *, include_revisions=False):
+        started.set()
+        await release.wait()
+        return {"status": "ok", "topic": request["topic"], "table_revisions": {}}
+
+    references.advice = advice
+
+    async def check():
+        session.match.update({"components": ("锁子甲",), "gold": 30}, "player", time.monotonic())
+        task = asyncio.create_task(panel.analyze({"topic": "craft"}))
+        await started.wait()
+        with session.lock:
+            session.match.update({"gold": 51}, "player", time.monotonic())
+            session.match_revision += 1
+        release.set()
+        assert await task == {"status": "ok", "topic": "craft"}
+        assert "craft" in panel.state()["analysis"]
+
+    asyncio.run(check())
+
+
+def test_panel_keeps_analysis_when_only_bought_pairs_change():
+    session, references, panel = make_panel()
+    references.advice = AsyncMock(return_value={"status": "ok", "topic": "craft", "table_revisions": {}})
+
+    async def check():
+        session.match.update({"components": ("锁子甲",), "pairs": ("坦克甲",)}, "player", time.monotonic())
+        assert (await panel.analyze({"topic": "craft"}))["status"] == "ok"
+        assert "craft" in panel.state()["analysis"]
+
+        # Buying or selling a card updates the pairs list; the craft advice does not read it.
+        with session.lock:
+            session.match.update({"pairs": ("射手乙",)}, "player", time.monotonic())
+            session.match_revision += 1
+        assert session.match.view(time.monotonic())[0]["pairs"] == ["射手乙"]
+        assert "craft" in panel.state()["analysis"]
+
+        # A recorded augment pick does feed the advice, so the result must go.
+        with session.lock:
+            session.match.update({"augment_picks": ("小金库",)}, "player", time.monotonic())
+            session.match_revision += 1
+        assert session.match.view(time.monotonic())[0]["augment_picks"] == ["小金库"]
+        assert "craft" not in panel.state()["analysis"]
+
+    asyncio.run(check())
+
+
+def test_each_topic_declares_only_the_facts_its_own_code_reads():
+    # Every advice topic must declare its own exact set, so a new topic cannot silently fall back.
+    assert set(TOPIC_FACTS) == set(TOPICS)
+    assert topic_facts({"topic": "bogus"}) == ()
+    assert topic_facts({"topic": "stars"}) == ()
+    assert topic_facts({"topic": "library"}) == ()
+    # A fixed item ranking only weighs the recorded picks; a board report must not void it.
+    assert topic_facts({"topic": "strength"}) == ("augment_picks",)
+    assert topic_facts({"topic": "strength", "kind": "augment"}) == (
+        "board", "augment_picks", "trait_targets", "round", "health", "last_loss_damage", "augment_need",
+    )
+    # The worn-equipment rating never reads the spare item pool.
+    assert topic_facts({"topic": "loadout"}) == ("board", "bench", "augment_picks")
+    assert topic_facts({"topic": "craft"}) == (
+        "board", "bench", "items", "components", "augment_picks", "round", "health",
+    )
+    assert topic_facts({"topic": "matchup"}) == (
+        "board", "bench", "items", "components", "augment_picks", "targets",
+    )
+    # Emblems and needs read the confirmed board and its trait analysis, never the bench or slot facts.
+    assert topic_facts({"topic": "emblems"}) == ("board", "items", "components", "trait_targets")
+    assert topic_facts({"topic": "needs"}) == ("board", "components", "round", "health", "trait_targets")
+    assert topic_facts({"topic": "carousel"}) == (
+        "board", "bench", "items", "components", "augment_picks", "targets", "trait_targets", "round", "health",
+    )
+    assert topic_facts({"topic": "augments"}) == (
+        "board", "bench", "units", "items", "components", "targets", "augment_picks", "trait_targets",
+    )
+
+
+def test_panel_keeps_board_only_analyses_when_bench_and_slot_facts_change():
+    session, references, panel = make_panel()
+    references.advice = AsyncMock(side_effect=lambda facts, request, *, include_revisions=False: {
+        "status": "ok", "topic": request["topic"], "table_revisions": {},
+    })
+    topics = {"emblems", "needs", "carousel", "augments"}
+
+    async def check():
+        session.match.update({"board": ({"name": "坦克甲"},), "trait_targets": ("测试羁绊",)}, "player", time.monotonic())
+        for topic in sorted(topics):
+            assert (await panel.analyze({"topic": topic}))["status"] == "ok"
+        assert topics <= set(panel.state()["analysis"])
+
+        # Synergy options weigh the bench and the slot facts; the advisor never shows them.
+        session.match.update(
+            {"open_slots": 2, "level_up_cost": 40, "board_complete": True}, "player", time.monotonic(),
+        )
+        facts = session.match.view(time.monotonic())[0]
+        assert facts["open_slots"] == 2 and facts["level_up_cost"] == 40
+        assert facts["board_complete"] is True
+        assert topics <= set(panel.state()["analysis"])
+
+        # The bench does change the carried-over lineup and carousel advice, but not emblems or needs.
+        session.match.update({"bench": ({"name": "射手乙"},)}, "player", time.monotonic())
+        assert session.match.view(time.monotonic())[0]["bench"] == [{"name": "射手乙"}]
+        assert "emblems" in panel.state()["analysis"] and "needs" in panel.state()["analysis"]
+        assert not ({"carousel", "augments"} & set(panel.state()["analysis"]))
+
+        # A target trait does feed emblems and needs.
+        session.match.update({"trait_targets": ("测试羁绊", "另一羁绊")}, "player", time.monotonic())
+        assert session.match.view(time.monotonic())[0]["trait_targets"] == ["测试羁绊", "另一羁绊"]
+        assert not ({"emblems", "needs"} & set(panel.state()["analysis"]))
+
+    asyncio.run(check())
+
+
+def test_panel_drops_health_dependent_analyses_but_keeps_the_emblems():
+    session, references, panel = make_panel()
+    references.advice = AsyncMock(return_value={"status": "ok", "table_revisions": {}})
+
+    async def check():
+        for request in ({"topic": "emblems"}, {"topic": "needs"}, {"topic": "strength", "kind": "augment"}):
+            session.match.update({"board": ({"name": "坦克甲"},), "trait_targets": ("测试羁绊",)}, "player", time.monotonic())
+            session.match.update({"round": "3-2", "health": 70}, "player", time.monotonic())
+            assert (await panel.analyze(request))["status"] == "ok"
+        assert {"emblems", "needs", "strength"} <= set(panel.state()["analysis"])
+
+        session.match.update({"health": 35}, "player", time.monotonic())
+        assert session.match.view(time.monotonic())[0]["health"] == 35
+        analysis = panel.state()["analysis"]
+        assert "emblems" in analysis
+        assert not ({"needs", "strength"} & set(analysis))
+
+    asyncio.run(check())
+
+
+def test_panel_keeps_a_fixed_item_ranking_when_only_board_facts_change():
+    session, references, panel = make_panel()
+    references.advice = AsyncMock(return_value={"status": "ok", "topic": "strength", "table_revisions": {}})
+
+    async def check():
+        session.match.update({"augment_picks": ("小金库",)}, "player", time.monotonic())
+        assert (await panel.analyze({"topic": "strength", "kind": "equipment"}))["status"] == "ok"
+        assert "strength" in panel.state()["analysis"]
+
+        # A reported board does not feed the fixed item ranking.
+        session.match.update({"board": ({"name": "坦克甲"},)}, "player", time.monotonic())
+        assert session.match.view(time.monotonic())[0]["board"] == [{"name": "坦克甲"}]
+        assert "strength" in panel.state()["analysis"]
+
+        # The picks that can carry skill crit do change the ranking.
+        session.match.update({"augment_picks": ("暴击术",)}, "player", time.monotonic())
+        assert session.match.view(time.monotonic())[0]["augment_picks"] == ["小金库", "暴击术"]
+        assert "strength" not in panel.state()["analysis"]
+
+    asyncio.run(check())
+
+
+def test_panel_drops_an_augment_ranking_when_the_round_or_health_changes():
+    session, references, panel = make_panel()
+    references.advice = AsyncMock(return_value={"status": "ok", "topic": "strength", "table_revisions": {}})
+
+    async def check():
+        session.match.update({"round": "3-2", "health": 70}, "player", time.monotonic())
+        assert (await panel.analyze({"topic": "strength", "kind": "augment"}))["status"] == "ok"
+        assert "strength" in panel.state()["analysis"]
+
+        session.match.update({"health": 35}, "player", time.monotonic())
+        assert session.match.view(time.monotonic())[0]["health"] == 35
+        assert "strength" not in panel.state()["analysis"]
+
+    asyncio.run(check())
+
+
+def test_panel_keeps_a_star_table_across_match_changes_and_confirmation():
+    session, references, panel = make_panel()
+    references.advice = AsyncMock(return_value={"status": "ok", "topic": "stars", "table_revisions": {}})
+
+    async def check():
+        assert (await panel.analyze({"topic": "stars", "champion": "坦克甲"}))["status"] == "ok"
+        session.match.update({"board": ({"name": "坦克甲"},), "components": ("锁子甲",)}, "player", time.monotonic())
+        assert session.match.view(time.monotonic())[0]["board"] == [{"name": "坦克甲"}]
+        assert "stars" in panel.state()["analysis"]
+        with session.lock:
+            session.require_match_confirmation()
+        # A pure reference table does not depend on which match is open.
+        assert "stars" in panel.state()["analysis"]
+
+    asyncio.run(check())
+
+
+def test_panel_keeps_a_worn_equipment_rating_when_only_the_spare_item_pool_changes():
+    session, references, panel = make_panel()
+    references.advice = AsyncMock(return_value={"status": "ok", "topic": "loadout", "table_revisions": {}})
+
+    async def check():
+        session.match.update({"board": ({"name": "坦克甲"},), "items": ("羊刀",)}, "player", time.monotonic())
+        assert (await panel.analyze({"topic": "loadout"}))["status"] == "ok"
+        assert "loadout" in panel.state()["analysis"]
+
+        # A spare item in the bag does not change what is worn on the board.
+        session.match.update({"items": ("羊刀", "无尽")}, "player", time.monotonic())
+        assert session.match.view(time.monotonic())[0]["items"] == ["羊刀", "无尽"]
+        assert "loadout" in panel.state()["analysis"]
+
+        # The board itself does.
+        session.match.update({"board": ({"name": "射手乙"},)}, "player", time.monotonic())
+        assert session.match.view(time.monotonic())[0]["board"] == [{"name": "射手乙"}]
+        assert "loadout" not in panel.state()["analysis"]
 
     asyncio.run(check())
 
