@@ -100,7 +100,7 @@ type AdvisorResult = {
   unmatched_opponents?: string[]
   needs?: { need: string; detail: string; champion?: string; items?: string[] }[]
   wanted_components?: string[]
-  slots?: { champion: string; item: string; score?: number; reasons?: string[] }[]
+  slots?: { champion?: string; item?: string; score?: number; reasons?: string[] }[]
   plan?: { item: string; champion: string; components_used?: string[]; timing?: string; fit?: number }[]
   craftable?: { item: string; champion?: string; recipe?: string[]; timing?: string; fit?: number; reasons?: string[] }[]
   one_away?: { item: string; have: string[]; missing: string }[]
@@ -128,12 +128,30 @@ type AdvisorResult = {
     health?: number | string
     starting_mana?: number | string
     max_mana?: number | string
+    attack_damage?: number | string
+    attack_speed?: number | string
+    armor?: number | string
+    magic_resist?: number | string
+    attack_range?: number | string
+    crit_chance?: number | string
     ability_effect?: string
   }[]
   candidates?: { name: string; pairs_well?: string[]; conflicts?: string[]; tags?: string[] }[]
   picked?: { name: string; tags?: string[] }[]
   options?: { emblem: string; trait: string; from_tier?: number; to_tier?: number; emblems_needed?: number; ready?: boolean; craftable_now?: boolean; holders?: { champion: string }[]; recipe?: string[] }[]
-  levels?: { stars: number; health?: number | string; starting_mana?: number | string; max_mana?: number | string; ability_effect?: string }[]
+  levels?: {
+    stars: number
+    health?: number | string
+    starting_mana?: number | string
+    max_mana?: number | string
+    attack_damage?: number | string
+    attack_speed?: number | string
+    armor?: number | string
+    magic_resist?: number | string
+    attack_range?: number | string
+    crit_chance?: number | string
+    ability_effect?: string
+  }[]
 }
 type Translate = PluginSurfaceProps<TacticsState>["t"]
 type SearchCategory = typeof searchCategories[number]
@@ -1109,6 +1127,13 @@ function AdvisorResultCard({ topic, result, t }: { topic: AdvisorTopic; result?:
             row.role,
             row.to_tier != null ? t("tactics.emblemTier", { tier: row.to_tier }) : "",
           ].filter(Boolean)
+          const statFields = [
+            "health", "starting_mana", "max_mana", "attack_damage", "attack_speed",
+            "armor", "magic_resist", "attack_range", "crit_chance",
+          ] as const
+          const stats = statFields
+            .filter((key) => row[key] != null)
+            .map((key) => t(`tactics.starStat.${key}`, { value: row[key] }))
           const secondary = row.reasons ?? row.notes ?? row.pairs_well ?? row.conflicts ?? []
           const items = Array.isArray(row.items)
             ? row.items.map((item: any) => typeof item === "string" ? item : `${item.item ?? ""}${item.fit != null ? ` ${item.fit}` : ""}`).filter(Boolean)
@@ -1123,6 +1148,7 @@ function AdvisorResultCard({ topic, result, t }: { topic: AdvisorTopic; result?:
                 {score != null && <Chip tone="accent">{t("tactics.scoreValue")} {score}</Chip>}
               </div>
               {detail && <Text>{String(detail)}</Text>}
+              {!!stats.length && <Text>{stats.join(" · ")}</Text>}
               {!!recipe.length && <Inline gap={5} wrap>{recipe.map((item: string, itemIndex: number) => <Chip key={`${item}-${itemIndex}`}>{item}</Chip>)}</Inline>}
               {!!items.length && <Text>{items.join(" · ")}</Text>}
               {!!holders.length && <Text>{t("tactics.emblemHolders", { heroes: holders.join(" · ") })}</Text>}
@@ -1151,7 +1177,7 @@ function AdvisorSection({ action, results, checkingMatch, t, onResult, onError }
   const result = results?.[topic]
   const values = {
     topic,
-    ...(topic === "strength" ? { kind, champion: champion.trim(), names } : {}),
+    ...(topic === "strength" ? { kind, champion: champion.trim() || undefined, names } : {}),
     ...(topic === "augments" ? { names } : {}),
     ...(topic === "stars" ? { champion: champion.trim() } : {}),
   }

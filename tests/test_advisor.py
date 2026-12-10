@@ -253,7 +253,6 @@ def test_panel_discards_analysis_when_match_facts_change_during_lookup():
         await started.wait()
         with session.lock:
             session.match.update({"components": ("锁子甲",)}, "player", time.monotonic())
-            session.match_revision += 1
         release.set()
         assert await task == {"status": "updated"}
         assert "craft" not in panel.state()["analysis"]
@@ -277,6 +276,19 @@ def test_panel_hides_analysis_when_catalogue_table_revision_changes(monkeypatch)
         assert "library" in panel.state()["analysis"]
         revision["value"] = 5
         assert "library" not in panel.state()["analysis"]
+
+    asyncio.run(check())
+
+
+def test_panel_hides_match_analysis_when_facts_change_without_a_revision_bump():
+    session, references, panel = make_panel()
+    references.advice = AsyncMock(return_value={"status": "ok", "topic": "craft", "table_revisions": {}})
+
+    async def check():
+        assert (await panel.analyze({"topic": "craft"}))["status"] == "ok"
+        assert "craft" in panel.state()["analysis"]
+        session.match.update({"components": ("锁子甲",)}, "player", time.monotonic())
+        assert "craft" not in panel.state()["analysis"]
 
     asyncio.run(check())
 

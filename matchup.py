@@ -1,13 +1,8 @@
-"""The data contract for the tactics panel's opponent, item and augment section.
+"""Validation helpers for optional matchup provider integrations.
 
-The panel only renders what a provider returns. The default provider returns
-clearly marked sample data so the layout can be reviewed before the shared
-knowledge base (opponent tracking, item fit and strength scores) is ready.
-
-A real provider implements ``MatchupProvider.matchup`` and is installed with
-``TacticsPanel.matchup_provider = provider``. Whatever it returns is passed
-through ``clean_matchup`` first, so the panel never receives unbounded text,
-out-of-range scores or unknown fields.
+The active tactics panel uses the shared advisor. Integrations that still
+produce the older matchup payload can pass it through ``clean_matchup`` so
+the UI never receives unbounded text, out-of-range scores or unknown fields.
 
 Contract (every list is optional; scores are integers from 0 to 100)::
 
@@ -208,41 +203,3 @@ def clean_matchup(raw) -> dict:
     })
     result["placeholder"] = result["status"] == "placeholder"
     return result
-
-
-SAMPLE_MATCHUP = {
-    "status": "placeholder",
-    "source": "示例数据，资料库接入后替换",
-    "message": "这里先用示例展示版面，数字不代表真实强度。",
-    "opponents": [
-        {"player": "对手 A", "lineup": "示例阵容", "carry": "示例主C", "threat": 70,
-         "counters": ["示例克制装备"], "positioning": "示例：主C放角落，避开刺客切入。"},
-    ],
-    "items": [
-        {"item": "示例装备", "target": "示例主C", "fit": 80, "strength": 65, "state": "craft",
-         "reason": "示例：散件齐了，能马上合给主C。"},
-    ],
-    "crafts": [
-        {"components": ["示例散件", "示例散件"], "item": "示例装备", "target": "示例主坦", "score": 60,
-         "reason": "示例：先合出来稳血。"},
-    ],
-    "augments": [
-        {"name": "示例海克斯", "tier": "金色", "strength": 55, "synergy": 75, "reason": "示例：契合目标阵容。"},
-    ],
-    "streak": {"kind": "win", "count": 3, "source": "示例"},
-    "carousel": [
-        {"hero": "示例弈子", "item": "示例散件", "score": 72, "reason": "示例：散件能补主C第二件。"},
-    ],
-    "needs": [
-        {"kind": "unit", "label": "示例：补一个前排", "priority": 85, "detail": "示例：当前前排只有一只。"},
-        {"kind": "level", "label": "示例：4-1 升 7", "priority": 60},
-    ],
-    "units": [
-        {"hero": "示例主C", "star": 2, "stats": {"攻击力": 60, "攻速": 0.75, "法力": "0/60"}, "note": "示例数值"},
-    ],
-}
-
-
-class PlaceholderMatchup:
-    async def matchup(self, facts: dict, *, lineup: dict | None) -> dict:
-        return SAMPLE_MATCHUP

@@ -10,7 +10,7 @@ from plugin.plugins.jcc_yui_companion import YuiJccCompanion, bilibili
 from plugin.plugins.jcc_yui_companion.catalogue import Season
 from plugin.plugins.jcc_yui_companion.companion import CompanionSession
 from plugin.plugins.jcc_yui_companion.lineups import board_positions, lineup_records
-from plugin.plugins.jcc_yui_companion.matchup import SAMPLE_MATCHUP, clean_matchup
+from plugin.plugins.jcc_yui_companion.matchup import clean_matchup
 from plugin.plugins.jcc_yui_companion.tactics import TacticsPanel, lineup_progress
 
 SEASON = Season("测试赛季", "19", "S20", "19.19.1", "", {"lineup": "https://example.invalid/lineups"})
@@ -117,10 +117,15 @@ def test_legacy_matchup_action_does_not_expose_placeholder_data():
     asyncio.run(check())
 
 
-def test_sample_matchup_passes_its_own_contract():
-    cleaned = clean_matchup(SAMPLE_MATCHUP)
+def test_matchup_placeholder_contract_is_explicit():
+    cleaned = clean_matchup({
+        "status": "placeholder",
+        "message": "示例数据只用于预览布局。",
+        "streak": {"kind": "win", "count": 3},
+    })
     assert cleaned["status"] == "placeholder"
-    assert {"streak", "carousel", "needs", "units"} <= cleaned.keys()
+    assert cleaned["placeholder"] is True
+    assert cleaned["streak"] == {"kind": "win", "count": 3}
 
 
 def test_matchup_cleans_streak_carousel_needs_and_unit_stats():

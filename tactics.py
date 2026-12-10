@@ -93,6 +93,7 @@ class EquipmentView:
 class AnalysisView:
     generation: int
     match_revision: int
+    facts: dict
     table_revisions: dict[str, int]
     result: dict
 
@@ -163,6 +164,7 @@ class TacticsPanel:
                     checking_match
                     or view.generation != generation
                     or view.match_revision != session.match_revision
+                    or view.facts != facts
                 ):
                     continue
                 stale = bool(view.result.get("stale"))
@@ -357,10 +359,12 @@ class TacticsPanel:
         with session.lock:
             if self._analysis_numbers.get(topic) != number:
                 return {"status": "superseded"}
+            latest_facts, _ = session.match.view(time.monotonic())
             if topic in MATCH_TOPICS and (
                 generation != session.match_generation
                 or match_revision != session.match_revision
                 or session.match_needs_confirmation
+                or facts != latest_facts
             ):
                 self._analysis.pop(topic, None)
                 return {"status": "updated"}
@@ -370,7 +374,13 @@ class TacticsPanel:
             ):
                 self._analysis.pop(topic, None)
                 return {"status": "updated"}
-            self._analysis[topic] = AnalysisView(generation, match_revision, table_revisions, result)
+            self._analysis[topic] = AnalysisView(
+                generation,
+                match_revision,
+                facts if topic in MATCH_TOPICS else {},
+                table_revisions,
+                result,
+            )
         return {"status": result.get("status", "ok"), "topic": topic}
 
     async def refresh_catalogue(self) -> dict:
