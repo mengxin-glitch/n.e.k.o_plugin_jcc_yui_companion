@@ -1,4 +1,5 @@
 import asyncio
+import time
 from unittest.mock import AsyncMock, Mock
 
 from plugin.plugins.jcc_yui_companion.advisor import advise, clean_request
@@ -144,6 +145,12 @@ def test_matchup_reads_damage_type_sustain_and_contested_units():
     assert result["threats"][0]["champion"] == "射手乙"
 
 
+def test_matchup_does_not_recommend_antiheal_for_shields_alone():
+    result = run({}, topic="matchup", opponent=[{"name": "坦克甲"}])
+
+    assert not any(entry["need"] == "重伤" for entry in result["counter_items"])
+
+
 def test_matchup_needs_the_opponent_board():
     assert run({}, topic="matchup")["status"] == "needs_opponent"
 
@@ -210,7 +217,7 @@ def make_panel():
 
 def test_panel_keeps_library_but_drops_match_advice_after_a_new_match():
     session, references, panel = make_panel()
-    references.advice = AsyncMock(side_effect=lambda facts, request: {
+    references.advice = AsyncMock(side_effect=lambda facts, request, include_revisions=False: {
         "status": "ok", "topic": request["topic"], "answer_guide": "不给面板", "table_revisions": {},
     })
 
@@ -225,6 +232,51 @@ def test_panel_keeps_library_but_drops_match_advice_after_a_new_match():
             session.reset_match()
         assert set(panel.state()["analysis"]) == {"library"}
         assert (await panel.analyze({"topic": "nope"}))["status"] == "invalid_topic"
+
+    asyncio.run(check())
+
+
+def test_panel_discards_analysis_when_match_facts_change_during_lookup():
+    session, references, panel = make_panel()
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def advice(facts, request, *, include_revisions=False):
+        started.set()
+        await release.wait()
+        return {"status": "ok", "topic": request["topic"], "table_revisions": {}}
+
+    references.advice = advice
+
+    async def check():
+        task = asyncio.create_task(panel.analyze({"topic": "craft"}))
+        await started.wait()
+        with session.lock:
+            session.match.update({"components": ("锁子甲",)}, "player", time.monotonic())
+            session.match_revision += 1
+        release.set()
+        assert await task == {"status": "updated"}
+        assert "craft" not in panel.state()["analysis"]
+
+    asyncio.run(check())
+
+
+def test_panel_hides_analysis_when_catalogue_table_revision_changes(monkeypatch):
+    _, references, panel = make_panel()
+    revision = {"value": 4}
+    monkeypatch.setattr(
+        references.catalogue, "resource_status",
+        lambda _resource: {"status": "current", "revision": revision["value"]},
+    )
+    references.advice = AsyncMock(return_value={
+        "status": "ok", "topic": "library", "table_revisions": {"herourl": 4},
+    })
+
+    async def check():
+        assert (await panel.analyze({"topic": "library", "category": "hero"}))["status"] == "ok"
+        assert "library" in panel.state()["analysis"]
+        revision["value"] = 5
+        assert "library" not in panel.state()["analysis"]
 
     asyncio.run(check())
 

@@ -39,9 +39,11 @@ class Turn:
     status: str = "running"
 
 
-def _request_key(tool: str, arguments: dict, fields: frozenset[str]) -> str:
+def _request_key(tool: str, arguments: dict, fields: frozenset[str], context: Any = None) -> str:
     # Only the tool's own parameters identify a question; the host may add call metadata.
     question = {key: value for key, value in arguments.items() if key in fields}
+    if context is not None:
+        question["_cache_context"] = context
     try:
         return tool + json.dumps(question, ensure_ascii=False, sort_keys=True, default=str)
     except (TypeError, ValueError):
@@ -60,7 +62,7 @@ class LiveDialogue:
         self._finished: dict[str, tuple[float, Any]] = {}
 
     def wrap(self, tool: str, handler: Callable[..., Awaitable[Any]], *, budget: float | None = None,
-             parameters: dict | None = None):
+             parameters: dict | None = None, cache_context: Callable[[dict], Any | None] | None = None):
         """Record each call; with a budget, answer in time and finish the lookup in the background."""
 
         fields = frozenset((parameters or {}).get("properties", {}))
@@ -72,7 +74,7 @@ class LiveDialogue:
                 if budget is None:
                     result = await handler(**arguments)
                 else:
-                    result = await self._within_budget(tool, handler, arguments, budget, fields)
+                    result = await self._within_budget(tool, handler, arguments, budget, fields, cache_context)
                 if isinstance(result, dict) and isinstance(result.get("status"), str):
                     status = result["status"]
                 return result
@@ -85,8 +87,12 @@ class LiveDialogue:
         # Keep the handler's signature visible to the host and to the tool contract tests.
         return functools.wraps(handler)(call)
 
-    async def _within_budget(self, tool: str, handler, arguments: dict, budget: float, fields: frozenset[str]):
-        key = _request_key(tool, arguments, fields)
+    async def _within_budget(self, tool: str, handler, arguments: dict, budget: float, fields: frozenset[str],
+                             cache_context: Callable[[dict], Any | None] | None):
+        context = cache_context(arguments) if cache_context else None
+        if cache_context and context is None:
+            return await handler(**arguments)
+        key = _request_key(tool, arguments, fields, context)
         now = self.clock()
         self._finished = {k: v for k, v in self._finished.items() if now - v[0] < FINISHED_RESULT_SECONDS}
         if key and key in self._finished:
@@ -96,18 +102,27 @@ class LiveDialogue:
             task = asyncio.ensure_future(handler(**arguments))
             if key:
                 self._pending[key] = task
-                task.add_done_callback(lambda done, key=key: self._keep(key, done))
+                task.add_done_callback(
+                    lambda done, key=key, arguments=arguments, context=context:
+                    self._keep(key, done, arguments, cache_context, context)
+                )
         done, _ = await asyncio.wait({task}, timeout=budget)
         if task in done:
             if key:
                 self._finished.pop(key, None)
-            return task.result()
+            result = task.result()
+            if cache_context and cache_context(arguments) != context:
+                return dict(STILL_WORKING)
+            return result
         return dict(STILL_WORKING)
 
-    def _keep(self, key: str, task: asyncio.Task) -> None:
+    def _keep(self, key: str, task: asyncio.Task, arguments: dict,
+              cache_context: Callable[[dict], Any | None] | None, context: Any) -> None:
         if self._pending.get(key) is task:
             del self._pending[key]
         if task.cancelled() or task.exception() is not None:
+            return
+        if cache_context and cache_context(arguments) != context:
             return
         self._finished[key] = (self.clock(), task.result())
 

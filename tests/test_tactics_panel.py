@@ -101,32 +101,18 @@ def test_lineup_search_pick_ask_and_new_match_clears_the_target():
     asyncio.run(check())
 
 
-def test_matchup_uses_the_provider_and_cleans_its_output():
+def test_legacy_matchup_action_does_not_expose_placeholder_data():
     session, _, panel = make_panel()
 
     async def check():
-        assert (await panel.load_matchup())["status"] == "placeholder"
-        assert panel.state()["matchup"]["placeholder"] is True
-
-        provider = Mock()
-        provider.matchup = AsyncMock(return_value={
-            "status": "ok", "source": "资料库", "unknown": "drop",
-            "items": [{"item": "羊刀", "target": "金克丝", "fit": 140, "strength": -3, "state": "odd"}, {"no": "item"}],
-            "crafts": [{"components": ["弓"], "item": "羊刀"}],
-            "augments": [{"name": "海克斯", "strength": True, "synergy": 61.6}],
-        })
-        panel.matchup_provider = provider
-        panel.pick_lineup("7")  # Not shown, so no target.
-        assert (await panel.load_matchup())["status"] == "ok"
-        matchup = panel.state()["matchup"]
-        assert "unknown" not in matchup and matchup["placeholder"] is False
-        assert matchup["items"] == [{"item": "羊刀", "target": "金克丝", "fit": 100, "strength": 0, "state": "suggested"}]
-        assert "crafts" not in matchup
-        assert matchup["augments"] == [{"name": "海克斯", "synergy": 62}]
-        assert provider.matchup.await_args.kwargs == {"lineup": None}
-
-        provider.matchup = AsyncMock(side_effect=ValueError)
-        assert (await panel.load_matchup())["status"] == "unavailable"
+        assert await panel.load_matchup() == {
+            "status": "needs_opponent",
+            "message": "请在对位面板填写侦察到的对手弈子，再运行对位分析。",
+        }
+        assert "matchup" not in panel.state()
+        with session.lock:
+            session.require_match_confirmation()
+        assert (await panel.load_matchup())["status"] == "match_confirmation"
 
     asyncio.run(check())
 

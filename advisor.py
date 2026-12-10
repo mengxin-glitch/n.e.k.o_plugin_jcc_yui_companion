@@ -43,6 +43,7 @@ from .synergies import TABLES as SYNERGY_TABLES
 from .synergies import analyze as analyze_synergies
 
 TOPICS = ("library", "craft", "loadout", "strength", "augments", "matchup", "emblems", "needs", "carousel", "stars")
+MATCH_FACT_TOPICS = frozenset(("craft", "loadout", "strength", "augments", "matchup", "emblems", "needs", "carousel"))
 LIBRARY_CATEGORIES = ("hero", "trait", "equipment", "augment")
 STRENGTH_KINDS = ("equipment", "augment")
 SCORE_BASIS = "按官网图鉴效果、同版本官网阵容攻略和已确认的局面估算，不是对局胜率统计。"
@@ -79,7 +80,7 @@ REQUIRED_TABLES = {
     "stars": ("herourl",),
 }
 
-SUSTAIN = re.compile(r"【治疗】|治疗[^。]{0,16}生命值|回复[^。]{0,12}生命值|全能吸血|护盾")
+HEALING = re.compile(r"【治疗】|治疗[^。]{0,16}生命值|回复[^。]{0,12}生命值|全能吸血")
 OPPONENT_SCHEMA = {
     "type": "array",
     "maxItems": OPPONENT_LIMIT,
@@ -711,11 +712,11 @@ def counter_needs(ctx: Context, enemy: list[Champion], own_damage: str) -> list[
     elif damage:
         needs.append(("armor", "对面物理和魔法伤害都有"))
         needs.append(("resist", "对面物理和魔法伤害都有"))
-    sustain = [
-        champion.name for champion in enemy if SUSTAIN.search(clean(ctx.roster[champion.hero_id].get("skillDesc")))
+    healing = [
+        champion.name for champion in enemy if HEALING.search(clean(ctx.roster[champion.hero_id].get("skillDesc")))
     ]
-    if sustain:
-        needs.append(("重伤", f"{'、'.join(sustain[:3])}的技能有治疗或护盾"))
+    if healing:
+        needs.append(("重伤", f"{'、'.join(healing[:3])}的技能有治疗或回复"))
     frontline = sum(champion.role == FRONTLINE for champion in enemy)
     if frontline >= 3:
         shred = "魔抗击碎" if own_damage == "magic" else "护甲击碎"

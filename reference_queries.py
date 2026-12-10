@@ -6,9 +6,9 @@ import asyncio
 import time
 from typing import TYPE_CHECKING
 
+from .advisor import MATCH_FACT_TOPICS, required_tables, tables_for
 from .advisor import advise as run_advisor
 from .advisor import clean_request as clean_advisor_request
-from .advisor import required_tables, tables_for
 from .augments import existing_skill_crit, resolve_option
 from .catalogue_entries import catalogue_cost, champion_name_and_form, name_key_for
 from .equipment import TABLES as EQUIPMENT_TABLES
@@ -233,7 +233,7 @@ class ReferenceQueries:
         if not request["topic"]:
             return {"status": "invalid_topic", "message": "请指定要看的资料库或建议类型。"}
         facts: dict = {}
-        if use_match is not False:
+        if use_match is not False and request["topic"] in MATCH_FACT_TOPICS:
             with self.session.lock:
                 if self.session.match_needs_confirmation:
                     return {"status": "match_confirmation", "message": "请先确认已经开了新一局，还是继续刚才那局。"}
@@ -244,11 +244,13 @@ class ReferenceQueries:
             guide = self.session.reply_guide() + guide
         return {**result, "answer_guide": guide}
 
-    async def advice(self, facts: dict, request: dict) -> dict:
+    async def advice(self, facts: dict, request: dict, *, include_revisions: bool = False) -> dict:
         """Load the tables a topic needs and run it. Results carry season, version, source and check time."""
         try:
             async with asyncio.timeout(11):
-                season, data, reference = await self.catalogue.tables(tables_for(request))
+                season, data, reference = await self.catalogue.tables(
+                    tables_for(request), include_revisions=include_revisions,
+                )
         except TimeoutError:
             return {"status": "unavailable", "topic": request["topic"], "message": "这次查询官网超时，请稍后再试。"}
         reference.pop("answer_guide", None)

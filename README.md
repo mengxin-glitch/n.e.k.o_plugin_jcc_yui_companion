@@ -2,7 +2,7 @@
 
 这是一个面向 Windows 上的金铲铲之战 PC 版和猫娘计划 N.E.K.O. v0.9.1 的陪伴插件。看棋盘需要在猫娘计划中配置可用的视觉模型。Yui 的回复和语音沿用你在猫娘计划里的角色与语音设置。
 
-**English.** Yui JCC Companion is a Windows plugin for N.E.K.O. and Golden Spatula PC (金铲铲之战). Use **Chat only** for build, trait and augment questions, or **Watch and chat** to have your companion check the foreground game window. The **Yui Tactics Panel** shows match facts, matches published guides to your reported champions and items, and submits win or loss response requests to N.E.K.O. Use **Open tactics in browser** from the companion panel to view the same match in a browser. N.E.K.O. processes screenshots with your configured vision model. Third-party cloud providers receive the images when you use their service. Both panels follow the language selected in N.E.K.O.
+**English.** Yui JCC Companion is a Windows plugin for N.E.K.O. and Golden Spatula PC (金铲铲之战). Use **Chat only** for build, trait and augment questions, or **Watch and chat** to have your companion check the foreground game window. The **Yui Tactics Panel** groups match facts, lineup recommendations, equipment, matchups, videos and the searchable catalogue. Its matchup analysis uses the opponents you report and the same season data used by the chat adviser. Scores are rule-based estimates, not win-rate statistics. Use **Open tactics in browser** from the companion panel to view the same match in a browser. N.E.K.O. processes screenshots with your configured vision model. Third-party cloud providers receive the images when you use their service. Both panels follow the language selected in N.E.K.O.
 
 In the companion panel, set **Chat mode** to **Auto** to follow the Golden Spatula game process. Switching windows keeps Game chat active. The panel also offers manual Game and Everyday modes, and you can add other games by executable path in plugin settings. Mode changes quietly guide the character's replies. N.E.K.O. manages its own proactive conversations separately.
 
@@ -16,7 +16,7 @@ In the companion panel, set **Chat mode** to **Auto** to follow the Golden Spatu
 - 战术面板改为分区：本局、阵容、装备、对位、视频、资料库，顶部按钮切换。
 - 「问阵容」分步流程：按手牌推荐、按主C或羁绊找、或浏览攻略；阵容卡显示站位格子、已有和还缺的弈子，可定为目标阵容或直接问 Yui。
 - 「视频」区搜索 B 站攻略视频，搜不到时给出 B 站搜索页链接。
-- 「对位」区展示敌方对位、装备适配度与强度、合成建议、海克斯评分和弈子星级数值；「本局」区显示连胜连败、阵容当前需求和选秀建议。部分对位字段仍为占位示例，需等建议层接通后才显示实战结果。
+- 「对位」区可输入侦察到的敌方弈子，按本局确认的阵容与背包分析威胁和可做的针对装备；「本局」区可查询阵容需求和选秀建议。装备、强化和阵容评分按官网效果、攻略与当前局面估算，不是胜率。
 - 战术面板换成新的视觉设计：顶部渐变状态栏、分区标签、六边形站位格子和评分条。
 - 战术面板新增「查资料」搜索和「资料库」手动刷新，和角色聊天共用同一份官网资料。
 - 陪伴面板可在浏览器直接打开战术面板，沿用猫娘计划中正在运行的插件与对局状态。
@@ -41,7 +41,7 @@ In the companion panel, set **Chat mode** to **Auto** to follow the Golden Spatu
 
 「视频」按阵容、弈子或问题搜索 B 站视频，搜索词会自动加上「金铲铲」。视频搜索会访问 `api.bilibili.com`，只发送搜索词，不发送截图或聊天内容；结果拿不到时，面板会给出 B 站搜索页链接。
 
-「对位」区放敌方对位、装备适配度和强度、合成建议、海克斯搭配和弈子星级数值，分数均为 0 到 100。连胜连败显示在顶部状态栏，阵容当前需求和选秀建议显示在「本局」。目前资料库还未接入，点「更新建议」显示的是标明为示例的数据。数据接口见 `matchup.py`。
+在「对位」区填写侦察到的对手弈子并运行分析，可查看对手威胁、活跃羁绊、同行弈子，以及当前背包可做的针对装备。结果结合本局已确认的阵容、装备和官网资料。没有录入对手时，Yui 会提示补充；图鉴匹配不上的名字也会单独提示。「本局」里的「阵容当前需求」和「选秀建议」可分别按按钮运行。顶部连胜或连败只显示当前对局已确认的识别结果。
 
 需要把战术面板挪到另一个窗口时，在「金铲铲陪伴」里点「在浏览器打开战术面板」。浏览器打开标签页时可将该标签页拖成单独的窗口。浏览器和桌宠共用猫娘计划当前的插件进程，请保持猫娘计划和插件运行。
 
@@ -49,7 +49,7 @@ In the companion panel, set **Chat mode** to **Auto** to follow the Golden Spatu
 
 「查资料」可以直接搜弈子、羁绊、装备和强化，也认常用简称和装备俗称。面板和角色聊天走同一个官网查询，每次结果都标明赛季、版本和核对时间，用的是缓存时会提示。面板底部的「资料库」显示当前官网资料的版本和核对时间，点「立即刷新官网资料」会重新下载，半分钟内只能刷新一次。官网连不上时继续用上次成功取得的快照。
 
-「资料库与建议」（面板动作 `tactics_analyze`，聊天工具 `jcc_advisor`）按话题返回结果：`library` 分类浏览弈子、羁绊、装备和强化；`craft` 按散件列出能合什么、合给谁、先合哪件，每个散件只算一次；`loadout` 给已穿装备打 0–100 适配分并提示更合适的持有者；`strength` 给装备或强化打强度分；`augments` 看已选强化和候选的搭配；`matchup` 按你报的对手棋子分析伤害类型、回复能力和同行，推荐针对装备；`emblems` 找差一两个纹章就能升档的羁绊；`needs` 说阵容现在缺什么；`carousel` 按阵容排选秀格子；`stars` 查弈子各星级数值。分数按官网图鉴效果、同版本官网阵容攻略和已确认的局面估算，不是对局胜率统计。
+「资料库与建议」（面板动作 `tactics_analyze`，聊天工具 `jcc_advisor`）使用同一套分析规则。装备页的「更多分析」可查询合成顺序、已穿装备适配、装备或强化评分、强化搭配、纹章、弈子星级数值；本局页可查阵容需求和选秀；对位页结合玩家输入的敌方弈子给出威胁与针对装备。分数按官网效果、同版本官网攻略和已确认局面估算，不是对局胜率统计。查询会标记赛季、版本和缓存状态，局内事实或官网数据版本变更后旧结果会失效。
 
 「气氛组」按当前人设回应一轮或整局的胜负。点战术面板的胜负按钮后，插件会向猫娘计划提交回应请求。面板会显示猫娘计划是否接受了请求。接受只代表请求已进入本地提交流程，不代表角色已生成回复或播放语音，实际处理由猫娘计划当前会话决定。你也可以在角色聊天说「这轮赢了」「这轮输了」或「我吃鸡了」。
 

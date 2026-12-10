@@ -44,7 +44,7 @@ type LineupResult = {
 }
 type TacticsState = {
   role?: string
-  facts?: Partial<Record<Metric, string | number>>
+  facts?: Partial<Record<Metric | "win_streak" | "loss_streak", string | number>>
   match_needs_confirmation?: boolean
   has_lineup_facts?: boolean
   advice_round?: string
@@ -59,7 +59,7 @@ type TacticsState = {
   target_lineup?: { lineup: Lineup; progress: { have: string[]; missing: string[] } | null } | null
   lineup_question?: { lineup_id: string; name: string; question: string; submitted: boolean } | null
   videos?: VideoResult | null
-  matchup?: Matchup | null
+  analysis?: Record<string, AdvisorResult>
 }
 type Video = {
   title: string
@@ -76,21 +76,64 @@ type VideoResult = {
   search_url?: string
   videos?: Video[]
 }
-type Matchup = {
-  status: "ok" | "placeholder" | "needs_board" | "unavailable"
-  placeholder: boolean
-  source?: string
-  version?: string
-  updated_at?: string
+type AdvisorResult = {
+  status?: string
   message?: string
-  opponents?: { player?: string; lineup?: string; carry?: string; threat?: number; counters?: string[]; positioning?: string }[]
-  items?: { item: string; target?: string; fit?: number; strength?: number; state: "worn" | "ready" | "craft" | "suggested"; reason?: string }[]
-  crafts?: { components: string[]; item: string; target?: string; score?: number; reason?: string }[]
-  augments?: { name: string; tier?: string; strength?: number; synergy?: number; reason?: string }[]
-  streak?: { kind: "win" | "loss"; count: number; source?: string }
-  carousel?: { hero: string; item?: string; score?: number; reason?: string }[]
-  needs?: { kind: "unit" | "item" | "trait" | "level" | "gold"; label: string; priority?: number; detail?: string }[]
-  units?: { hero: string; star?: number; stats?: Record<string, string | number>; note?: string }[]
+  question?: string
+  next?: string
+  basis?: string
+  note?: string
+  season?: string
+  version?: string
+  version_checked_at?: string
+  stale?: boolean
+  opponent_units?: string[]
+  threats?: { champion: string; stars?: number; role?: string; equipment?: string[]; damage?: string }[]
+  active_traits?: { name: string; count: number; active_tier?: number }[]
+  counter_items?: {
+    need: string
+    reason: string
+    items: { item: string; ready: boolean; craftable_now: boolean; recipe: string[]; champion?: string; fit?: number }[]
+  }[]
+  contested?: string[]
+  contested_note?: string
+  unmatched_opponents?: string[]
+  needs?: { need: string; detail: string; champion?: string; items?: string[] }[]
+  wanted_components?: string[]
+  slots?: { champion: string; item: string; score?: number; reasons?: string[] }[]
+  plan?: { item: string; champion: string; components_used?: string[]; timing?: string; fit?: number }[]
+  craftable?: { item: string; champion?: string; recipe?: string[]; timing?: string; fit?: number; reasons?: string[] }[]
+  one_away?: { item: string; have: string[]; missing: string }[]
+  leftover_components?: string[]
+  champions?: {
+    champion: string
+    fit: number
+    fit_grade?: string
+    items: { item: string; fit: number; fit_grade?: string; reasons?: string[] }[]
+    guide_items_missing?: string[]
+  }[]
+  swaps?: { item: string; from: string; to: string; note?: string; fit_now?: number; fit_after?: number }[]
+  entries?: {
+    name?: string
+    item?: string
+    score?: number
+    fit?: number
+    fit_grade?: string
+    popularity?: number
+    rarity?: string
+    effect?: string
+    note?: string
+    champion?: string
+    stars?: number
+    health?: number | string
+    starting_mana?: number | string
+    max_mana?: number | string
+    ability_effect?: string
+  }[]
+  candidates?: { name: string; pairs_well?: string[]; conflicts?: string[]; tags?: string[] }[]
+  picked?: { name: string; tags?: string[] }[]
+  options?: { emblem: string; trait: string; from_tier?: number; to_tier?: number; emblems_needed?: number; ready?: boolean; craftable_now?: boolean; holders?: { champion: string }[]; recipe?: string[] }[]
+  levels?: { stars: number; health?: number | string; starting_mana?: number | string; max_mana?: number | string; ability_effect?: string }[]
 }
 type Translate = PluginSurfaceProps<TacticsState>["t"]
 type SearchCategory = typeof searchCategories[number]
@@ -449,11 +492,6 @@ function Chip({ children, tone }: { children?: any; tone?: "accent" | "gold" | "
   )
 }
 
-function Stars({ count }: { count?: number }) {
-  if (!count) return null
-  return <span style={{ color: "#f59e0b", letterSpacing: 1 }}>{"★".repeat(count)}</span>
-}
-
 function ScoreBar({ label, value }: { label: string; value?: number }) {
   if (value == null) return null
   return (
@@ -498,7 +536,11 @@ function TabBar({ options, current, t, onSelect }: {
 
 function HeroHeader({ state, role, t, extra }: { state?: TacticsState | null; role: string; t: Translate; extra?: any }) {
   const facts = state?.facts ?? {}
-  const streak = state?.matchup?.streak
+  const winStreak = Number(facts.win_streak ?? 0)
+  const lossStreak = Number(facts.loss_streak ?? 0)
+  const streak = winStreak > 0
+    ? { kind: "win", count: winStreak }
+    : lossStreak > 0 ? { kind: "loss", count: lossStreak } : null
   const target = state?.target_lineup
   const checking = state?.match_needs_confirmation === true
   return (
@@ -531,70 +573,86 @@ function HeroHeader({ state, role, t, extra }: { state?: TacticsState | null; ro
   )
 }
 
-function NeedsPane({ result, t }: { result?: Matchup | null; t: Translate }) {
-  if (!result?.needs?.length) return null
+function NeedsPane({ result, action, checkingMatch, t, onResult, onError }: {
+  result?: AdvisorResult
+  action?: EquipmentAction
+  checkingMatch: boolean
+  t: Translate
+  onResult: () => void
+  onError: (problem: Error) => void
+}) {
   return (
-    <Pane icon="📋" title={t("tactics.needs")} extra={result.placeholder ? <Chip>{t("tactics.sample")}</Chip> : undefined}>
-      {result.needs.map((need, index) => (
-        <div key={index} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-          <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-            <span>{needIcons[need.kind] ?? "•"}</span>
-            <span style={{ fontWeight: 600 }}>{need.label}</span>
+    <Pane
+      icon="📋"
+      title={t("tactics.needs")}
+      extra={action && !checkingMatch && (
+        <ActionButton action={action} values={{ topic: "needs" }} tone="primary" onResult={onResult} onError={onError}>
+          {t("tactics.analyzeNeeds")}
+        </ActionButton>
+      )}
+    >
+      {result?.message && <Text>{result.message}</Text>}
+      {result?.question && <Text>{result.question}</Text>}
+      {result?.next && <div style={{ borderLeft: "3px solid #7252d8", padding: "8px 10px", background: "rgba(114,82,216,0.06)" }}>{result.next}</div>}
+      {result?.needs?.map((need, index) => (
+        <div key={`${need.need}-${index}`} style={{ display: "flex", gap: 7, alignItems: "flex-start" }}>
+          <span>{needIcons[need.need] ?? "•"}</span>
+          <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+            <span style={{ fontWeight: 600 }}>{need.need}</span>
+            <span style={{ fontSize: 12, opacity: 0.8 }}>{need.detail}</span>
           </div>
-          <ScoreBar label={t("tactics.scorePriority")} value={need.priority} />
-          {need.detail && <span style={{ fontSize: 12, opacity: 0.8 }}>{need.detail}</span>}
         </div>
       ))}
+      {!!result?.wanted_components?.length && (
+        <Inline gap={6} wrap>
+          <Text>{t("tactics.wantedComponents")}</Text>
+          {result.wanted_components.map((item) => <Chip key={item}>{item}</Chip>)}
+        </Inline>
+      )}
+      {result?.stale && <Alert tone="warning" message={t("tactics.searchCache")} />}
     </Pane>
   )
 }
 
-function CarouselPane({ result, t }: { result?: Matchup | null; t: Translate }) {
-  if (!result?.carousel?.length) return null
+function CarouselPane({ result, action, checkingMatch, t, onResult, onError }: {
+  result?: AdvisorResult
+  action?: EquipmentAction
+  checkingMatch: boolean
+  t: Translate
+  onResult: () => void
+  onError: (problem: Error) => void
+}) {
   return (
-    <Pane icon="🎠" title={t("tactics.carousel")} extra={result.placeholder ? <Chip>{t("tactics.sample")}</Chip> : undefined}>
-      <TileGrid>
-        {result.carousel.map((pick, index) => (
-          <Tile key={index} highlight={index === 0}>
-            <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-              {index === 0 && <Chip tone="accent">{t("tactics.carouselBest")}</Chip>}
-              <span style={{ fontWeight: 700 }}>{pick.hero}</span>
-              {pick.item && <Chip>{pick.item}</Chip>}
-            </div>
-            <ScoreBar label={t("tactics.scoreValue")} value={pick.score} />
-            {pick.reason && <span style={{ fontSize: 12, opacity: 0.8 }}>{pick.reason}</span>}
-          </Tile>
-        ))}
-      </TileGrid>
-    </Pane>
-  )
-}
-
-function UnitStatsPane({ result, t }: { result?: Matchup | null; t: Translate }) {
-  if (!result?.units?.length) return null
-  return (
-    <Pane icon="📊" title={t("tactics.unitStats")} extra={result.placeholder ? <Chip>{t("tactics.sample")}</Chip> : undefined}>
-      <TileGrid>
-        {result.units.map((unit, index) => (
-          <Tile key={index}>
-            <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-              <span style={{ fontWeight: 700 }}>{unit.hero}</span>
-              <Stars count={unit.star} />
-            </div>
-            {unit.stats && (
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "2px 10px", fontSize: 12 }}>
-                {Object.entries(unit.stats).map(([name, value]) => (
-                  <div key={name} style={{ display: "flex", justifyContent: "space-between", gap: 6 }}>
-                    <span style={{ opacity: 0.75 }}>{name}</span>
-                    <span style={{ fontWeight: 700 }}>{String(value)}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-            {unit.note && <span style={{ fontSize: 12, opacity: 0.8 }}>{unit.note}</span>}
-          </Tile>
-        ))}
-      </TileGrid>
+    <Pane
+      icon="🎠"
+      title={t("tactics.carousel")}
+      extra={action && !checkingMatch && (
+        <ActionButton action={action} values={{ topic: "carousel" }} tone="primary" onResult={onResult} onError={onError}>
+          {t("tactics.analyzeCarousel")}
+        </ActionButton>
+      )}
+    >
+      {result?.message && <Text>{result.message}</Text>}
+      {result?.question && <Text>{result.question}</Text>}
+      {result?.next && <div style={{ borderLeft: "3px solid #7252d8", padding: "8px 10px", background: "rgba(114,82,216,0.06)" }}>{result.next}</div>}
+      {result?.slots?.map((pick, index) => (
+        <Tile key={`${pick.champion}-${pick.item}-${index}`} highlight={index === 0}>
+          <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+            {index === 0 && <Chip tone="accent">{t("tactics.carouselBest")}</Chip>}
+            <span style={{ fontWeight: 700 }}>{pick.champion}</span>
+            {pick.item && <Chip>{pick.item}</Chip>}
+          </div>
+          <ScoreBar label={t("tactics.scoreValue")} value={pick.score} />
+          {!!pick.reasons?.length && <span style={{ fontSize: 12, opacity: 0.8 }}>{pick.reasons.join(" · ")}</span>}
+        </Tile>
+      ))}
+      {!!result?.wanted_components?.length && (
+        <Inline gap={6} wrap>
+          <Text>{t("tactics.wantedComponents")}</Text>
+          {result.wanted_components.map((item) => <Chip key={item}>{item}</Chip>)}
+        </Inline>
+      )}
+      {result?.stale && <Alert tone="warning" message={t("tactics.searchCache")} />}
     </Pane>
   )
 }
@@ -611,7 +669,7 @@ function BoardGrid({ units, t }: { units: BoardUnit[]; t: Translate }) {
     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <span style={{ fontSize: 12, opacity: 0.75 }}>{t("tactics.boardHint")}</span>
-        <Button onClick={() => setFlipped(!flipped)}>{t("tactics.boardFlip")}</Button>
+        <Button onClick={() => { setFlipped(!flipped) }}>{t("tactics.boardFlip")}</Button>
       </div>
       <div style={{
         display: "flex", flexDirection: "column", alignItems: "center", padding: "10px 6px", borderRadius: 12,
@@ -818,7 +876,7 @@ function LineupSection({ state, find, actions, role, t, onResult, onError, onVid
           <Text>{t("tactics.consultStep1")}</Text>
           <Inline gap={8} wrap>
             {paths.map((option) => (
-              <Button key={option} tone={path === option ? "success" : "default"} onClick={() => setPath(option)}>
+              <Button key={option} tone={path === option ? "success" : "default"} onClick={() => { setPath(option) }}>
                 {t(`tactics.consultPath.${option}`)}
               </Button>
             ))}
@@ -879,111 +937,272 @@ function LineupSection({ state, find, actions, role, t, onResult, onError, onVid
 }
 
 function MatchupSection({ result, action, checkingMatch, t, onResult, onError }: {
-  result?: Matchup | null
+  result?: AdvisorResult
   action?: EquipmentAction
   checkingMatch: boolean
   t: Translate
   onResult: () => void
   onError: (problem: Error) => void
 }) {
-  const sample = result?.placeholder ? <Chip>{t("tactics.sample")}</Chip> : undefined
+  const [opponentText, setOpponentText] = useState("")
+  const opponent = opponentText
+    .split(/[、,，\n]+/)
+    .map((name) => name.trim())
+    .filter(Boolean)
+    .slice(0, 12)
+    .map((name) => ({ name }))
   return (
     <Stack gap={12}>
-      <Pane
-        icon="⚔️"
-        title={t("tactics.matchup")}
-        extra={action && !checkingMatch && (
-          <ActionButton action={action} values={{}} tone="primary" onResult={onResult} onError={onError}>
-            {t("tactics.matchupLoad")}
-          </ActionButton>
+      <Pane icon="⚔️" title={t("tactics.matchup")}>
+        <Text>{t("tactics.matchupHint")}</Text>
+        <label style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+          {t("tactics.matchupInput")}
+          <textarea
+            value={opponentText}
+            onChange={(event) => setOpponentText(event.currentTarget.value)}
+            maxLength={420}
+            placeholder={t("tactics.matchupInputHint")}
+            style={fieldStyle}
+          />
+        </label>
+        {!checkingMatch && action && (
+          <Inline gap={8}>
+            <ActionButton
+              action={action}
+              values={{ topic: "matchup", opponent }}
+              tone="primary"
+              onResult={onResult}
+              onError={onError}
+            >
+              {t("tactics.matchupRun")}
+            </ActionButton>
+          </Inline>
         )}
-      >
-        <span style={{ fontSize: 13, opacity: 0.8 }}>{t("tactics.matchupHint")}</span>
-        {result?.placeholder && <Alert tone="info" message={t("tactics.matchupPlaceholder")} />}
+        {checkingMatch && <Alert tone="info" message={t("tactics.confirmMatch")} />}
         {result?.message && <Text>{result.message}</Text>}
-        {result && (result.source || result.version) && (
-          <span style={{ fontSize: 12, opacity: 0.7 }}>
-            {t("tactics.matchupSource", { source: result.source ?? "", version: result.version ?? "", updated: result.updated_at ?? "" })}
-          </span>
+        {result?.question && <Text>{result.question}</Text>}
+        {result?.next && <div style={{ borderLeft: "3px solid #7252d8", padding: "8px 10px", background: "rgba(114,82,216,0.06)" }}>{result.next}</div>}
+        {result?.version && (
+          <Text>{t("tactics.analysisSource", {
+            season: result.season ?? "",
+            version: result.version,
+            checked: result.version_checked_at ?? "",
+          })}</Text>
         )}
-        {result && !["ok", "placeholder"].includes(result.status) && <Text>{t(`tactics.matchupStatus.${result.status}`)}</Text>}
+        {result?.stale && <Alert tone="warning" message={t("tactics.searchCache")} />}
+        {result?.basis && <Text>{result.basis}</Text>}
       </Pane>
-      {!!result?.opponents?.length && (
-        <Pane icon="👁️" title={t("tactics.matchupOpponents")} extra={sample}>
-          <TileGrid>
-            {result.opponents.map((opponent, index) => (
-              <Tile key={index} highlight={(opponent.threat ?? 0) >= 75}>
-                <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-                  <span style={{ fontWeight: 700 }}>{opponent.player}</span>
-                  {opponent.lineup && <Chip>{opponent.lineup}</Chip>}
-                </div>
-                {opponent.carry && <span style={{ fontSize: 12 }}>{t("tactics.matchupCarry", { hero: opponent.carry })}</span>}
-                <ScoreBar label={t("tactics.scoreThreat")} value={opponent.threat} />
-                {!!opponent.counters?.length && (
-                  <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-                    {opponent.counters.map((counter) => <Chip key={counter} tone="good">{counter}</Chip>)}
+      {!!result?.opponent_units?.length && (
+        <Pane icon="👁️" title={t("tactics.matchupOpponents")}>
+          <Inline gap={6} wrap>{result.opponent_units.map((name) => <Chip key={name}>{name}</Chip>)}</Inline>
+          {!!result.threats?.length && (
+            <TileGrid>
+              {result.threats.map((threat) => (
+                <Tile key={`${threat.champion}-${threat.stars ?? 0}`}>
+                  <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                    <strong>{threat.champion}</strong>
+                    {threat.stars && <Chip>{t("tactics.stars", { count: threat.stars })}</Chip>}
+                    {threat.damage && <Chip>{threat.damage}</Chip>}
                   </div>
-                )}
-                {opponent.positioning && <span style={{ fontSize: 12, opacity: 0.8 }}>{opponent.positioning}</span>}
-              </Tile>
-            ))}
-          </TileGrid>
+                  {!!threat.equipment?.length && (
+                    <Inline gap={5} wrap>{threat.equipment.map((item) => <Chip key={item}>{item}</Chip>)}</Inline>
+                  )}
+                </Tile>
+              ))}
+            </TileGrid>
+          )}
+          {!!result.active_traits?.length && (
+            <Inline gap={6} wrap>
+              {result.active_traits.map((trait) => (
+                <Chip key={trait.name}>{trait.name} {trait.count}</Chip>
+              ))}
+            </Inline>
+          )}
         </Pane>
       )}
-      {!!result?.items?.length && (
-        <Pane icon="🛡️" title={t("tactics.matchupItems")} extra={sample}>
-          <TileGrid>
-            {result.items.map((item, index) => (
-              <Tile key={index}>
-                <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-                  <span style={{ fontWeight: 700 }}>{item.item}</span>
-                  <Chip tone={item.state === "worn" || item.state === "ready" ? "good" : item.state === "craft" ? "accent" : "plain"}>
-                    {t(`tactics.itemState.${item.state}`)}
-                  </Chip>
-                </div>
-                {item.target && <span style={{ fontSize: 12 }}>{t("tactics.itemTarget", { hero: item.target })}</span>}
-                <ScoreBar label={t("tactics.scoreFit")} value={item.fit} />
-                <ScoreBar label={t("tactics.scoreStrength")} value={item.strength} />
-                {item.reason && <span style={{ fontSize: 12, opacity: 0.8 }}>{item.reason}</span>}
-              </Tile>
-            ))}
-          </TileGrid>
-        </Pane>
-      )}
-      {!!result?.crafts?.length && (
-        <Pane icon="⚒️" title={t("tactics.matchupCrafts")} extra={sample}>
-          {result.crafts.map((craft, index) => (
-            <Tile key={index}>
-              <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-                {craft.components.map((part, partIndex) => <Chip key={partIndex}>{part}</Chip>)}
-                <span>→</span>
-                <span style={{ fontWeight: 700 }}>{craft.item}</span>
-                {craft.target && <span style={{ fontSize: 12, opacity: 0.8 }}>{t("tactics.itemTarget", { hero: craft.target })}</span>}
-              </div>
-              <ScoreBar label={t("tactics.scoreValue")} value={craft.score} />
-              {craft.reason && <span style={{ fontSize: 12, opacity: 0.8 }}>{craft.reason}</span>}
-            </Tile>
+      {!!result?.counter_items?.length && (
+        <Pane icon="🛡️" title={t("tactics.matchupItems")}>
+          {result.counter_items.map((need) => (
+            <div key={need.need} style={{ display: "flex", flexDirection: "column", gap: 7 }}>
+              <strong>{need.need}</strong>
+              <Text>{need.reason}</Text>
+              {!!need.items.length && (
+                <TileGrid>
+                  {need.items.map((item) => (
+                    <Tile key={item.item}>
+                      <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                        <strong>{item.item}</strong>
+                        {item.ready && <Chip tone="good">{t("tactics.itemReady")}</Chip>}
+                        {!item.ready && item.craftable_now && <Chip tone="accent">{t("tactics.itemCraftable")}</Chip>}
+                      </div>
+                      {item.champion && <Text>{t("tactics.itemTarget", { hero: item.champion })}</Text>}
+                      {!!item.recipe.length && (
+                        <Inline gap={5} wrap>{item.recipe.map((part, index) => <Chip key={`${part}-${index}`}>{part}</Chip>)}</Inline>
+                      )}
+                      {item.fit != null && <ScoreBar label={t("tactics.scoreFit")} value={item.fit} />}
+                    </Tile>
+                  ))}
+                </TileGrid>
+              )}
+            </div>
           ))}
+          {!!result.contested?.length && <Text>{t("tactics.contestedUnits", { units: result.contested.join(" · ") })}</Text>}
+          {result.contested_note && <Text>{result.contested_note}</Text>}
         </Pane>
       )}
-      {!!result?.augments?.length && (
-        <Pane icon="💠" title={t("tactics.matchupAugments")} extra={sample}>
-          <TileGrid>
-            {result.augments.map((augment, index) => (
-              <Tile key={index}>
-                <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-                  <span style={{ fontWeight: 700 }}>{augment.name}</span>
-                  {augment.tier && <Chip tone={augment.tier.includes("彩") ? "accent" : augment.tier.includes("金") ? "gold" : "plain"}>{augment.tier}</Chip>}
-                </div>
-                <ScoreBar label={t("tactics.scoreStrength")} value={augment.strength} />
-                <ScoreBar label={t("tactics.scoreSynergy")} value={augment.synergy} />
-                {augment.reason && <span style={{ fontSize: 12, opacity: 0.8 }}>{augment.reason}</span>}
-              </Tile>
-            ))}
-          </TileGrid>
-        </Pane>
+      {!!result?.unmatched_opponents?.length && (
+        <Alert tone="warning" message={t("tactics.unmatchedOpponents", { units: result.unmatched_opponents.join(" · ") })} />
       )}
-      <UnitStatsPane result={result} t={t} />
+    </Stack>
+  )
+}
+
+const advisorTopics = ["craft", "loadout", "strength", "augments", "emblems", "stars"] as const
+type AdvisorTopic = typeof advisorTopics[number]
+
+function AdvisorResultCard({ topic, result, t }: { topic: AdvisorTopic; result?: AdvisorResult; t: Translate }) {
+  if (!result) return null
+  const rows: Record<string, any>[] = topic === "craft"
+    ? (result.plan?.length ? result.plan : result.craftable ?? []) as Record<string, any>[]
+    : topic === "loadout"
+      ? result.champions as Record<string, any>[] ?? []
+      : topic === "strength"
+        ? result.entries as Record<string, any>[] ?? []
+        : topic === "augments"
+          ? result.candidates as Record<string, any>[] ?? []
+          : topic === "emblems"
+            ? result.options as Record<string, any>[] ?? []
+            : result.levels as Record<string, any>[] ?? []
+  return (
+    <Card>
+      <Stack gap={9}>
+        {result.version && (
+          <Text>{t("tactics.analysisSource", {
+            season: result.season ?? "",
+            version: result.version,
+            checked: result.version_checked_at ?? "",
+          })}</Text>
+        )}
+        {result.stale && <Alert tone="warning" message={t("tactics.searchCache")} />}
+        {result.message && <Text>{result.message}</Text>}
+        {result.question && <Text>{result.question}</Text>}
+        {result.next && <div style={{ borderLeft: "3px solid #7252d8", padding: "8px 10px", background: "rgba(114,82,216,0.06)" }}>{result.next}</div>}
+        {result.basis && <Text>{result.basis}</Text>}
+        {result.note && <Text>{result.note}</Text>}
+        {topic === "craft" && !!result.leftover_components?.length && (
+          <Text>{t("tactics.remainingComponents", { items: result.leftover_components.join(" · ") })}</Text>
+        )}
+        {topic === "craft" && !!result.one_away?.length && (
+          <Text>{t("tactics.oneAway", { items: result.one_away.map((entry) => `${entry.item}（还缺${entry.missing}）`).join(" · ") })}</Text>
+        )}
+        {topic === "loadout" && !!result.swaps?.length && (
+          <Text>{result.swaps.map((swap) => `${swap.item}：${swap.from} → ${swap.to}`).join(" · ")}</Text>
+        )}
+        {rows.map((row, index) => {
+          const title = row.item ?? row.champion ?? row.name ?? row.emblem ?? row.trait ?? (
+            row.stars != null ? t("tactics.stars", { count: row.stars }) : t("tactics.analysisEntry", { index: index + 1 })
+          )
+          const score = row.score ?? row.fit ?? row.popularity
+          const detail = row.timing ?? row.detail ?? row.effect ?? row.ability_effect ?? row.note
+          const tags = [
+            row.fit_grade,
+            row.role,
+            row.to_tier != null ? t("tactics.emblemTier", { tier: row.to_tier }) : "",
+          ].filter(Boolean)
+          const secondary = row.reasons ?? row.notes ?? row.pairs_well ?? row.conflicts ?? []
+          const items = Array.isArray(row.items)
+            ? row.items.map((item: any) => typeof item === "string" ? item : `${item.item ?? ""}${item.fit != null ? ` ${item.fit}` : ""}`).filter(Boolean)
+            : []
+          const recipe = Array.isArray(row.recipe) ? row.recipe : Array.isArray(row.components_used) ? row.components_used : []
+          const holders = Array.isArray(row.holders) ? row.holders.map((holder: any) => holder.champion).filter(Boolean) : []
+          return (
+            <Tile key={`${String(title)}-${index}`}>
+              <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                <strong>{String(title)}</strong>
+                {tags.map((tag: string) => <Chip key={tag}>{tag}</Chip>)}
+                {score != null && <Chip tone="accent">{t("tactics.scoreValue")} {score}</Chip>}
+              </div>
+              {detail && <Text>{String(detail)}</Text>}
+              {!!recipe.length && <Inline gap={5} wrap>{recipe.map((item: string, itemIndex: number) => <Chip key={`${item}-${itemIndex}`}>{item}</Chip>)}</Inline>}
+              {!!items.length && <Text>{items.join(" · ")}</Text>}
+              {!!holders.length && <Text>{t("tactics.emblemHolders", { heroes: holders.join(" · ") })}</Text>}
+              {!!secondary.length && <Text>{secondary.join(" · ")}</Text>}
+            </Tile>
+          )
+        })}
+      </Stack>
+    </Card>
+  )
+}
+
+function AdvisorSection({ action, results, checkingMatch, t, onResult, onError }: {
+  action?: EquipmentAction
+  results?: Record<string, AdvisorResult>
+  checkingMatch: boolean
+  t: Translate
+  onResult: () => void
+  onError: (problem: Error) => void
+}) {
+  const [topic, setTopic] = useState<AdvisorTopic>("craft")
+  const [champion, setChampion] = useState("")
+  const [namesText, setNamesText] = useState("")
+  const [kind, setKind] = useState<"equipment" | "augment">("equipment")
+  const names = namesText.split(/[、,，\n]+/).map((name) => name.trim()).filter(Boolean).slice(0, 6)
+  const result = results?.[topic]
+  const values = {
+    topic,
+    ...(topic === "strength" ? { kind, champion: champion.trim(), names } : {}),
+    ...(topic === "augments" ? { names } : {}),
+    ...(topic === "stars" ? { champion: champion.trim() } : {}),
+  }
+  return (
+    <Stack gap={10}>
+      <Pane icon="🧠" title={t("tactics.analyze")}>
+        <Inline gap={8} wrap align="end">
+          <label>
+            {t("tactics.analysisTopic")}
+            <select value={topic} onChange={(event) => setTopic(event.currentTarget.value as AdvisorTopic)} style={fieldStyle}>
+              {advisorTopics.map((option) => (
+                <option key={option} value={option}>{t(`tactics.analysis.${option}`)}</option>
+              ))}
+            </select>
+          </label>
+          {topic === "strength" && (
+            <>
+              <label>
+                {t("tactics.strengthKind")}
+                <select value={kind} onChange={(event) => setKind(event.currentTarget.value as "equipment" | "augment")} style={fieldStyle}>
+                  <option value="equipment">{t("tactics.searchCategoryOption.equipment")}</option>
+                  <option value="augment">{t("tactics.searchCategoryOption.augment")}</option>
+                </select>
+              </label>
+              <label>
+                {t("tactics.equipmentChampion")}
+                <input value={champion} onChange={(event) => setChampion(event.currentTarget.value)} maxLength={36} style={fieldStyle} />
+              </label>
+            </>
+          )}
+          {topic === "stars" && (
+            <label>
+              {t("tactics.starChampion")}
+              <input value={champion} onChange={(event) => setChampion(event.currentTarget.value)} maxLength={36} style={fieldStyle} />
+            </label>
+          )}
+          {(topic === "strength" || topic === "augments") && (
+            <label>
+              {t("tactics.analysisNames")}
+              <input value={namesText} onChange={(event) => setNamesText(event.currentTarget.value)} maxLength={180} style={fieldStyle} />
+            </label>
+          )}
+          {!checkingMatch && action && (
+            <ActionButton action={action} values={values} tone="primary" onResult={onResult} onError={onError}>
+              {t("tactics.analysisRun")}
+            </ActionButton>
+          )}
+        </Inline>
+        {checkingMatch && <Alert tone="info" message={t("tactics.confirmMatch")} />}
+      </Pane>
+      <AdvisorResultCard topic={topic} result={result} t={t} />
     </Stack>
   )
 }
@@ -1063,7 +1282,7 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState>) {
   const pickLineup = actions.find(({ id }) => id === "tactics_pick_lineup")
   const askLineup = actions.find(({ id }) => id === "tactics_ask_lineup")
   const findVideos = actions.find(({ id }) => id === "tactics_videos")
-  const loadMatchup = actions.find(({ id }) => id === "tactics_matchup")
+  const analyze = actions.find(({ id }) => id === "tactics_analyze")
   const lineupActions: LineupActions = { pick: pickLineup, ask: askLineup, videos: findVideos }
   const enabled = Boolean(findLineups)
   const role = state?.role ?? "YUI"
@@ -1084,7 +1303,7 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState>) {
     match: enabled,
     lineup: Boolean(findLineups),
     equipment: Boolean(loadEquipment),
-    matchup: Boolean(loadMatchup),
+    matchup: Boolean(analyze),
     videos: Boolean(findVideos),
     library: enabled,
   }
@@ -1176,12 +1395,26 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState>) {
                 ))}
               </Pane>
             ) : null}
-            <NeedsPane result={state?.matchup} t={t} />
-            <CarouselPane result={state?.matchup} t={t} />
+            <NeedsPane
+              result={state?.analysis?.needs}
+              action={analyze}
+              checkingMatch={checkingMatch}
+              t={t}
+              onResult={clearError}
+              onError={showError}
+            />
+            <CarouselPane
+              result={state?.analysis?.carousel}
+              action={analyze}
+              checkingMatch={checkingMatch}
+              t={t}
+              onResult={clearError}
+              onError={showError}
+            />
             {target ? (
               <TargetLineupCard target={target} question={state?.lineup_question} actions={lineupActions} role={role} t={t} onResult={clearError} onError={showError} />
             ) : findLineups && (
-              <Pane icon="🧩" title={t("tactics.noTarget")} extra={<Button tone="success" onClick={() => setSection("lineup")}>{t("tactics.goConsult")}</Button>} />
+              <Pane icon="🧩" title={t("tactics.noTarget")} extra={<Button tone="success" onClick={() => { setSection("lineup") }}>{t("tactics.goConsult")}</Button>} />
             )}
             {reportOutcome && !checkingMatch && (
               <Pane icon="🎉" title={t("tactics.cheers")}>
@@ -1239,12 +1472,23 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState>) {
           />
         )}
         {current === "equipment" && loadEquipment && (
-          checkingMatch
-            ? <Text>{t("tactics.confirmMatch")}</Text>
-            : <EquipmentCard action={loadEquipment} result={state?.equipment} t={t} onResult={clearError} onError={showError} />
+          <Stack gap={12}>
+            {checkingMatch
+              ? <Text>{t("tactics.confirmMatch")}</Text>
+              : <EquipmentCard action={loadEquipment} result={state?.equipment} t={t} onResult={clearError} onError={showError} />
+            }
+            <AdvisorSection
+              action={analyze}
+              results={state?.analysis}
+              checkingMatch={checkingMatch}
+              t={t}
+              onResult={clearError}
+              onError={showError}
+            />
+          </Stack>
         )}
         {current === "matchup" && (
-          <MatchupSection result={state?.matchup} action={loadMatchup} checkingMatch={checkingMatch} t={t} onResult={clearError} onError={showError} />
+          <MatchupSection result={state?.analysis?.matchup} action={analyze} checkingMatch={checkingMatch} t={t} onResult={clearError} onError={showError} />
         )}
         {current === "videos" && findVideos && (
           <VideoSection

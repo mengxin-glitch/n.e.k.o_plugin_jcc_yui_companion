@@ -213,6 +213,55 @@ def test_read_only_queries_answer_within_budget_and_finish_in_background():
     asyncio.run(check())
 
 
+def test_contextual_read_only_cache_is_scoped_to_match_and_confirmation_state():
+    async def check():
+        live = LiveDialogue()
+        release_old = asyncio.Event()
+        context = {"generation": 1, "revision": 2, "confirmation": False}
+        calls = []
+
+        async def lookup(*, query, **_):
+            observed = (context["generation"], context["revision"])
+            calls.append(observed)
+            if observed == (1, 2):
+                await release_old.wait()
+            if context["confirmation"]:
+                return {"status": "match_confirmation"}
+            return {"status": "ok", "observed": observed}
+
+        def cache_context(_arguments):
+            if context["confirmation"]:
+                return None
+            return {
+                "generation": context["generation"],
+                "revision": context["revision"],
+                "season": "19.19.1",
+            }
+
+        tool = live.wrap(
+            "jcc_advisor", lookup, budget=0.01,
+            parameters={"properties": {"query": {}}},
+            cache_context=cache_context,
+        )
+        assert await tool(query="看阵容") == STILL_WORKING
+        assert await tool(query="看阵容") == STILL_WORKING
+        assert calls == [(1, 2)]
+
+        context["revision"] = 3
+        release_old.set()
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+
+        assert await tool(query="看阵容") == {"status": "ok", "observed": (1, 3)}
+        assert calls == [(1, 2), (1, 3)]
+
+        context["confirmation"] = True
+        assert await tool(query="看阵容") == {"status": "match_confirmation"}
+        assert calls == [(1, 2), (1, 3), (1, 3)]
+
+    asyncio.run(check())
+
+
 def test_failed_calls_are_recorded_and_raised():
     async def check():
         live = LiveDialogue()

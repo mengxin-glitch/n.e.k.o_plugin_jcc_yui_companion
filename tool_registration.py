@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from .advisor import MATCH_FACT_TOPICS, tables_for
 from .advisor import TOOL_PARAMETERS as ADVISOR_PARAMETERS
+from .advisor import clean_request as clean_advisor_request
 from .augment_pool import TOOL_PARAMETERS as AUGMENT_POOL_PARAMETERS
 from .game_chat import CHAT_GAME_PARAMETER, CHAT_MODE_PARAMETER
 from .knowledge import TOOL_PARAMETERS as KNOWLEDGE_PARAMETERS
@@ -83,6 +85,29 @@ def register_tools(
     plugin: NekoPluginBase, session: CompanionSession, references: ReferenceQueries, match_coach: MatchCoach,
 ):
     live = session.live
+
+    def advisor_cache_context(arguments: dict):
+        request = clean_advisor_request(arguments)
+        if not request["topic"]:
+            return None
+        uses_match = request["topic"] in MATCH_FACT_TOPICS and arguments.get("use_match") is not False
+        with session.lock:
+            if uses_match and session.match_needs_confirmation:
+                return None
+            generation = session.match_generation if uses_match else None
+            revision = session.match_revision if uses_match else None
+        resources = tables_for(request)
+        season = references.catalogue.season_status()
+        return {
+            "match_generation": generation,
+            "match_revision": revision,
+            "season_version": season.get("version") if season else None,
+            "table_revisions": {
+                resource: references.catalogue.resource_status(resource).get("revision")
+                for resource in resources
+            },
+        }
+
     plugin.register_llm_tool(
         name=TOOL_NAME,
         description=COMPANION_TOOL_DESCRIPTION,
@@ -132,7 +157,8 @@ def register_tools(
         parameters=ADVISOR_PARAMETERS,
         # Read-only: it never changes the match, so a slow catalogue can answer with a short holding line.
         handler=live.wrap(
-            ADVISOR_TOOL, references.advise, budget=READ_ONLY_BUDGET_SECONDS, parameters=ADVISOR_PARAMETERS,
+            ADVISOR_TOOL, references.advise, budget=READ_ONLY_BUDGET_SECONDS,
+            parameters=ADVISOR_PARAMETERS, cache_context=advisor_cache_context,
         ),
         timeout=14,
         role=session.role,

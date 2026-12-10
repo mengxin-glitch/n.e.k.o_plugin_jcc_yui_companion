@@ -11,7 +11,6 @@ from .advisor import clean_request as clean_advisor_request
 from .bilibili import BilibiliSearch
 from .catalogue_entries import normalize
 from .equipment import clean_request
-from .matchup import MatchupProvider, PlaceholderMatchup, clean_matchup
 from .personas import PERSONAS
 from .reactions import OUTCOME_LABELS, REACTION_GUIDE
 
@@ -90,6 +89,14 @@ class EquipmentView:
     table_revision: int | None
 
 
+@dataclass(frozen=True)
+class AnalysisView:
+    generation: int
+    match_revision: int
+    table_revisions: dict[str, int]
+    result: dict
+
+
 class TacticsPanel:
     def __init__(self, session: CompanionSession, references: ReferenceQueries):
         self.session = session
@@ -104,15 +111,13 @@ class TacticsPanel:
         self.search: dict | None = None
         self._search_number = 0
         self.catalogue_refresh: dict | None = None
-        self._analysis: dict[str, tuple[int, dict]] = {}
+        self._analysis: dict[str, AnalysisView] = {}
         self._analysis_numbers: dict[str, int] = {}
         self.target: tuple[int, dict] | None = None
         self._lineup_question: dict | None = None
         self.videos: dict | None = None
         self._video_number = 0
         self.video_search = BilibiliSearch()
-        self.matchup_provider: MatchupProvider = PlaceholderMatchup()
-        self.matchup: tuple[int, dict] | None = None
 
     def _equipment_for_match(self, facts: dict) -> EquipmentView | None:
         view = self._equipment
@@ -152,13 +157,33 @@ class TacticsPanel:
             ):
                 lineup = None
             target = self._current_target(facts, generation, checking_match)
-            matchup = self.matchup[1] if self.matchup and self.matchup[0] == generation else None
+            analysis = {}
+            for topic, view in self._analysis.items():
+                if topic in MATCH_TOPICS and (
+                    checking_match
+                    or view.generation != generation
+                    or view.match_revision != session.match_revision
+                ):
+                    continue
+                stale = bool(view.result.get("stale"))
+                revisions_match = True
+                for resource, revision in view.table_revisions.items():
+                    table = self.references.catalogue.resource_status(resource)
+                    if table.get("revision") != revision:
+                        revisions_match = False
+                        break
+                    stale = stale or table.get("status") == "stale"
+                if not revisions_match:
+                    continue
+                analysis[topic] = {**view.result, "stale": stale} if stale else view.result
             recent_rounds = session.match.review.entries()
             latest = recent_rounds[-1] if recent_rounds and not checking_match else {}
             return {
                 "role": session.role,
                 "facts": {
-                    key: facts[key] for key in ("round", "health", "gold", "level")
+                    key: facts[key] for key in (
+                        "round", "health", "gold", "level", "win_streak", "loss_streak",
+                    )
                     if key in facts and not checking_match
                 },
                 "match_needs_confirmation": checking_match,
@@ -168,17 +193,13 @@ class TacticsPanel:
                 "lineups": lineup,
                 "equipment": self._equipment_state(facts),
                 "search": self.search,
-                "analysis": {
-                    topic: result for topic, (result_generation, result) in self._analysis.items()
-                    if topic not in MATCH_TOPICS or (result_generation == generation and not checking_match)
-                },
+                "analysis": analysis,
                 "target_lineup": target and {
                     "lineup": target,
                     "progress": None if checking_match else lineup_progress(target, facts),
                 },
                 "lineup_question": self._lineup_question,
                 "videos": self.videos,
-                "matchup": None if checking_match else matchup,
                 "catalogue": self.references.catalogue.season_status(),
                 "catalogue_refresh": self.catalogue_refresh,
                 "reaction": session.reaction.view() if session.reaction and not checking_match else None,
@@ -324,17 +345,32 @@ class TacticsPanel:
             number = self._analysis_numbers.get(topic, 0) + 1
             self._analysis_numbers[topic] = number
             generation = session.match_generation
+            match_revision = session.match_revision
             facts, _ = session.match.view(time.monotonic())
-        result = await self.references.advice(facts if topic in MATCH_TOPICS else {}, request)
+        result = await self.references.advice(
+            facts if topic in MATCH_TOPICS else {}, request, include_revisions=True,
+        )
+        table_revisions = result.get("table_revisions", {})
+        table_revisions = dict(table_revisions) if isinstance(table_revisions, dict) else {}
         result = {key: value for key, value in result.items() if key not in ANALYSIS_DROPPED_FIELDS}
         result["request"] = {key: value for key, value in request.items() if key != "topic"}
         with session.lock:
             if self._analysis_numbers.get(topic) != number:
                 return {"status": "superseded"}
-            if topic in MATCH_TOPICS and generation != session.match_generation:
+            if topic in MATCH_TOPICS and (
+                generation != session.match_generation
+                or match_revision != session.match_revision
+                or session.match_needs_confirmation
+            ):
                 self._analysis.pop(topic, None)
                 return {"status": "updated"}
-            self._analysis[topic] = (generation, result)
+            if any(
+                self.references.catalogue.resource_status(resource).get("revision") != revision
+                for resource, revision in table_revisions.items()
+            ):
+                self._analysis.pop(topic, None)
+                return {"status": "updated"}
+            self._analysis[topic] = AnalysisView(generation, match_revision, table_revisions, result)
         return {"status": result.get("status", "ok"), "topic": topic}
 
     async def refresh_catalogue(self) -> dict:
@@ -410,13 +446,11 @@ class TacticsPanel:
             if entry is None:
                 return {"status": "not_found"}
             self.target = (session.match_generation, entry)
-            self.matchup = None
         return {"status": "ok", "name": entry.get("name")}
 
     def clear_target(self) -> dict:
         with self.session.lock:
             self.target = None
-            self.matchup = None
         return {"status": "ok"}
 
     def ask_about_lineup(self, lineup_id: str = "", question: str = "") -> dict:
@@ -482,27 +516,11 @@ class TacticsPanel:
         return {"status": result["status"], "count": len(result.get("videos", ()))}
 
     async def load_matchup(self) -> dict:
-        """Ask the matchup provider for opponent, item and augment advice."""
-        session = self.session
-        with session.lock:
-            if session.match_needs_confirmation:
+        """Keep the legacy panel action honest while matchup queries use the shared advisor."""
+        with self.session.lock:
+            if self.session.match_needs_confirmation:
                 return {"status": "match_confirmation"}
-            generation = session.match_generation
-            facts, _ = session.match.view(time.monotonic())
-            target = self._current_target(facts, generation, False)
-        try:
-            async with asyncio.timeout(10):
-                raw = await self.matchup_provider.matchup(dict(facts), lineup=target)
-        except Exception as error:  # A provider bug must not break the panel.
-            if not isinstance(error, TimeoutError):
-                session.host.logger.warning(f"对位建议读取失败（{type(error).__name__}）")
-            raw = {"status": "unavailable"}
-        matchup = clean_matchup(raw)
-        with session.lock:
-            if generation != session.match_generation:
-                return {"status": "updated"}
-            self.matchup = (generation, matchup)
-        return {"status": matchup["status"]}
+        return {"status": "needs_opponent", "message": "请在对位面板填写侦察到的对手弈子，再运行对位分析。"}
 
     def ask_for_reaction(self) -> bool:
         session = self.session
