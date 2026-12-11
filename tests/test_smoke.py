@@ -111,13 +111,17 @@ def test_dedicated_golden_spatula_panel_is_packaged_alongside_hosted_surfaces() 
     surfaces = {panel["id"] for panel in manifest["ui"]["panel"]}
     html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
     generated = json.loads((ROOT / "static" / "build.json").read_text(encoding="utf-8"))
+    dedicated_css = (ROOT / "static" / "desktop.css").read_text(encoding="utf-8")
+    tactics_source = (ROOT / "ui" / "tactics.tsx").read_text(encoding="utf-8")
 
-    assert manifest["version"] == metadata["version"] == "0.9.52"
+    assert manifest["version"] == metadata["version"] == "0.9.53"
     assert manifest["ui"]["expose_legacy_static_panel"] is False
     assert surfaces == {"main", "tactics"}
     assert html.count('id="root"') == 1
     assert '<script type="module" src="./desktop.js"></script>' in html
     assert '"/ui/plugins/' not in html
+    assert 'className="jcc-match-hero"' in tactics_source
+    assert ".jcc-content .jcc-match-hero" in dedicated_css
     assert "ui/desktop.tsx" in generated["sources"]
     for source, expected_hash in generated["sources"].items():
         text = (ROOT / source).read_text(encoding="utf-8")

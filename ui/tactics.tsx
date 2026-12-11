@@ -600,7 +600,7 @@ function HeroHeader({ state, role, t, extra }: { state?: TacticsState | null; ro
   const target = state?.target_lineup
   const checking = state?.match_needs_confirmation === true
   return (
-    <div style={{ borderRadius: 18, padding: 16, background: theme.accent, color: "#fff", boxShadow: "0 6px 20px rgba(139,92,246,0.3)" }}>
+    <div className="jcc-match-hero" style={{ borderRadius: 18, padding: 16, background: theme.accent, color: "#fff", boxShadow: "0 6px 20px rgba(139,92,246,0.3)" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
         <div>
           <div style={{ fontSize: 12, opacity: 0.85 }}>{t("tactics.heroCompanion", { role })}</div>

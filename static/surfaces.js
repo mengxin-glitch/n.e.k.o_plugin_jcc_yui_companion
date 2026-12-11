@@ -1011,7 +1011,7 @@ function HeroHeader({ state, role, t, extra }) {
   const target = _optionalChain([state, 'optionalAccess', _34 => _34.target_lineup])
   const checking = _optionalChain([state, 'optionalAccess', _35 => _35.match_needs_confirmation]) === true
   return (
-    h('div', { style: { borderRadius: 18, padding: 16, background: theme.accent, color: "#fff", boxShadow: "0 6px 20px rgba(139,92,246,0.3)" },}
+    h('div', { className: "jcc-match-hero", style: { borderRadius: 18, padding: 16, background: theme.accent, color: "#fff", boxShadow: "0 6px 20px rgba(139,92,246,0.3)" },}
       , h('div', { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" },}
         , h('div', null
           , h('div', { style: { fontSize: 12, opacity: 0.85 },}, t("tactics.heroCompanion", { role }))

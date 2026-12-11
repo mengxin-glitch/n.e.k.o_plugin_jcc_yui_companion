@@ -74,6 +74,13 @@ button:focus-visible, a:focus-visible { outline: 2px solid #eac47b; outline-offs
 .jcc-content { max-width: 1500px; margin: 0 auto; padding: 8px 12px 28px; }
 .jcc-content .neko-page { animation: none; padding-top: 14px; gap: 18px; }
 .jcc-content .neko-page > header { display: none; }
+.jcc-content .jcc-match-hero {
+  padding: 18px 20px;
+  border: 1px solid rgba(255, 255, 255, .14);
+  border-radius: 16px;
+  box-shadow: 0 12px 30px rgba(109, 75, 173, .2);
+}
+.jcc-content .jcc-match-hero > div:first-child { align-items: center; }
 .jcc-content .neko-card {
   border: 1px solid rgba(159, 142, 197, .19);
   border-radius: 13px;

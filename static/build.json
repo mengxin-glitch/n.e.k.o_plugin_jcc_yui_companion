@@ -1,7 +1,7 @@
 {
   "sources": {
     "ui/panel.tsx": "e29f443a962d5b37f97b76b6443b6bad6625f84cc051125a78e9c3d146040013",
-    "ui/tactics.tsx": "e8e8eb1cb09d729c9d85d47cf5445308f89e8b60f5d46f869f45d24c40fcf082",
+    "ui/tactics.tsx": "a5d9337c272520cc6c3fbb0d8a0d7624c9b7d6940bee26a58fb33699bb84938d",
     "ui/desktop.tsx": "ae5123a3f5fbeec8a9a9aa3608349c4d321c3c88a622355f0365926b1723a761"
   }
 }
