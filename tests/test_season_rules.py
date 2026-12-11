@@ -5,6 +5,7 @@ from plugin.plugins.jcc_yui_companion.catalogue_entries import name_key_for
 from plugin.plugins.jcc_yui_companion.equipment import analyze as plan_equipment
 from plugin.plugins.jcc_yui_companion.equipment_rules import NORMAL
 from plugin.plugins.jcc_yui_companion.knowledge import reference_records
+from plugin.plugins.jcc_yui_companion.season_rules import chat_names_for
 from plugin.plugins.jcc_yui_companion.synergies import analyze as analyze_traits
 
 SEASON = Season("棱彩音乐盛典", "19", "S20", "19.19.1", "", {
@@ -68,6 +69,16 @@ def test_equipment_canonical_names_and_mana_recommendations_follow_version():
     assert reference["comparisons"][0]["item"] == "朔极之矛"
     assert "帮助更频繁施法" not in reference["comparisons"][0]["reasons"]
     assert rules["priority"] == "equipment_reference"
+
+
+def test_spoken_equipment_names_are_versioned_separately_from_official_names():
+    chat_names = chat_names_for(SEASON)
+    assert chat_names["鬼索的狂暴之刃"] == "羊刀"
+    assert chat_names["朔极之矛"] == "青龙刀"
+    assert chat_names_for(replace(SEASON, version="19.19.2")) == {}
+    assert reference_records("equipment", {
+        "equipurl": {"1": {"name": "鬼索的狂暴之刃", "type": NORMAL}},
+    }, SEASON, None)[0].result()["name"] == "鬼索的狂暴之刃"
 
 
 def test_two_wearers_with_the_same_emblem_still_count_as_two_units():

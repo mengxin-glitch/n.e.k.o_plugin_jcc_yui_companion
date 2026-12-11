@@ -18,6 +18,7 @@ from .personas import DEFAULT_PERSONA
 from .pool import catalogue_roster, copy_estimate, holdings, reported_pool
 from .pool import report as pool_report
 from .prompts import ADVISOR_GUIDE
+from .season_rules import chat_names_for
 from .synergies import TABLES as SYNERGY_TABLES
 from .synergies import analyze as analyze_synergies
 from .synergies import member_emblems
@@ -58,6 +59,8 @@ class ReferenceQueries:
                 result = await self.catalogue.lookup(category, queries, stars, tier=tier)
         except TimeoutError:
             return {"status": "unavailable", "message": "这次查询官网超时，请稍后再试。"}
+        if chat_names := chat_names_for(self.catalogue.cached_season()):
+            result = {**result, "chat_names": chat_names}
         if self.session.persona_id != DEFAULT_PERSONA and result.get("answer_guide"):
             result = {**result, "answer_guide": self.session.reply_guide() + result["answer_guide"]}
         return result
@@ -242,7 +245,8 @@ class ReferenceQueries:
         guide = ADVISOR_GUIDE
         if self.session.persona_id != DEFAULT_PERSONA:
             guide = self.session.reply_guide() + guide
-        return {**result, "answer_guide": guide}
+        chat_names = chat_names_for(self.catalogue.cached_season())
+        return {**result, "chat_names": chat_names, "answer_guide": guide}
 
     async def advice(self, facts: dict, request: dict, *, include_revisions: bool = False) -> dict:
         """Load the tables a topic needs and run it. Results carry season, version, source and check time."""

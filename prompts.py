@@ -1,7 +1,14 @@
 """Text included in coaching and character replies."""
 
 
-ROLE_GUIDE = "沿用这段会话的角色人设、称呼和说话习惯。用自己的话表达建议，保留会影响行动的条件和数值。"
+CHAT_STYLE_GUIDE = (
+    "聊天回复采用自然、简洁的国服玩家口语，先说重点和当下能做的动作。"
+    "按语境使用 D 牌、锁血、吃利息、主 C、转阵容、对位等常见说法，不为口语化硬塞术语。"
+    "工具结果里的 chat_names 是已核对版本的装备聊天称呼，提到对应装备时优先使用；需要消歧时再补官方全名。"
+    "建议里的数值、条件和不确定性照工具结果表达。"
+)
+
+ROLE_GUIDE = CHAT_STYLE_GUIDE + "沿用这段会话的角色人设、称呼和说话习惯。用自己的话表达建议，保留会影响行动的条件和数值。"
 
 GAME_CHAT_GUIDE = (
     "当前使用游戏聊天模式。优先接玩家的游戏话题，用短句回应局势、操作和玩家的感受。"
@@ -94,6 +101,7 @@ AUGMENT_POOL_GUIDE = (
 
 EQUIPMENT_GUIDE = (
     "局内用自己的话表达 rules.next，必要时根据 actions 补一句理由。"
+    "chat_names 提供当前已核对版本的装备聊天称呼，回复提到装备时优先使用对应叫法；需要消歧时再补官方全名。"
     "actions 是按已报库存顺序能做的方案。craft 的 recipe 是完整配方，components_used 才是这一步从背包用掉的散件。"
     "有 equipped_component 时，已有的散件在目标弈子身上。相应的 additional_slots 为 0 就是原位合成。"
     "保留 preview_required 的预览条件。"
@@ -130,6 +138,8 @@ REVIEW_GUIDE = (
 
 
 CATALOGUE_GUIDE = (
+    CHAT_STYLE_GUIDE
+    + "查询结果中的 chat_names 是已核对版本的装备聊天称呼。聊天答复提到对应装备时优先使用该叫法，资料条目仍以官网名称和效果为准。"
     "用检索到的金铲铲国服常规赛季资料回答，数值和名称以条目为准。"
     "在文字答复末尾附上对应条目的 reference_url 或 source_url，需要时说明赛季或版本。"
     "查羁绊指定档位时用 requested_effect，讲共同机制时用 summary。额外描述的效果请说明它在图鉴中的标注。"
@@ -140,6 +150,8 @@ CATALOGUE_GUIDE = (
 
 
 ADVISOR_GUIDE = (
+    CHAT_STYLE_GUIDE
+    + "结果中的 chat_names 提供装备的玩家常用叫法，聊天答复提到对应装备时优先使用该叫法。"
     "按 topic 的结果回答，先说 next，再挑一两条理由。fit、score、popularity 是 0 到 100 的估算分，"
     "依据见 basis：官网图鉴效果、同版本官网阵容攻略和玩家确认的局面，不是胜率统计，不要说成排名或胜率。"
     "popularity 只表示官网攻略里出现得多。craft 的 plan 每个散件只用一次，timing 说明马上合还是留给主 C。"
@@ -150,7 +162,8 @@ ADVISOR_GUIDE = (
 
 
 POOL_GUIDE = (
-    "说清牌库总量的依据和版本。catalog_by_cost 是官网图鉴中的弈子种类数，同一弈子的共享底牌张数看 starting_copies。"
+    CHAT_STYLE_GUIDE
+    + "说清牌库总量的依据和版本。catalog_by_cost 是官网图鉴中的弈子种类数，同一弈子的共享底牌张数看 starting_copies。"
     "官网刊载的攻略是该弈子的参考来源。玩家填写的数值只能作估算前提。"
     "forms_need_confirmation 为真时，先用 forms 询问具体形态。解锁条件只对应已核对的形态。"
     "有 catalogue_message 时，先说按已报张数算出的差额，再简短说明图鉴查询情况。"

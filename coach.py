@@ -25,7 +25,7 @@ from .screen_context import (
     is_current_observation,
     screen_facts,
 )
-from .season_rules import rules_for
+from .season_rules import chat_names_for, rules_for
 from .shop import completing_offers, price_offers
 from .turn_advice import confirm_number, turn_advice
 
@@ -175,6 +175,7 @@ class MatchCoach:
             "sample": example,
             "facts": facts,
             "observations": provenance,
+            "chat_names": chat_names_for(self.references.catalogue.cached_season()),
             "answer_guide": reply_guide + COACH_GUIDE,
         }
         if screen is not None:

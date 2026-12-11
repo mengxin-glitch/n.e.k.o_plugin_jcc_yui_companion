@@ -114,7 +114,7 @@ def test_dedicated_golden_spatula_panel_is_packaged_alongside_hosted_surfaces() 
     dedicated_css = (ROOT / "static" / "desktop.css").read_text(encoding="utf-8")
     tactics_source = (ROOT / "ui" / "tactics.tsx").read_text(encoding="utf-8")
 
-    assert manifest["version"] == metadata["version"] == "0.9.53"
+    assert manifest["version"] == metadata["version"] == "0.9.54"
     assert manifest["ui"]["expose_legacy_static_panel"] is False
     assert surfaces == {"main", "tactics"}
     assert html.count('id="root"') == 1

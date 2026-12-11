@@ -14,6 +14,7 @@ GUIDE_ROOT = "https://game.gtimg.cn/images/lol/act/jkzlkauto/json/lineupJson/tot
 @dataclass(frozen=True)
 class SeasonRules:
     aliases: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    spoken_names: dict[str, str] = field(default_factory=dict)
     guest_trait: str = ""
     guest_traits: frozenset[str] = frozenset()
     multi_slot_traits: frozenset[str] = frozenset()
@@ -68,6 +69,34 @@ RULES_BY_VERSION = {
             "蕾欧娜": ("日女",),
             "格雷福斯": ("男枪",),
         },
+        spoken_names={
+            "鬼索的狂暴之刃": "羊刀",
+            "朔极之矛": "青龙刀",
+            "斯塔缇克电刃": "电刀",
+            "无尽之刃": "无尽",
+            "珠光护手": "法爆",
+            "无用大棒": "大棒",
+            "女神之泪": "眼泪",
+            "反曲之弓": "弓",
+            "暴风之剑": "大剑",
+            "锁子甲": "锁甲",
+            "负极斗篷": "斗篷",
+            "巨人腰带": "腰带",
+            "最后的轻语": "轻语",
+            "石像鬼石板甲": "板甲",
+            "狂徒铠甲": "狂徒",
+            "棘刺背心": "反甲",
+            "巨龙之爪": "龙牙",
+            "蓝霸符": "蓝 buff",
+            "班克斯的魔法帽": "大帽",
+            "巨人捕手": "巨杀",
+            "锐利之刃": "杀人剑",
+            "海克斯科技枪刃": "科技枪",
+            "汲取剑": "饮血",
+            "日炎斗篷": "日炎",
+            "莫雷洛秘典": "鬼书",
+            "秘法手套": "偷偷",
+        },
         guest_trait="音乐总监",
         guest_traits=frozenset({"K/DA", "五杀乐队", "真实伤害", "离子火花", "心之钢"}),
         multi_slot_traits=frozenset({"一只怪乐团"}),
@@ -97,3 +126,8 @@ def rules_for(season: Season | None) -> SeasonRules:
     if season is None:
         return UNVERIFIED_RULES
     return RULES_BY_VERSION.get((season.mode, season.season_id, season.version), UNVERIFIED_RULES)
+
+
+def chat_names_for(season: Season | None) -> dict[str, str]:
+    """Return version-verified player-facing names for natural chat replies."""
+    return dict(rules_for(season).spoken_names)

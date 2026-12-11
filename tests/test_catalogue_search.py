@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from plugin.plugins.jcc_yui_companion import YuiJccCompanion, catalogue
+from plugin.plugins.jcc_yui_companion import YuiJccCompanion, catalogue, prompts
 from plugin.plugins.jcc_yui_companion.catalogue import CacheEntry, OfficialCatalogue, Season
 from plugin.plugins.jcc_yui_companion.companion import CompanionSession
 from plugin.plugins.jcc_yui_companion.reference_queries import ReferenceQueries
@@ -50,6 +50,23 @@ def test_panel_search_rejects_blank_queries_and_unknown_categories():
         await panel.search_catalogue("x", "lineup")
         assert references.knowledge.await_args.kwargs["category"] == "auto"
         assert panel.state()["search"]["status"] == "not_found"
+
+    asyncio.run(check())
+
+
+def test_knowledge_lookup_provides_verified_chat_names_for_replies():
+    _, references, _ = make_panel()
+    season = Season("棱彩音乐盛典", "19", "S20", "19.19.1", "", {})
+    references.catalogue.cached_season = Mock(return_value=season)
+    references.catalogue.lookup = AsyncMock(return_value={
+        "status": "ok", "answer_guide": prompts.CATALOGUE_GUIDE,
+    })
+
+    async def check():
+        result = await references.knowledge(category="equipment", names=["羊刀"])
+        assert result["chat_names"]["鬼索的狂暴之刃"] == "羊刀"
+        assert "chat_names" in result["answer_guide"]
+        references.catalogue.lookup.assert_awaited_once_with("equipment", ["羊刀"], None, tier=None)
 
     asyncio.run(check())
 

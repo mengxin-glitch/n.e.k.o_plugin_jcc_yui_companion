@@ -5,6 +5,7 @@ from string import Formatter
 from unittest.mock import Mock
 
 from plugin.plugins.jcc_yui_companion import prompts, tool_copy, tool_registration
+from plugin.plugins.jcc_yui_companion.catalogue import Season
 from plugin.plugins.jcc_yui_companion.coach import MatchCoach
 from plugin.plugins.jcc_yui_companion.companion import CompanionSession
 from plugin.plugins.jcc_yui_companion.personas import PERSONAS
@@ -54,6 +55,23 @@ def test_registered_tools_match_their_descriptions_and_handler_parameters():
     assert {"jcc_coach", "jcc_augment_pool"} <= set(re.findall(r"jcc_[a-z_]+", model_copy)) <= tools.keys()
     assert {field for _, field, _, _ in Formatter().parse(prompts.PERSONA_REPLY_GUIDE) if field} == {"label", "guidance"}
     assert PERSONAS["reroll"].guidance in session.reply_guide(persona=PERSONAS["reroll"])
+
+
+def test_coaching_replies_receive_chat_style_and_verified_equipment_names():
+    host = Mock()
+    session = CompanionSession(host)
+    references = ReferenceQueries(session)
+    season = Season("棱彩音乐盛典", "19", "S20", "19.19.1", "", {})
+    references.catalogue.cached_season = Mock(return_value=season)
+    coach = MatchCoach(session, references, host.logger)
+
+    async def check():
+        result = await coach.coach()
+        assert result["chat_names"]["鬼索的狂暴之刃"] == "羊刀"
+        assert "自然、简洁的国服玩家口语" in result["answer_guide"]
+        assert "提到对应装备时优先使用" in result["answer_guide"]
+
+    asyncio.run(check())
 
 
 def test_advisor_cache_never_answers_across_a_new_match_or_the_confirmation_gate(monkeypatch):
