@@ -5,17 +5,19 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <title>金铲铲 · Yui 陪伴</title>
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
   <link rel="stylesheet" href="./neko-ui.css">
   <link rel="stylesheet" href="./desktop.css">
 </head>
-<body>
+<body class="jcc-loading">
   <div id="root">
     <div class="jcc-startup" role="status">
+      <div class="jcc-loader" aria-hidden="true"></div>
       <h1>金铲铲 · Yui 陪伴</h1>
       <p>正在连接猫娘计划中的金铲铲插件…</p>
     </div>
   </div>
-  <noscript>请启用 JavaScript 以打开金铲铲专属面板。</noscript>
+  <noscript><p class="jcc-no-script">请启用 JavaScript 以打开金铲铲专属面板。</p></noscript>
   <script src="./neko-ui.js"></script>
   <script src="./surfaces.js"></script>
   <script type="module" src="./desktop.js"></script>

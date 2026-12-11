@@ -38,10 +38,14 @@ window.addEventListener("message", event => {
 });
 
 async function start() {
+  const retry = document.getElementById("jcc-retry");
+  if (retry instanceof HTMLButtonElement) retry.disabled = true;
   try {
     await client.refresh();
     document.documentElement.lang = locale;
     document.title = client.translate("desktop.windowTitle");
+    document.body.classList.remove("jcc-loading");
+    root.replaceChildren();
     kit.render(kit.h(window.JccPanels.Desktop, { client }), root);
   } catch (problem) {
     root.replaceChildren();
@@ -52,6 +56,7 @@ async function start() {
     const message = document.createElement("p");
     message.textContent = `请保持原版猫娘计划和 Yui 金铲铲陪伴插件运行。${problem.message}`;
     const retry = document.createElement("button");
+    retry.id = "jcc-retry";
     retry.type = "button";
     retry.textContent = "重新连接 / Retry";
     retry.addEventListener("click", start, { once: true });

@@ -37,7 +37,7 @@ In the companion panel, set **Chat mode** to **Auto** to follow the Golden Spatu
 
 ### 金铲铲专属窗口
 
-0.9.51 增加金铲铲专属页面 `/plugin/jcc_yui_companion/ui/`。它在同一页提供本局、阵容、装备、对位、视频、资料库和 Yui 陪伴控制，直接复用 PR #3 的战术界面、阵容卡、站位图和目标阵容流程。桌面「Yui 金铲铲战术面板」快捷方式可直接打开此页面。请保持原版猫娘计划和插件运行，窗口会读取同一局的状态。
+0.9.52 优化金铲铲专属窗口的启动状态、侧栏、导航和卡片样式。页面提供本局、阵容、装备、对位、视频、资料库和 Yui 陪伴控制，直接复用原有的战术界面、阵容卡、站位图和目标阵容流程。桌面「Yui 金铲铲战术面板」快捷方式可直接打开此页面。请保持原版猫娘计划和插件运行，窗口会读取同一局的状态。
 
 **English.** The dedicated Golden Spatula window provides match advice, lineups, items, matchups, videos, the catalogue and companion controls. Open `/plugin/jcc_yui_companion/ui/` on your N.E.K.O. plugin server. It shares the running plugin's match state.
 

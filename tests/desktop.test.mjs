@@ -36,6 +36,9 @@ test("generated assets match the existing PR panel components", async () => {
   assert.ok(!html.includes("iframe"));
   assert.ok(!html.includes("/ui/plugins/"));
   assert.ok(html.includes("./desktop.js"));
+  const desktop = await readFile(new URL("../static/desktop.js", import.meta.url), "utf8");
+  assert.match(desktop, /document\.body\.classList\.remove\("jcc-loading"\)/);
+  assert.match(desktop, /root\.replaceChildren\(\)/);
 });
 
 test("refresh combines both surfaces and reuses an in-flight refresh", async () => {

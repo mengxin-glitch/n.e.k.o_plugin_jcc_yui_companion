@@ -112,7 +112,7 @@ def test_dedicated_golden_spatula_panel_is_packaged_alongside_hosted_surfaces() 
     html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
     generated = json.loads((ROOT / "static" / "build.json").read_text(encoding="utf-8"))
 
-    assert manifest["version"] == metadata["version"] == "0.9.51"
+    assert manifest["version"] == metadata["version"] == "0.9.52"
     assert manifest["ui"]["expose_legacy_static_panel"] is False
     assert surfaces == {"main", "tactics"}
     assert html.count('id="root"') == 1
@@ -122,7 +122,7 @@ def test_dedicated_golden_spatula_panel_is_packaged_alongside_hosted_surfaces() 
     for source, expected_hash in generated["sources"].items():
         text = (ROOT / source).read_text(encoding="utf-8")
         assert hashlib.sha256(text.encode("utf-8")).hexdigest() == expected_hash
-    for asset in ("desktop.css", "desktop.js", "client.js", "neko-ui.js", "neko-ui.css", "surfaces.js"):
+    for asset in ("desktop.css", "desktop.js", "client.js", "favicon.svg", "neko-ui.js", "neko-ui.css", "surfaces.js"):
         assert (ROOT / "static" / asset).is_file(), asset
 
     for locale in ("en", "zh-CN"):
