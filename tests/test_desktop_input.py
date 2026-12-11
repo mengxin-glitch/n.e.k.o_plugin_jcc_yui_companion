@@ -41,6 +41,7 @@ class Desktop:
         self.foreground = BOARD
         self.styles = {PET: WS_EX_TOPMOST, TOUCH: WS_EX_LAYERED, UNRELATED: APP_WINDOW}
         self.visible = {PET, TOUCH}
+        self.saved = {}
 
     def visible_overlays(self, _board, _managed=()):
         return self.visible.copy()
@@ -52,6 +53,22 @@ class Desktop:
         self.styles[window] = style
         return True
 
+    def saved_style(self, window):
+        return self.saved.get(window, 0) if window in self.styles else 0
+
+    def save_style(self, window, value):
+        self.saved[window] = value
+        return True
+
+    def forget_style(self, window):
+        self.saved.pop(window, None)
+
+    def recovery_windows(self):
+        return self.visible.copy()
+
+    def is_chat(self, window):
+        return window == CHAT
+
     def lower_chat(self, window):
         if window != CHAT:
             return False
@@ -61,6 +78,7 @@ class Desktop:
     def restore_chat(self, window):
         if window in self.styles:
             self.styles[window] |= WS_EX_TOPMOST
+        return True
 
 
 @pytest.mark.parametrize("exit_path", ["switch_window", "end_companion", "shutdown"])
@@ -80,7 +98,8 @@ def test_restore_clears_only_bits_added_by_the_plugin(exit_path):
         assert not guard.update(exit_path == "switch_window", 2.0)
 
     assert desktop.styles == {PET: WS_EX_TOPMOST | APP_WINDOW, TOUCH: WS_EX_LAYERED, UNRELATED: APP_WINDOW}
-    assert guard.overlays == {}
+    assert not guard.overlays
+    assert not desktop.saved
 
 
 def test_hidden_overlay_restores_and_reused_window_handle_stays_untouched():
@@ -96,7 +115,7 @@ def test_hidden_overlay_restores_and_reused_window_handle_stays_untouched():
     assert not guard.update(True, 2.0)
     assert desktop.styles[PET] == WS_EX_TOPMOST
     assert desktop.styles[replacement] == APP_WINDOW
-    assert guard.overlays == {}
+    assert not guard.overlays
 
 
 def test_unrecognized_host_layout_is_visible_and_chat_still_works(tmp_path, monkeypatch):
@@ -246,10 +265,46 @@ def test_lowered_chat_stays_behind_board_when_host_reclaims_mouse():
     desktop.styles[CHAT] &= ~MOUSE_PASSTHROUGH
     assert guard.update(True, 2)
     assert not desktop.styles[CHAT] & WS_EX_TOPMOST
-    assert guard.overlays[CHAT].lowered
+    assert desktop.saved_style(CHAT) & WS_EX_TOPMOST
     assert not guard.update(False, 3)
     assert desktop.styles[CHAT] == WS_EX_TOPMOST
-    assert guard.overlays == {}
+    assert not guard.overlays
+
+
+def test_restart_recovers_saved_click_through_and_chat_order_before_the_next_board():
+    desktop = Desktop()
+    desktop.styles[CHAT] = WS_EX_TOPMOST
+    desktop.visible.add(CHAT)
+    original = desktop.styles.copy()
+    first_worker = GameMousePassthrough(desktop, "")
+    assert first_worker.update(True, 1)
+    assert desktop.saved_style(TOUCH)
+    assert not desktop.styles[CHAT] & WS_EX_TOPMOST
+
+    restarted_worker = GameMousePassthrough(desktop, "")
+    restarted_worker.recover()
+    assert desktop.styles == original
+    assert not desktop.saved
+    assert not restarted_worker.overlays
+
+
+def test_failed_recovery_keeps_saved_style_for_a_retry():
+    desktop = Desktop()
+    original = desktop.styles.copy()
+    assert GameMousePassthrough(desktop, "").update(True, 1)
+
+    restarted_worker = GameMousePassthrough(desktop, "")
+    set_style = desktop.set_style
+    desktop.set_style = Mock(side_effect=OSError("temporarily denied"))
+    with pytest.raises(OSError):
+        restarted_worker.recover()
+    assert desktop.saved_style(PET)
+    assert desktop.saved_style(TOUCH)
+
+    desktop.set_style = set_style
+    restarted_worker.recover()
+    assert desktop.styles == original
+    assert not desktop.saved
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Uses local test windows and native mouse hit testing")
@@ -297,7 +352,7 @@ def test_native_chat_overlay_passes_mouse_to_board_and_restores(monkeypatch):
         assert guard.update(True, 2)
         assert chat in guard.overlays
 
-        assert not guard.update(False, 3)
+        GameMousePassthrough(native, "").recover()
         assert native.style(chat) == before
         assert win32gui.WindowFromPoint((45, 45)) == chat.handle
         assert api.foreground() == foreground_before
@@ -333,12 +388,18 @@ def test_native_style_restore_touches_only_passthrough_bits():
         desktop.visible_overlays = lambda *_: {window}
         desktop.style = native.style
         desktop.set_style = native.set_style
+        desktop.saved_style = native.saved_style
+        desktop.save_style = native.save_style
+        desktop.forget_style = native.forget_style
+        desktop.recovery_windows = lambda: {window}
         guard = GameMousePassthrough(desktop, "")
         before = native.style(window)
         assert before is not None
         assert guard.update(True, 1)
         assert native.style(window) == before | MOUSE_PASSTHROUGH
-        assert not guard.update(False, 2)
+        assert native.saved_style(window)
+        GameMousePassthrough(desktop, "").recover()
         assert native.style(window) == before
+        assert not native.saved_style(window)
     finally:
         destroy(handle)

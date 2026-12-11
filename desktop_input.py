@@ -8,7 +8,6 @@ import sys
 import time
 from collections.abc import Collection
 from ctypes import wintypes
-from dataclasses import dataclass
 from pathlib import Path
 from threading import Event, Thread
 from typing import TYPE_CHECKING
@@ -29,6 +28,9 @@ WS_EX_TOPMOST = 0x00000008
 WS_EX_TRANSPARENT = 0x00000020
 WS_EX_LAYERED = 0x00080000
 MOUSE_PASSTHROUGH = WS_EX_LAYERED | WS_EX_TRANSPARENT
+STYLE_PROPERTY = "jcc_yui_companion.mouse.original_style.v1"
+# A saved zero mask still needs a non-null window property.
+SAVED_STYLE = 1
 ERROR_INVALID_WINDOW_HANDLE = 1400
 INPUT_RETRY_SECONDS = 0.5
 HWND_BOTTOM = 1
@@ -76,6 +78,15 @@ class DesktopWindows:
             wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT,
         ]
         self.set_window_pos.restype = wintypes.BOOL
+        self.get_prop = user32.GetPropW
+        self.get_prop.argtypes = [wintypes.HWND, wintypes.LPCWSTR]
+        self.get_prop.restype = wintypes.HANDLE
+        self.set_prop = user32.SetPropW
+        self.set_prop.argtypes = [wintypes.HWND, wintypes.LPCWSTR, wintypes.HANDLE]
+        self.set_prop.restype = wintypes.BOOL
+        self.remove_prop = user32.RemovePropW
+        self.remove_prop.argtypes = [wintypes.HWND, wintypes.LPCWSTR]
+        self.remove_prop.restype = wintypes.HANDLE
 
     def style(self, window: Window) -> int | None:
         if self.capture.window(window.handle) != window:
@@ -99,6 +110,33 @@ class DesktopWindows:
             raise ctypes.WinError(code)
         return True
 
+    def saved_style(self, window: Window) -> int:
+        if self.capture.window(window.handle) != window:
+            return 0
+        saved = self.get_prop(window.handle, STYLE_PROPERTY) or 0
+        allowed = SAVED_STYLE | MOUSE_PASSTHROUGH | WS_EX_TOPMOST
+        return saved if saved & SAVED_STYLE and not saved & ~allowed else 0
+
+    def save_style(self, window: Window, style: int) -> bool:
+        if self.capture.window(window.handle) != window:
+            return False
+        ctypes.set_last_error(0)
+        if self.set_prop(window.handle, STYLE_PROPERTY, style):
+            return True
+        code = ctypes.get_last_error()
+        if code == ERROR_INVALID_WINDOW_HANDLE:
+            return False
+        raise ctypes.WinError(code)
+
+    def forget_style(self, window: Window):
+        if self.capture.window(window.handle) != window:
+            return
+        ctypes.set_last_error(0)
+        if not self.remove_prop(window.handle, STYLE_PROPERTY):
+            code = ctypes.get_last_error()
+            if code and code != ERROR_INVALID_WINDOW_HANDLE:
+                raise ctypes.WinError(code)
+
     def overlaps(self, pet: Window, game: Window) -> bool:
         pet_bounds, game_bounds = wintypes.RECT(), wintypes.RECT()
         return (
@@ -119,11 +157,14 @@ class DesktopWindows:
             raise ctypes.WinError(code)
         return True
 
-    def lower_chat(self, window: Window) -> bool:
-        return self.capture.title(window).endswith(CHAT_TITLE_SUFFIX) and self._position(window, HWND_BOTTOM)
+    def is_chat(self, window: Window) -> bool:
+        return self.capture.title(window).endswith(CHAT_TITLE_SUFFIX)
 
-    def restore_chat(self, window: Window):
-        self._position(window, HWND_TOPMOST)
+    def lower_chat(self, window: Window) -> bool:
+        return self.is_chat(window) and self._position(window, HWND_BOTTOM)
+
+    def restore_chat(self, window: Window) -> bool:
+        return self._position(window, HWND_TOPMOST)
 
     def windows_by_class(self, window_class: str, title: str | None = None):
         handle = None
@@ -135,31 +176,27 @@ class DesktopWindows:
         path = self.capture.executable(window)
         return bool(path and normalize_executable(str(Path(path).resolve())) == self.executable)
 
-    def visible_overlays(self, game: Window, managed: Collection[Window] = ()) -> set[Window]:
-        owners: set[Window] = set()
+    def host_windows(self):
         for window in self.windows_by_class(PET_CLASS):
-            title = self.capture.title(window)
-            if title != PET_TITLE and not title.endswith(CHAT_TITLE_SUFFIX):
-                continue
-            if not self.overlaps(window, game):
-                continue
-            if ((self.style(window) or 0) & WS_EX_TOPMOST or window in managed) and self.belongs_to_host(window):
-                owners.add(window)
+            if (self.capture.title(window) == PET_TITLE or self.is_chat(window)) and self.belongs_to_host(window):
+                yield window
 
-        overlays = set(owners)
+    def touch_windows(self, owners: Collection[Window]):
         for touch in self.windows_by_class(TOUCH_CLASS, TOUCH_TITLE):
-            if not self.overlaps(touch, game):
-                continue
             owner = self.capture.window(self.get_window(touch.handle, GW_OWNER))
             if owner is not None and owner in owners and owner.process_id == touch.process_id:
-                overlays.add(touch)
-        return overlays
+                yield touch
 
+    def recovery_windows(self) -> set[Window]:
+        owners = set(self.host_windows())
+        return owners.union(self.touch_windows(owners))
 
-@dataclass
-class OverlayStyle:
-    original_passthrough: int | None = None
-    lowered: bool = False
+    def visible_overlays(self, game: Window, managed: Collection[Window] = ()) -> set[Window]:
+        owners = {
+            window for window in self.host_windows()
+            if self.overlaps(window, game) and (window in managed or (self.style(window) or 0) & WS_EX_TOPMOST)
+        }
+        return owners.union(touch for touch in self.touch_windows(owners) if self.overlaps(touch, game))
 
 
 class GameMousePassthrough:
@@ -168,7 +205,7 @@ class GameMousePassthrough:
         self.game_executable = game_executable
         self.foreground: Window | None = None
         self.game: Window | None = None
-        self.overlays: dict[Window, OverlayStyle] = {}
+        self.overlays: set[Window] = set()
         self.rescan_at = 0.0
 
     @classmethod
@@ -178,14 +215,20 @@ class GameMousePassthrough:
         return None
 
     def _restore_overlay(self, window: Window):
-        previous = self.overlays[window]
-        if previous.original_passthrough is not None and (style := self.desktop.style(window)) is not None:
-            restored = (style & ~MOUSE_PASSTHROUGH) | previous.original_passthrough
-            if restored != style:
-                self.desktop.set_style(window, restored)
-        if previous.lowered:
-            self.desktop.restore_chat(window)
-        self.overlays.pop(window)
+        saved = self.desktop.saved_style(window)
+        if saved and (style := self.desktop.style(window)) is not None:
+            restored = (style & ~MOUSE_PASSTHROUGH) | (saved & MOUSE_PASSTHROUGH)
+            # False means Windows discarded the handle. Its properties disappear with it.
+            if restored == style or self.desktop.set_style(window, restored):
+                needs_topmost = saved & WS_EX_TOPMOST and not style & WS_EX_TOPMOST and self.desktop.is_chat(window)
+                if not needs_topmost or self.desktop.restore_chat(window):
+                    self.desktop.forget_style(window)
+        self.overlays.discard(window)
+
+    def recover(self):
+        """Restore changes marked on live host windows before accepting a new board."""
+        self.overlays.update(window for window in self.desktop.recovery_windows() if self.desktop.saved_style(window))
+        self.restore()
 
     def restore(self):
         failure = None
@@ -215,36 +258,33 @@ class GameMousePassthrough:
                 self.game = None
                 return False
             self.game = foreground
-            visible = self.desktop.visible_overlays(foreground, self.overlays.keys())
-            for disappeared in self.overlays.keys() - visible:
+            visible = self.desktop.visible_overlays(foreground, self.overlays)
+            for disappeared in self.overlays - visible:
                 self._restore_overlay(disappeared)
-            for overlay in visible:
-                self.overlays.setdefault(overlay, OverlayStyle())
+            self.overlays.update(visible)
         if self.game is None or api.foreground() != self.game:
             return False
         protected = bool(self.overlays)
         for overlay in tuple(self.overlays):
             style = self.desktop.style(overlay)
             if style is None:
-                self.overlays.pop(overlay)
+                self.overlays.discard(overlay)
                 protected = False
                 continue
-            previous = self.overlays[overlay]
-            if previous.original_passthrough is None:
-                previous.original_passthrough = style & MOUSE_PASSTHROUGH
-            if not previous.lowered or style & WS_EX_TOPMOST:
-                if self.desktop.lower_chat(overlay):
-                    previous.lowered = True
-                    style = self.desktop.style(overlay)
-                    if style is None:
-                        self.overlays.pop(overlay)
-                        protected = False
-                        continue
-            added = MOUSE_PASSTHROUGH & ~style
-            if added:
-                if not self.desktop.set_style(overlay, style | added):
+            lower_chat = bool(style & WS_EX_TOPMOST) and self.desktop.is_chat(overlay)
+            if not lower_chat and style & MOUSE_PASSTHROUGH == MOUSE_PASSTHROUGH:
+                continue
+            if not self.desktop.saved_style(overlay):
+                original = SAVED_STYLE | (style & MOUSE_PASSTHROUGH) | (WS_EX_TOPMOST if lower_chat else 0)
+                if not self.desktop.save_style(overlay, original):
                     protected = False
                     continue
+            if lower_chat:
+                if not self.desktop.lower_chat(overlay) or (style := self.desktop.style(overlay)) is None:
+                    protected = False
+                    continue
+            if style & MOUSE_PASSTHROUGH != MOUSE_PASSTHROUGH:
+                protected = self.desktop.set_style(overlay, style | MOUSE_PASSTHROUGH) and protected
         return protected
 
 
@@ -256,7 +296,7 @@ class GameInputMonitor:
         self._thread: Thread | None = None
 
     def start(self):
-        if sys.platform == "win32" and not self.session.path_error:
+        if sys.platform == "win32":
             if self._thread is not None and self._thread.is_alive():
                 # A thread left over from a slow stop would otherwise resume once the event clears.
                 return
@@ -283,11 +323,15 @@ class GameInputMonitor:
                 self.logger.info("猫娘计划版本或安装目录与桌宠鼠标放行不匹配")
                 return
             self.logger.info("金铲铲桌宠鼠标穿透已就绪")
+            recovered = False
             while not self._shutdown.is_set():
                 now = time.monotonic()
                 with session.lock:
-                    active = session.input_enabled
+                    active = session.input_enabled and not session.path_error
                 try:
+                    if not recovered:
+                        guard.recover()
+                        recovered = True
                     current = guard.update(active, now)
                 except OSError as error:
                     with session.lock:

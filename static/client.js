@@ -1,21 +1,53 @@
+import { startupMessages } from "./startup-locales.js";
+
 const companionActions = new Set([
   "companion_control", "set_launch_invitation", "set_companion_persona",
   "set_game_chat_mode", "answer_launch_invitation",
 ]);
 
+export function supportedLocale(locale) {
+  return /^zh(?:[-_]|$)/i.test(locale) ? "zh-CN" : "en";
+}
+
+export async function desktopLocale(page, browserLocale, fetcher = globalThis.fetch) {
+  const requested = page.searchParams.get("locale");
+  if (requested) return supportedLocale(requested);
+  try {
+    const response = await fetcher(new URL("../ui-api/locale", page), {
+      cache: "no-store",
+      credentials: "same-origin",
+      redirect: "error",
+      signal: AbortSignal.timeout(2000),
+    });
+    if (response.ok) {
+      const { locale } = await response.json();
+      if (typeof locale === "string" && locale) return supportedLocale(locale);
+    }
+  } catch {
+    // The startup screen also needs a locale when the host is unavailable.
+  }
+  return supportedLocale(browserLocale);
+}
+
+export function startupText(locale, key) {
+  return startupMessages[supportedLocale(locale)][key];
+}
+
 export function createDesktopClient({
-  origin = window.location.origin,
+  page = new URL(window.location.href),
   locale = "zh-CN",
   kit = window.NekoUiKit,
   fetcher = globalThis.fetch,
 } = {}) {
-  const pluginPath = "/plugin/jcc_yui_companion";
+  const pluginBase = new URL("../", page);
+  const { origin } = pluginBase;
   const subscribers = new Set();
   const requests = new Set();
   let contexts = {};
   let error = "";
   let connected = false;
   let disposed = false;
+  let endpointChecked = false;
   let refreshing = null;
   let csrfPromise = null;
 
@@ -28,20 +60,25 @@ export function createDesktopClient({
     const timer = setTimeout(abort, options.timeoutMs ?? 30000);
     requests.add(controller);
     try {
-      const response = await fetcher(new URL(path, origin), {
+      const response = await fetcher(new URL(path, pluginBase), {
         method: options.method ?? "GET",
         credentials: "same-origin",
         cache: "no-store",
+        redirect: "error",
         headers: options.headers,
         body: options.body,
         signal: controller.signal,
       });
-      const data = await response.json();
+      const data = await response.json().catch(() => null);
       if (!response.ok) {
-        const detail = data.detail ?? data.error;
+        const detail = data?.detail ?? data?.error;
         const problem = new Error(typeof detail === "string" ? detail : detail?.message ?? `HTTP ${response.status}`);
         problem.tokenExpired = response.status === 403 && response.headers.get("X-CSRF-Failure") === "token";
+        problem.missingEndpoint = response.status === 404 || response.status === 405;
         throw problem;
+      }
+      if (!data || typeof data !== "object" || Array.isArray(data)) {
+        throw new Error(translate("desktop.invalidResponse"));
       }
       return data;
     } finally {
@@ -53,8 +90,8 @@ export function createDesktopClient({
 
   function translate(key, params = {}) {
     const messages = contexts.tactics?.i18n?.messages ?? {};
-    const locales = [locale, locale.split("-")[0], "en"];
-    let value = params.defaultValue ?? key;
+    const locales = [locale, supportedLocale(locale), "en"];
+    let value = startupText(locale, key) ?? params.defaultValue ?? key;
     for (const candidate of locales) {
       if (typeof messages[candidate]?.[key] === "string") {
         value = messages[candidate][key];
@@ -75,7 +112,7 @@ export function createDesktopClient({
       entries: context.entries ?? [],
       locale,
       t: translate,
-      api: kit.api,
+      api: kit?.api,
     };
   }
 
@@ -94,21 +131,31 @@ export function createDesktopClient({
     if (refreshing) return refreshing;
     refreshing = (async () => {
       try {
+        if (!endpointChecked) {
+          const info = await request("ui-info", { timeoutMs: 3000 });
+          if (!info.has_ui || !info.explicitly_registered) {
+            throw new Error(translate("panel.startPlugin"));
+          }
+        }
         const [main, tactics] = await Promise.all(["main", "tactics"].map(id =>
-          request(`${pluginPath}/hosted-ui/context?id=${id}&locale=${encodeURIComponent(locale)}`),
+          request(`hosted-ui/context?id=${id}&locale=${encodeURIComponent(locale)}`),
         ));
         if (disposed) return;
-        contexts = { main, tactics };
-        if (!main.actions?.length || !tactics.actions?.length) {
+        if (!Array.isArray(main.actions) || !main.actions.length || !Array.isArray(tactics.actions) || !tactics.actions.length) {
           throw new Error(translate("panel.startPlugin"));
         }
+        contexts = { main, tactics };
+        endpointChecked = true;
         connected = true;
         error = "";
         window.__NEKO_PAYLOAD = { ...tactics, host: { origin }, locale };
       } catch (problem) {
         if (disposed) throw problem;
         connected = false;
-        error = translate("desktop.connectionError", { message: problem.message });
+        endpointChecked = false;
+        error = problem.missingEndpoint
+          ? translate("desktop.incompatible")
+          : translate("desktop.connectionError", { message: problem.message });
         throw problem;
       } finally {
         refreshing = null;
@@ -139,7 +186,7 @@ export function createDesktopClient({
     }
     async function send() {
       const token = await csrfToken();
-      return request(`${pluginPath}/hosted-ui/action/${encodeURIComponent(actionId)}`, {
+      return request(`hosted-ui/action/${encodeURIComponent(actionId)}`, {
         ...options,
         method: "POST",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": token },

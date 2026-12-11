@@ -1,16 +1,22 @@
 import asyncio
 import hashlib
+import importlib
 import json
+import re
+import sys
 import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 from plugin.plugins.jcc_yui_companion import YuiJccCompanion
+from plugin.plugins.jcc_yui_companion.advisor import STAR_FIELDS
 from plugin.plugins.jcc_yui_companion.capture import is_game_window, normalize_executable
+from plugin.plugins.jcc_yui_companion.game_chat import CHAT_MODES
 from plugin.plugins.jcc_yui_companion.look_feedback import LOOK_TEXT, VISION_NOTICE, LookStatus
 from plugin.plugins.jcc_yui_companion.personas import PERSONAS
 from plugin.plugins.jcc_yui_companion.reactions import OUTCOMES
+from plugin.plugins.jcc_yui_companion.tactics import LINEUP_MODES, SEARCH_CATEGORIES
 from plugin.sdk.plugin import NekoPluginBase
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,6 +25,8 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_manifest_loads_sdk_entrypoint() -> None:
     manifest = tomllib.loads((ROOT / "plugin.toml").read_text(encoding="utf-8"))
 
+    package = importlib.import_module("plugin.plugins.jcc_yui_companion")
+    assert sys.modules["__init__"] is package
     assert manifest["plugin"]["id"] == "jcc_yui_companion"
     assert manifest["plugin"]["entry"] == "plugin.plugins.jcc_yui_companion:YuiJccCompanion"
     assert issubclass(YuiJccCompanion, NekoPluginBase)
@@ -100,9 +108,60 @@ def test_panel_locales_cover_dynamic_statuses_and_personas() -> None:
     assert {f"look.{status.value}" for status in LookStatus} <= english.keys()
     assert {status: chinese[f"look.{status.value}"] for status in LookStatus} == LOOK_TEXT
     assert {f"persona.{persona}.{field}" for persona in PERSONAS for field in ("label", "preview", "approach")} <= english.keys()
-    assert {f"tactics.reaction.{persona}.{outcome}" for persona in PERSONAS for outcome in OUTCOMES} <= english.keys()
     assert chinese["panel.visionNotice"] == VISION_NOTICE
     assert "third-party cloud provider" in english["panel.visionNotice"]
+
+
+def test_all_surface_translation_keys_and_dynamic_key_families_exist():
+    surface_source = "\n".join(path.read_text(encoding="utf-8") for path in (ROOT / "ui").glob("*.tsx"))
+    literal_keys = set(re.findall(r"\bt\(\s*[\"']([^\"']+)[\"']", surface_source))
+    other_sources = "\n".join(
+        (ROOT / path).read_text(encoding="utf-8")
+        for path in ("__init__.py", "static/client.js", "static/desktop.js", "plugin.toml")
+    )
+    namespaces = "catalogue|desktop|gameChat|look|mode|mouse|panel|persona|tactics"
+    literal_keys.update(re.findall(rf'["\']((?:{namespaces})\.[\w.]+)["\']', surface_source + "\n" + other_sources))
+
+    modes = ("idle", "quiet", "watching")
+    metrics = ("round", "health", "gold", "level")
+    families = {
+        "mode.{}.hint": modes,
+        "mode.{}.label": modes,
+        "persona.{}.label": PERSONAS,
+        "persona.{}.approach": PERSONAS,
+        "persona.{}.preview": PERSONAS,
+        "gameChat.{}": CHAT_MODES,
+        "catalogue.{}": ("herourl", "raceurl", "joburl", "equipurl", "hexurl", "traiturl", "missionurl", "lineup"),
+        "look.{}": tuple(status.value for status in LookStatus),
+        "mouse.{}": ("host_layout", "failed"),
+        "panel.equipmentCatalogue.{}": ("checking", "current", "stale", "unavailable"),
+        "panel.focusResult.{}": ("declined", "cancelled", "unsupported", "busy", "failed"),
+        "panel.metric.{}": metrics,
+        "tactics.{}": ("early_game", "leveling", "positioning", "augments"),
+        "tactics.analysis.{}": ("craft", "loadout", "strength", "augments", "emblems", "stars"),
+        "tactics.catalogueRefresh.{}": ("refreshing", "current", "stale", "unavailable"),
+        "tactics.consultPath.{}": LINEUP_MODES,
+        "tactics.equipmentAvailability.{}": ("ready", "craft", "reference"),
+        "tactics.lineupStatus.{}": ("not_found", "needs_board", "unavailable", "updated"),
+        "tactics.location.{}": ("board", "bench"),
+        "tactics.metricLabel.{}": metrics,
+        "tactics.outcome.{}": OUTCOMES,
+        "tactics.searchCategoryOption.{}": SEARCH_CATEGORIES,
+        "tactics.searchStatus.{}": ("not_found", "unavailable", "query_required", "invalid_category"),
+        "tactics.section.{}": ("match", "lineup", "equipment", "matchup", "videos", "library"),
+        "tactics.starStat.{}": STAR_FIELDS.values(),
+        "tactics.streak.{}": ("win", "loss"),
+    }
+    templates = {
+        re.sub(r"\$\{[^}]+\}", "{}", template)
+        for template in re.findall(rf"`((?:{namespaces})\.[^`\n]*\$\{{[^}}]+\}}[^`\n]*)`", surface_source)
+    }
+    assert templates == set(families)
+    required = literal_keys | {template.format(value) for template, values in families.items() for value in values}
+    for locale in ("en", "zh-CN"):
+        messages = json.loads((ROOT / "i18n" / f"{locale}.json").read_text(encoding="utf-8"))
+        assert not (missing := required - messages.keys()), f"{locale} UI translations missing {sorted(missing)}"
+        assert not (unused := messages.keys() - required), f"{locale} unused UI translations {sorted(unused)}"
 
 
 def test_dedicated_golden_spatula_panel_is_packaged_alongside_hosted_surfaces() -> None:
@@ -114,7 +173,7 @@ def test_dedicated_golden_spatula_panel_is_packaged_alongside_hosted_surfaces() 
     dedicated_css = (ROOT / "static" / "desktop.css").read_text(encoding="utf-8")
     tactics_source = (ROOT / "ui" / "tactics.tsx").read_text(encoding="utf-8")
 
-    assert manifest["version"] == metadata["version"] == "0.9.54"
+    assert manifest["version"] == metadata["version"]
     assert manifest["ui"]["expose_legacy_static_panel"] is False
     assert surfaces == {"main", "tactics"}
     assert html.count('id="root"') == 1
@@ -122,19 +181,28 @@ def test_dedicated_golden_spatula_panel_is_packaged_alongside_hosted_surfaces() 
     assert '"/ui/plugins/' not in html
     assert 'className="jcc-match-hero"' in tactics_source
     assert ".jcc-content .jcc-match-hero" in dedicated_css
+    companion_source = (ROOT / "ui" / "panel.tsx").read_text(encoding="utf-8")
+    assert "state?.dedicated_panel_available" in companion_source
+    assert "encodeURIComponent(props.plugin.id)" in companion_source
+    assert 'dedicatedUrl?.searchParams.set("locale", props.locale)' in companion_source
     assert "ui/desktop.tsx" in generated["sources"]
+    assert set(generated["sources"]) >= {
+        "ui/panel.tsx", "ui/tactics.tsx", "ui/desktop.tsx", "i18n/en.json", "i18n/zh-CN.json",
+    }
+    assert generated["host"]["commit"]
+    assert set(generated["host"]["files"]) == {
+        "frontend/plugin-manager/src/components/plugin/hosted/ui-kit/runtime.js",
+        "frontend/plugin-manager/src/components/plugin/hosted/ui-kit/styles.css",
+        "static/plugin-ui-sdk/display.js",
+    }
     for source, expected_hash in generated["sources"].items():
         text = (ROOT / source).read_text(encoding="utf-8")
         assert hashlib.sha256(text.encode("utf-8")).hexdigest() == expected_hash
-    for asset in ("desktop.css", "desktop.js", "client.js", "favicon.svg", "neko-ui.js", "neko-ui.css", "surfaces.js"):
+    for asset in (
+        "desktop.css", "desktop.js", "client.js", "favicon.svg", "neko-ui.js", "neko-ui.css", "surfaces.js",
+        "startup-locales.js",
+    ):
         assert (ROOT / "static" / asset).is_file(), asset
-
-    for locale in ("en", "zh-CN"):
-        messages = json.loads((ROOT / "i18n" / f"{locale}.json").read_text(encoding="utf-8"))
-        assert {"desktop.title", "desktop.windowTitle", "desktop.connected", "desktop.disconnected"} <= messages.keys()
-    english = json.loads((ROOT / "i18n" / "en.json").read_text(encoding="utf-8"))
-    chinese = json.loads((ROOT / "i18n" / "zh-CN.json").read_text(encoding="utf-8"))
-    assert english.keys() == chinese.keys()
 
 
 def test_plugin_startup_registers_the_dedicated_static_panel(monkeypatch) -> None:
@@ -156,9 +224,11 @@ def test_plugin_startup_registers_the_dedicated_static_panel(monkeypatch) -> Non
     monkeypatch.setattr(companion_module, "register_tools", lambda *_: None)
 
     async def check():
-        result = await companion_module.YuiJccCompanion.startup(FakePlugin())
+        result = await companion_module.YuiJccCompanion.startup(fake_plugin)
         assert result.unwrap() == {"role": "Yui"}
 
+    fake_plugin = FakePlugin()
     asyncio.run(check())
 
     assert calls == [{"cache_control": "no-cache"}]
+    assert fake_plugin.dedicated_panel_available is True

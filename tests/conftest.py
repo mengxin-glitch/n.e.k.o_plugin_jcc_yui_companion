@@ -171,3 +171,7 @@ if not _importable(PACKAGE):
             del sys.modules[name]
         _install_sdk()
     _install_package()
+else:
+    # The host CLI may preload the out-of-tree package alias before pytest
+    # imports this directory as the top-level ``__init__`` module.
+    sys.modules.setdefault("__init__", importlib.import_module(PACKAGE))

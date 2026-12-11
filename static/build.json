@@ -1,7 +1,17 @@
 {
+  "host": {
+    "commit": "f9b1f7ad18e05d534f7e3632dfb68bf1158df679",
+    "files": {
+      "frontend/plugin-manager/src/components/plugin/hosted/ui-kit/runtime.js": "996cedf028fca3667ae000f60c3df9a2b60017d8dd059557e891e3ef768b8e25",
+      "frontend/plugin-manager/src/components/plugin/hosted/ui-kit/styles.css": "4767fad84ac0eb1e2c87e8a774680acb071596aa32d4d67b84bc8cd0a13cf1fa",
+      "static/plugin-ui-sdk/display.js": "bca4bb9a6fccdeab17bff5b13f725c51b324485196865d963d5d8392fd4d5fe2"
+    }
+  },
   "sources": {
-    "ui/panel.tsx": "e29f443a962d5b37f97b76b6443b6bad6625f84cc051125a78e9c3d146040013",
-    "ui/tactics.tsx": "a5d9337c272520cc6c3fbb0d8a0d7624c9b7d6940bee26a58fb33699bb84938d",
-    "ui/desktop.tsx": "ae5123a3f5fbeec8a9a9aa3608349c4d321c3c88a622355f0365926b1723a761"
+    "ui/panel.tsx": "cb231fb730e042d16b75d8eec2e08f4ebea28750690affe07f34d08612bd8ed1",
+    "ui/tactics.tsx": "4b966308b9ec78258efc23d2d5e93fd4cf8ac6be9092c531d1c798039e678d8d",
+    "ui/desktop.tsx": "569b942a1fc8766105a543fa9dd2879ca14028a535e8146dd611e98bffddee28",
+    "i18n/en.json": "e0ffb16c8b38359fc1f1a046d5a4df35e71d76412a6cbf4b950a043890961f4c",
+    "i18n/zh-CN.json": "58a2c548e6f1bec78596d5c0e1f347f911025a3d4f4899c9d6128cf28886cafd"
   }
 }

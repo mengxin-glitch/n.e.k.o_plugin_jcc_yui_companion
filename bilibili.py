@@ -15,6 +15,8 @@ import time
 import urllib.parse
 import urllib.request
 
+from .catalogue import RejectRedirects
+
 API = "https://api.bilibili.com"
 NAV_URL = API + "/x/web-interface/nav"
 SPI_URL = API + "/x/frontend/finger/spi"
@@ -108,8 +110,9 @@ def fetch_json(url: str, cookie: str = "") -> dict:
     if cookie:
         headers["Cookie"] = cookie
     request = urllib.request.Request(url, headers=headers)
+    opener = urllib.request.build_opener(RejectRedirects())
     try:
-        with urllib.request.urlopen(request, timeout=6) as response:
+        with opener.open(request, timeout=6) as response:
             body = response.read(MAX_DOWNLOAD + 1)
     except OSError as error:
         raise SearchUnavailable("network") from error

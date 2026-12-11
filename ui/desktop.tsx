@@ -40,20 +40,20 @@ export default function Desktop({ client }: { client: DesktopClient }) {
   const gameStatus = companion.state?.board_window_available
     ? "panel.boardDetected"
     : companion.state?.game_detected ? "panel.launcherDetected" : "panel.gameNotDetected"
+  const waitingForLook = Boolean(companion.state?.look_pending || companion.state?.look_status === "sent")
 
+  useEffect(() => client.subscribe(setSnapshot), [client])
   useEffect(() => {
-    const unsubscribe = client.subscribe(setSnapshot)
     const refresh = () => {
       if (document.visibilityState === "visible") void client.refresh().catch(() => {})
     }
-    const timer = setInterval(refresh, 5000)
+    const timer = setInterval(refresh, waitingForLook ? 2000 : 5000)
     document.addEventListener("visibilitychange", refresh)
     return () => {
-      unsubscribe()
       clearInterval(timer)
       document.removeEventListener("visibilitychange", refresh)
     }
-  }, [client])
+  }, [client, waitingForLook])
 
   async function refresh() {
     setRefreshing(true)

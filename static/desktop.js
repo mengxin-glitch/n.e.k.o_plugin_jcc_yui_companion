@@ -1,16 +1,26 @@
-import { createDesktopClient } from "./client.js";
+import { createDesktopClient, desktopLocale, startupText, supportedLocale } from "./client.js";
 
 const kit = window.NekoUiKit;
 const root = document.getElementById("root");
-const locale = new URL(window.location.href).searchParams.get("locale") ?? "zh-CN";
-const client = createDesktopClient({ locale });
+const page = new URL(window.location.href);
+
+function showLoading(locale) {
+  document.documentElement.lang = supportedLocale(locale);
+  document.title = startupText(locale, "desktop.windowTitle");
+  document.getElementById("jcc-startup-title").textContent = document.title;
+  document.getElementById("jcc-startup-message").textContent = startupText(locale, "desktop.loading");
+}
+
+showLoading(page.searchParams.get("locale") || navigator.language);
+const locale = await desktopLocale(page, navigator.language);
+showLoading(locale);
+const client = createDesktopClient({ page, locale, kit });
 const display = {
   async getState() { return { mode: "normal", supportedModes: [] }; },
   onStateChange() { return () => {}; },
   async requestMode() { return { status: "unsupported", state: { mode: "normal", supportedModes: [] } }; },
   async exit() { return { status: "applied", state: { mode: "normal", supportedModes: [] } }; },
 };
-Object.assign(kit.api, { call: client.call, refresh: client.refresh, display });
 
 // The existing UI Kit forwards external links to its embedding host. The
 // dedicated page owns that role and only accepts its own same-origin events.
@@ -41,8 +51,9 @@ async function start() {
   const retry = document.getElementById("jcc-retry");
   if (retry instanceof HTMLButtonElement) retry.disabled = true;
   try {
+    if (!kit?.api || !window.JccPanels?.Desktop) throw new Error(client.translate("desktop.incompatible"));
+    Object.assign(kit.api, { call: client.call, refresh: client.refresh, display });
     await client.refresh();
-    document.documentElement.lang = locale;
     document.title = client.translate("desktop.windowTitle");
     document.body.classList.remove("jcc-loading");
     root.replaceChildren();
@@ -52,13 +63,13 @@ async function start() {
     const box = document.createElement("div");
     box.className = "jcc-startup";
     const heading = document.createElement("h1");
-    heading.textContent = "金铲铲 · Yui 陪伴";
+    heading.textContent = document.title;
     const message = document.createElement("p");
-    message.textContent = `请保持原版猫娘计划和 Yui 金铲铲陪伴插件运行。${problem.message}`;
+    message.textContent = client.snapshot().error || problem.message;
     const retry = document.createElement("button");
     retry.id = "jcc-retry";
     retry.type = "button";
-    retry.textContent = "重新连接 / Retry";
+    retry.textContent = client.translate("desktop.retry");
     retry.addEventListener("click", start, { once: true });
     box.append(heading, message, retry);
     root.append(box);

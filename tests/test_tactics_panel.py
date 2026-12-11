@@ -2,8 +2,9 @@ import asyncio
 import hashlib
 import json
 import time
+import urllib.error
 import urllib.parse
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from plugin.plugins.jcc_yui_companion import YuiJccCompanion, bilibili
@@ -239,6 +240,23 @@ def test_video_search_falls_back_to_the_search_page():
         }
 
     asyncio.run(check())
+
+
+def test_video_api_requests_reject_cross_domain_redirects():
+    redirect = urllib.error.HTTPError(
+        bilibili.NAV_URL, 302, "redirect", {}, None,
+    )
+    opener = Mock()
+    opener.open.side_effect = redirect
+    with patch("plugin.plugins.jcc_yui_companion.bilibili.urllib.request.build_opener") as build_opener:
+        build_opener.return_value = opener
+        with pytest.raises(bilibili.SearchUnavailable, match="network"):
+            bilibili.fetch_json("https://api.bilibili.com/x/web-interface/nav")
+
+    (handler,) = build_opener.call_args.args
+    assert isinstance(handler, bilibili.RejectRedirects)
+    assert handler.redirect_request(None, None, 302, "Found", {}, "https://elsewhere.example") is None
+    opener.open.assert_called_once()
 
 
 def test_panel_video_search_keeps_only_the_latest_result():

@@ -2,9 +2,16 @@ import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { createDesktopClient } from "../static/client.js";
+import {
+  createDesktopClient,
+  desktopLocale,
+  startupText,
+  supportedLocale,
+} from "../static/client.js";
 
 const origin = "http://127.0.0.1:48916";
+const pluginRoot = `${origin}/plugin/jcc_yui_companion/`;
+const page = new URL("ui/?locale=en", pluginRoot);
 const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), { status, headers });
 const makeContext = (id, marker = "first") => ({
   state: { marker },
@@ -22,12 +29,20 @@ beforeEach(() => {
   globalThis.window = { __NEKO_PAYLOAD: {} };
 });
 
-function clientWith(fetcher) {
-  return createDesktopClient({ origin, kit: { api: {} }, fetcher });
+function clientWith(fetcher, options = {}) {
+  return createDesktopClient({ page, locale: "en", kit: { api: {} }, fetcher, ...options });
 }
 
-test("generated assets match the existing PR panel components", async () => {
+function registeredUiInfo(url) {
+  if (url.pathname !== `${new URL(pluginRoot).pathname}ui-info`) return null;
+  return json({ has_ui: true, explicitly_registered: true });
+}
+
+test("generated assets match their sources and record the bundled host UI kit", async () => {
   const generated = JSON.parse(await readFile(new URL("../static/build.json", import.meta.url), "utf8"));
+  assert.ok(generated.host.commit === null || /^[0-9a-f]{40}$/.test(generated.host.commit));
+  assert.equal(Object.keys(generated.host.files).length, 3);
+  assert.ok(Object.values(generated.host.files).every(hash => /^[0-9a-f]{64}$/.test(hash)));
   for (const [name, expected] of Object.entries(generated.sources)) {
     const source = await readFile(new URL(`../${name}`, import.meta.url), "utf8");
     assert.equal(createHash("sha256").update(source.replace(/\r\n/g, "\n")).digest("hex"), expected, `Rebuild ${name}`);
@@ -36,28 +51,59 @@ test("generated assets match the existing PR panel components", async () => {
   assert.ok(!html.includes("iframe"));
   assert.ok(!html.includes("/ui/plugins/"));
   assert.ok(html.includes("./desktop.js"));
+  assert.ok(html.includes("./startup-locales.js"));
+  assert.ok(generated.sources["i18n/en.json"]);
+  assert.ok(generated.sources["i18n/zh-CN.json"]);
+  const startupLocales = await readFile(new URL("../static/startup-locales.js", import.meta.url), "utf8");
+  assert.match(startupLocales, /"desktop\.loading"/);
+  assert.match(startupLocales, /"zh-CN"/);
   const desktop = await readFile(new URL("../static/desktop.js", import.meta.url), "utf8");
   assert.match(desktop, /document\.body\.classList\.remove\("jcc-loading"\)/);
   assert.match(desktop, /root\.replaceChildren\(\)/);
 });
 
+test("the dedicated page prefers the launch language and falls back to the host locale", async () => {
+  const requests = [];
+  const fetcher = async url => {
+    requests.push(url);
+    return json({ locale: "zh-TW" });
+  };
+  const noOverride = new URL("ui/", pluginRoot);
+  assert.equal(await desktopLocale(noOverride, "en-US", fetcher), "zh-CN");
+  assert.match(requests[0].pathname, /\/plugin\/jcc_yui_companion\/ui-api\/locale$/);
+
+  const requested = new URL("ui/?locale=en-US", pluginRoot);
+  assert.equal(await desktopLocale(requested, "zh-CN", fetcher), "en");
+  assert.equal(requests.length, 1);
+  assert.equal(supportedLocale("zh-Hant"), "zh-CN");
+  assert.equal(supportedLocale("en-GB"), "en");
+  assert.equal(startupText("zh-CN", "desktop.retry"), "重新连接");
+  assert.equal(startupText("en", "desktop.retry"), "Reconnect");
+});
+
 test("refresh combines both surfaces and reuses an in-flight refresh", async () => {
-  let calls = 0;
+  const calls = [];
   const client = clientWith(async url => {
-    calls++;
+    calls.push(url);
+    if (url.pathname.endsWith("/ui-info")) return registeredUiInfo(url);
     return json(makeContext(idFrom(url)));
   });
   await Promise.all([client.refresh(), client.refresh()]);
-  assert.equal(calls, 2);
+  assert.equal(calls.length, 3);
+  assert.ok(calls.every(url => url.origin === origin));
+  assert.ok(calls.every(url => url.pathname.startsWith("/plugin/jcc_yui_companion/")));
   assert.equal(client.snapshot().connected, true);
   assert.equal(client.snapshot().companion.state.marker, "first");
-  assert.equal(client.translate("hello", { role: "Yui" }), "你好，Yui");
+  assert.equal(client.translate("hello", { role: "Yui" }), "Hello, Yui");
+  await client.refresh();
+  assert.equal(calls.filter(url => url.pathname.endsWith("/ui-info")).length, 1);
   client.dispose();
 });
 
 test("a partial refresh failure preserves the last complete match snapshot", async () => {
   let failing = false;
   const client = clientWith(async url => {
+    if (url.pathname.endsWith("/ui-info")) return registeredUiInfo(url);
     const id = idFrom(url);
     if (failing && id === "tactics") return json({ detail: "offline" }, 503);
     return json(makeContext(id, failing ? "newer" : "original"));
@@ -68,14 +114,47 @@ test("a partial refresh failure preserves the last complete match snapshot", asy
   assert.equal(client.snapshot().connected, false);
   assert.equal(client.snapshot().companion.state.marker, "original");
   assert.equal(client.snapshot().tactics.state.marker, "original");
-  assert.match(client.snapshot().error, /连接失败 offline/);
+  assert.match(client.snapshot().error, /Connection interrupted.*offline/);
   client.dispose();
 });
 
 test("a stopped plugin has a reconnectable error", async () => {
-  const client = clientWith(async () => json({ state: {}, actions: [], i18n: { messages: {} } }));
-  await assert.rejects(client.refresh(), /panel.startPlugin/);
+  const client = clientWith(async url => {
+    if (url.pathname.endsWith("/ui-info")) return registeredUiInfo(url);
+    return json({ state: {}, actions: [], i18n: { messages: {} } });
+  });
+  await assert.rejects(client.refresh(), /Start Yui JCC Companion/);
   assert.equal(client.snapshot().connected, false);
+  client.dispose();
+});
+
+test("an unavailable static UI endpoint gives an upgrade message and never calls missing routes", async () => {
+  const calls = [];
+  const client = clientWith(async url => {
+    calls.push(url);
+    return json({ detail: "Not Found" }, 404);
+  });
+  await assert.rejects(client.refresh(), /Not Found/);
+  assert.match(client.snapshot().error, /The dedicated window is unavailable/);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].pathname, /\/plugin\/jcc_yui_companion\/ui-info$/);
+  client.dispose();
+});
+
+test("a non-JSON host page cannot replace the last complete context", async () => {
+  let damaged = false;
+  const client = clientWith(async url => {
+    if (url.pathname.endsWith("/ui-info")) return registeredUiInfo(url);
+    if (damaged && url.searchParams.get("id") === "tactics") {
+      return new Response("<html>login</html>", { status: 200 });
+    }
+    return json(makeContext(idFrom(url), damaged ? "changed" : "original"));
+  });
+  await client.refresh();
+  damaged = true;
+  await assert.rejects(client.refresh(), /unexpected response/i);
+  assert.equal(client.snapshot().companion.state.marker, "original");
+  assert.equal(client.snapshot().tactics.state.marker, "original");
   client.dispose();
 });
 
@@ -83,6 +162,7 @@ test("actions use the correct surface and the host CSRF token", async () => {
   const posts = [];
   let tokens = 0;
   const client = clientWith(async (url, options) => {
+    if (url.pathname.endsWith("/ui-info")) return registeredUiInfo(url);
     if (url.pathname === "/security/csrf-token") {
       tokens++;
       return json({ csrf_token: "test-token" });
@@ -101,7 +181,8 @@ test("actions use the correct surface and the host CSRF token", async () => {
   assert.equal(JSON.parse(posts[1].body).surface_id, "tactics");
   assert.equal(posts[0].headers["X-CSRF-Token"], "test-token");
   assert.equal(posts[0].credentials, "same-origin");
-  await assert.rejects(client.call("unexposed_action"), /desktop.actionUnavailable/);
+  assert.equal(posts[0].redirect, "error");
+  await assert.rejects(client.call("unexposed_action"), /has not exposed 'unexposed_action'/);
   assert.equal(posts.length, 2);
   client.dispose();
 });
@@ -110,6 +191,7 @@ test("an expired token is refreshed only after an explicit pre-action rejection"
   let tokens = 0;
   let posts = 0;
   const client = clientWith(async (url, options) => {
+    if (url.pathname.endsWith("/ui-info")) return registeredUiInfo(url);
     if (url.pathname === "/security/csrf-token") return json({ csrf_token: `token-${++tokens}` });
     if (options.method === "POST") {
       posts++;
@@ -129,6 +211,7 @@ test("an expired token is refreshed only after an explicit pre-action rejection"
 test("a failed action is not resubmitted", async () => {
   let posts = 0;
   const client = clientWith(async (url, options) => {
+    if (url.pathname.endsWith("/ui-info")) return registeredUiInfo(url);
     if (url.pathname === "/security/csrf-token") return json({ csrf_token: "test-token" });
     if (options.method === "POST") {
       posts++;

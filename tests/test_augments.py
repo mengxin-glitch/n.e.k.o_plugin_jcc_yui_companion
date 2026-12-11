@@ -1,8 +1,18 @@
-from plugin.plugins.jcc_yui_companion.augments import resolve_option, selection_rules
+from plugin.plugins.jcc_yui_companion.augments import existing_skill_crit, rate_option, resolve_option, selection_rules
 from plugin.plugins.jcc_yui_companion.catalogue_entries import Record
 from plugin.plugins.jcc_yui_companion.personas import PERSONAS
 
 SOURCE = "https://example.invalid/augments"
+
+
+def test_official_augment_text_identifies_delayed_income_and_team_crit():
+    # S20 19.19.2, https://game.gtimg.cn/images/lol/act/jkzlk/js/19/19.19.2-S20/hex.js (1002, 2128).
+    calculated_loss = {"name": "存心失利", "effect": "在输掉你的战斗环节之后，获得2金币和一次免费的商店刷新。"}
+    jeweled_lotus = {"name": "珠光莲花 I", "effect": "己方获得15%暴击几率和【技能暴击】。"}
+    _, comparison = rate_option(calculated_loss, {"round": "4-2", "health": 16}, [], "")
+    assert comparison["tags"] == ["经济"]
+    assert comparison["notes"] == ["这项有收益需要等后续回合兑现。"]
+    assert existing_skill_crit([jeweled_lotus], [], {}) == "珠光莲花 I"
 
 
 def test_augment_requires_effect_or_rarity_for_same_name_variants():

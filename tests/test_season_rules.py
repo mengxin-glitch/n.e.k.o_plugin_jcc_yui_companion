@@ -3,9 +3,9 @@ from dataclasses import replace
 from plugin.plugins.jcc_yui_companion.catalogue import Season
 from plugin.plugins.jcc_yui_companion.catalogue_entries import name_key_for
 from plugin.plugins.jcc_yui_companion.equipment import analyze as plan_equipment
-from plugin.plugins.jcc_yui_companion.equipment_rules import NORMAL
+from plugin.plugins.jcc_yui_companion.equipment_rules import NORMAL, gear_items
 from plugin.plugins.jcc_yui_companion.knowledge import reference_records
-from plugin.plugins.jcc_yui_companion.season_rules import chat_names_for
+from plugin.plugins.jcc_yui_companion.season_rules import chat_names_for, rules_for
 from plugin.plugins.jcc_yui_companion.synergies import analyze as analyze_traits
 
 SEASON = Season("棱彩音乐盛典", "19", "S20", "19.19.1", "", {
@@ -62,7 +62,7 @@ def test_equipment_canonical_names_and_mana_recommendations_follow_version():
     with_alias = reference_records("equipment", data, SEASON, None)[0]
     assert with_alias.score("青龙刀") == 3
 
-    unknown = replace(SEASON, version="19.19.2")
+    unknown = replace(SEASON, version="19.19.3")
     no_alias = reference_records("equipment", data, unknown, None)[0]
     assert no_alias.score("青龙刀") == 0
     reference, rules = plan_equipment(unknown, data, {}, {"champion": "莫德凯撒", "options": ["朔极之矛"]})
@@ -75,10 +75,45 @@ def test_spoken_equipment_names_are_versioned_separately_from_official_names():
     chat_names = chat_names_for(SEASON)
     assert chat_names["鬼索的狂暴之刃"] == "羊刀"
     assert chat_names["朔极之矛"] == "青龙刀"
-    assert chat_names_for(replace(SEASON, version="19.19.2")) == {}
+    assert chat_names_for(replace(SEASON, version="19.19.3")) == {}
     assert reference_records("equipment", {
         "equipurl": {"1": {"name": "鬼索的狂暴之刃", "type": NORMAL}},
     }, SEASON, None)[0].result()["name"] == "鬼索的狂暴之刃"
+
+
+def test_current_verified_equipment_aliases_do_not_enable_unverified_rules():
+    current = replace(SEASON, version="19.19.2")
+    data = {"equipurl": {
+        key: {"name": name, "type": NORMAL}
+        for key, name in (
+            ("2010", "鬼索的狂暴之刃"),
+            ("2037", "最后的轻语"),
+            ("2038", "珠光护手"),
+            ("2044", "秘法手套"),
+        )
+    }}
+    records = reference_records("equipment", data, current, None)
+
+    records_by_name = {record.name: record for record in records}
+    assert records_by_name["鬼索的狂暴之刃"].score("羊刀") == 3
+    assert records_by_name["最后的轻语"].score("轻语") == 3
+    assert records_by_name["珠光护手"].score("法爆") == 3
+    assert chat_names_for(current)["鬼索的狂暴之刃"] == "羊刀"
+    assert chat_names_for(current)["最后的轻语"] == "轻语"
+    assert rules_for(current).spoken_names["秘法手套"] == "偷偷"
+    assert not rules_for(current).offer_rounds
+    assert not rules_for(current).guest_traits
+
+
+def test_official_equipment_text_preserves_slots_and_wearer_restrictions():
+    # S20 19.19.2, https://game.gtimg.cn/images/lol/act/jkzlk/js/19/19.19.2-S20/equip.js.
+    items, _ = gear_items({
+        "2044": {"name": "秘法手套", "type": NORMAL, "desc": "每一回合：装备2件随机装备。  [需要用掉3个装备格。]"},
+        "scroll": {"name": "天祈绘卷", "type": NORMAL, "desc": "只能由【国风】弈子携带。"},
+    }, name_key_for(SEASON))
+    assert items["2044"].slots == 3
+    assert items["2044"].supported
+    assert not items["scroll"].supported
 
 
 def test_two_wearers_with_the_same_emblem_still_count_as_two_units():

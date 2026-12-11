@@ -45,10 +45,12 @@ class YuiJccCompanion(NekoPluginBase):
         self.tactics = TacticsPanel(self.session, self.references)
         self.observation = BoardObservation(self, self.session)
         self.game_input = GameInputMonitor(self.session, self.logger)
+        self.dedicated_panel_available = False
 
     @lifecycle(id="startup")
     async def startup(self, **_):
-        self.register_static_ui(cache_control="no-cache")
+        register_panel = getattr(self, "register_static_ui", None)
+        self.dedicated_panel_available = bool(register_panel and register_panel(cache_control="no-cache"))
         await self.session.load_settings()
         register_tools(self, self.session, self.references, self.match_coach)
         self.game_input.start()
@@ -96,6 +98,7 @@ class YuiJccCompanion(NekoPluginBase):
     @ui.context(id="companion_state")
     async def companion_state(self):
         status = await self.session.companion(action="status")
+        status["dedicated_panel_available"] = self.dedicated_panel_available
         status["catalogue"] = self.references.catalogue.season_status()
         status["equipment_catalogue"] = self.references.catalogue.resource_status("equipurl")
         return status
@@ -146,7 +149,7 @@ class YuiJccCompanion(NekoPluginBase):
             return Err(SdkError("这套阵容已经不在列表里了，请重新查一次。"))
         return Ok(result)
 
-    @ui.action(label=tr("tactics.askLineup", default="Ask about this lineup"), refresh_context=True)
+    @ui.action(label=tr("tactics.askLineupDefault", default="Ask how to play this"), refresh_context=True)
     @plugin_entry(
         id="tactics_ask_lineup",
         input_schema={
@@ -299,7 +302,7 @@ class YuiJccCompanion(NekoPluginBase):
             return Err(SdkError("这次没有把结果送到角色聊天，可以稍后再试。"))
         return Ok({"submitted": True})
 
-    @ui.action(label="切换陪伴状态", refresh_context=True)
+    @ui.action(label=tr("panel.companionControl", default="Change companion mode"), refresh_context=True)
     @plugin_entry(
         id="companion_control",
         name="陪伴面板操作",
@@ -321,7 +324,7 @@ class YuiJccCompanion(NekoPluginBase):
             return Err(SdkError(result["message"]))
         return Ok(result)
 
-    @ui.action(label="打开金铲铲时邀请我", refresh_context=True)
+    @ui.action(label=tr("panel.inviteOnLaunch", default="Invite me when Golden Spatula opens"), refresh_context=True)
     @plugin_entry(
         id="set_launch_invitation",
         name="设置开游戏邀请",
@@ -353,7 +356,7 @@ class YuiJccCompanion(NekoPluginBase):
         result = await self.session.change_game_chat_mode(game_mode, game)
         return Ok(result) if result["status"] == "ok" else Err(SdkError(result["message"]))
 
-    @ui.action(label="切换陪玩人设", refresh_context=True)
+    @ui.action(label=tr("panel.personas", default="Companion style"), refresh_context=True)
     @plugin_entry(
         id="set_companion_persona",
         name="切换陪玩人设",
@@ -370,7 +373,7 @@ class YuiJccCompanion(NekoPluginBase):
         result = await self.session.companion(action="persona", persona=persona)
         return Ok(result) if result["status"] == "ok" else Err(SdkError(result["message"]))
 
-    @ui.action(id=INVITE_ACTION, label="回应金铲铲邀请", refresh_context=True)
+    @ui.action(id=INVITE_ACTION, label=tr("panel.answerInvitation", default="Answer game invitation"), refresh_context=True)
     @plugin_entry(
         id=INVITE_ACTION,
         name="回应金铲铲邀请",

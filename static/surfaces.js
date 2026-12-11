@@ -27,8 +27,8 @@ const require = (name) => name === "@neko/plugin-ui" ? window.NekoUiKit : module
 var _pluginui = require('@neko/plugin-ui');
 
 
-const tacticsPath = "/plugin/jcc_yui_companion/ui/"
 const chatModes = ["auto", "game", "daily"]
+
 
 
 
@@ -87,29 +87,37 @@ const chatModes = ["auto", "game", "daily"]
       ? "panel.launcherDetected"
       : "panel.gameNotDetected"
   const gameWindowTone = _optionalChain([state, 'optionalAccess', _11 => _11.board_window_available]) ? "success" : _optionalChain([state, 'optionalAccess', _12 => _12.game_detected]) ? "info" : "default"
-  const tacticsUrl = _optionalChain([props, 'access', _13 => _13.host, 'optionalAccess', _14 => _14.origin]) ? new URL(tacticsPath, props.host.origin).href : undefined
+  const dedicatedUrl = !props.desktop && _optionalChain([state, 'optionalAccess', _13 => _13.dedicated_panel_available]) && _optionalChain([props, 'access', _14 => _14.host, 'optionalAccess', _15 => _15.origin])
+    ? new URL(`/plugin/${encodeURIComponent(props.plugin.id)}/ui/`, props.host.origin)
+    : undefined
+  _optionalChain([dedicatedUrl, 'optionalAccess', _16 => _16.searchParams, 'access', _17 => _17.set, 'call', _18 => _18("locale", props.locale)])
 
   let statusMessage = mode ? t(`mode.${mode}.hint`) : t("panel.startPlugin")
   if (matchNeedsConfirmation) {
-    statusMessage = _optionalChain([state, 'optionalAccess', _15 => _15.match_confirmation_round])
+    statusMessage = _optionalChain([state, 'optionalAccess', _19 => _19.match_confirmation_round])
       ? t("panel.confirmEarlierRound", { round: state.match_confirmation_round })
       : t("panel.confirmMatch")
   } else if (inviteToken) {
     statusMessage = t("panel.invite")
-  } else if (_optionalChain([state, 'optionalAccess', _16 => _16.waiting_for_board])) {
+  } else if (_optionalChain([state, 'optionalAccess', _20 => _20.waiting_for_board])) {
     statusMessage = t("panel.waitingForBoard")
-  } else if (_optionalChain([state, 'optionalAccess', _17 => _17.look_pending]) || _optionalChain([state, 'optionalAccess', _18 => _18.look_feedback])) {
+  } else if (_optionalChain([state, 'optionalAccess', _21 => _21.look_status])) {
+    statusMessage = t(`look.${state.look_status}`, {
+      role: _nullishCoalesce(state.role, () => ( "Yui")), defaultValue: t("panel.waitingForBoard"),
+    })
+    if (state.look_failed) statusMessage = t("look.failed", { message: statusMessage })
+  } else if (_optionalChain([state, 'optionalAccess', _22 => _22.look_pending]) || _optionalChain([state, 'optionalAccess', _23 => _23.look_feedback])) {
     statusMessage = _nullishCoalesce(state.look_feedback, () => ( t("panel.waitingForBoard")))
-  } else if (mode === "idle" && _optionalChain([state, 'optionalAccess', _19 => _19.invite_on_launch])) {
+  } else if (mode === "idle" && _optionalChain([state, 'optionalAccess', _24 => _24.invite_on_launch])) {
     statusMessage = t(
       state.game_detected ? "panel.waitingForBoardWindow" : "panel.waitingForGameWindow",
     )
   }
 
   const monitorStatus = mode !== undefined && (
-    mode !== "idle" || _optionalChain([state, 'optionalAccess', _20 => _20.invite_on_launch]) === true || _optionalChain([state, 'optionalAccess', _21 => _21.look_pending]) === true
-    || Boolean(_optionalChain([state, 'optionalAccess', _22 => _22.look_status])) || _optionalChain([equipment, 'optionalAccess', _23 => _23.status]) === "checking" || matchNeedsConfirmation
-    || _optionalChain([gameChat, 'optionalAccess', _24 => _24.preference]) === "auto"
+    mode !== "idle" || _optionalChain([state, 'optionalAccess', _25 => _25.invite_on_launch]) === true || _optionalChain([state, 'optionalAccess', _26 => _26.look_pending]) === true
+    || Boolean(_optionalChain([state, 'optionalAccess', _27 => _27.look_status])) || _optionalChain([equipment, 'optionalAccess', _28 => _28.status]) === "checking" || matchNeedsConfirmation
+    || _optionalChain([gameChat, 'optionalAccess', _29 => _29.preference]) === "auto"
   )
   const showError = (problem) => setError(problem.message || t("panel.actionFailed"))
   const clearError = () => setError("")
@@ -180,11 +188,11 @@ const chatModes = ["auto", "game", "daily"]
                 , h(_pluginui.StatusBadge, { tone: gameWindowTone,}
                   , t(gameWindowStatus)
                 )
-                , _optionalChain([state, 'optionalAccess', _25 => _25.mouse_passthrough]) && h(_pluginui.StatusBadge, { tone: "success",}, t("panel.mouseReady"))
-                , _optionalChain([state, 'optionalAccess', _26 => _26.role]) && h(_pluginui.Text, null, t("panel.role", { role: state.role }))
+                , _optionalChain([state, 'optionalAccess', _30 => _30.mouse_passthrough]) && h(_pluginui.StatusBadge, { tone: "success",}, t("panel.mouseReady"))
+                , _optionalChain([state, 'optionalAccess', _31 => _31.role]) && h(_pluginui.Text, null, t("panel.role", { role: state.role }))
               )
               , h(_pluginui.Inline, { gap: 8, wrap: true,}
-                , !props.desktop && tacticsUrl && h(_pluginui.FileDownload, { href: tacticsUrl, label: t("panel.openTacticsBrowser"), tone: "default",} )
+                , dedicatedUrl && h(_pluginui.FileDownload, { href: dedicatedUrl.href, label: t("panel.openTacticsBrowser"), tone: "default",} )
                 , !props.desktop && h(_pluginui.Button, { tone: displayMode !== "normal" ? "success" : "default", onClick: toggleFocusMode,}
                   , t(displayMode === "normal" ? "panel.openFocus" : "panel.exitFocus")
                 )
@@ -193,15 +201,16 @@ const chatModes = ["auto", "game", "daily"]
             )
 
             , h(_pluginui.Heading, null, t("panel.companionTitle"))
+            , !props.desktop && control && !dedicatedUrl && h(_pluginui.Text, null, t("panel.dedicatedUnavailable"))
             , h(_pluginui.Text, null, statusMessage)
 
             , matchNeedsConfirmation && (
               h(_pluginui.Alert, { tone: "warning", message: statusMessage,} )
             )
-            , _optionalChain([state, 'optionalAccess', _27 => _27.mouse_passthrough_issue]) && (
+            , _optionalChain([state, 'optionalAccess', _32 => _32.mouse_passthrough_issue]) && (
               h(_pluginui.Alert, { tone: "warning", message: t(`mouse.${state.mouse_passthrough_issue}`),} )
             )
-            , (watchAction || active) && !_optionalChain([state, 'optionalAccess', _28 => _28.vision_acknowledged]) && (
+            , (watchAction || active) && !_optionalChain([state, 'optionalAccess', _33 => _33.vision_acknowledged]) && (
               h(_pluginui.Alert, { tone: "info", message: t("panel.visionNotice"),} )
             )
 
@@ -323,7 +332,7 @@ const chatModes = ["auto", "game", "daily"]
           ))
         )
 
-        , invitation && typeof _optionalChain([state, 'optionalAccess', _29 => _29.invite_on_launch]) === "boolean" && (
+        , invitation && typeof _optionalChain([state, 'optionalAccess', _34 => _34.invite_on_launch]) === "boolean" && (
           h(_pluginui.Card, null
             , h(_pluginui.Inline, { gap: 12, wrap: true, align: "center", justify: "space-between",}
               , h(_pluginui.Stack, { gap: 4,}
@@ -373,7 +382,7 @@ const chatModes = ["auto", "game", "daily"]
         , h(_pluginui.Card, null
           , h(_pluginui.Stack, { gap: 8,}
             , h(_pluginui.Heading, null, t("panel.dataTitle"))
-            , _optionalChain([state, 'optionalAccess', _30 => _30.catalogue])
+            , _optionalChain([state, 'optionalAccess', _35 => _35.catalogue])
               ? h(_pluginui.Text, null, t(state.catalogue.stale ? "panel.catalogueStale" : "panel.catalogueVersion", {
                   season: state.catalogue.season,
                   version: state.catalogue.version,
@@ -384,7 +393,7 @@ const chatModes = ["auto", "game", "daily"]
               version: _nullishCoalesce(equipment.version, () => ( "")),
               time: equipment.checked_at ? new Date(equipment.checked_at).toLocaleString() : "",
             }))
-            , control && _optionalChain([state, 'optionalAccess', _31 => _31.catalogue, 'optionalAccess', _32 => _32.issues, 'optionalAccess', _33 => _33.filter, 'call', _34 => _34(({ resource }) => resource !== "equipurl"), 'access', _35 => _35.map, 'call', _36 => _36((issue) => (
+            , control && _optionalChain([state, 'optionalAccess', _36 => _36.catalogue, 'optionalAccess', _37 => _37.issues, 'optionalAccess', _38 => _38.filter, 'call', _39 => _39(({ resource }) => resource !== "equipurl"), 'access', _40 => _40.map, 'call', _41 => _41((issue) => (
               h(_pluginui.Text, { key: issue.resource,}, t(
                 issue.status === "stale" && issue.checked_at ? "panel.catalogueTableStale" : "panel.catalogueTableUnavailable",
                 {
@@ -1673,7 +1682,9 @@ function AdvisorResultCard({ topic, result, t }) {
           )
         )
         , topic === "craft" && !!_optionalChain([result, 'access', _125 => _125.one_away, 'optionalAccess', _126 => _126.length]) && (
-          h(_pluginui.Text, null, t("tactics.oneAway", { items: result.one_away.map((entry) => `${entry.item}（还缺${entry.missing}）`).join(" · ") }))
+          h(_pluginui.Text, null, t("tactics.oneAway", { items: result.one_away.map((entry) => t("tactics.oneAwayItem", {
+            item: entry.item, missing: entry.missing,
+          })).join(" · ") }))
         )
         , topic === "loadout" && !!_optionalChain([result, 'access', _127 => _127.swaps, 'optionalAccess', _128 => _128.length]) && (
           h(_pluginui.Stack, { gap: 4,}
@@ -1833,9 +1844,7 @@ function AdvisorResultCard({ topic, result, t }) {
           )
         )
         , !rows.length && !result.message && !result.question && !result.next && (
-          h(_pluginui.Text, null, t(`tactics.emptyResult.${_nullishCoalesce(result.status, () => ( "unknown"))}`, {
-            defaultValue: t("tactics.emptyResult.unknown"),
-          }))
+          h(_pluginui.Text, null, t(result.status === "not_found" ? "tactics.emptyResult.not_found" : "tactics.emptyResult.unknown"))
         )
       )
     )
@@ -2280,20 +2289,20 @@ const sections = [
   const gameStatus = _optionalChain([companion, 'access', _5 => _5.state, 'optionalAccess', _6 => _6.board_window_available])
     ? "panel.boardDetected"
     : _optionalChain([companion, 'access', _7 => _7.state, 'optionalAccess', _8 => _8.game_detected]) ? "panel.launcherDetected" : "panel.gameNotDetected"
+  const waitingForLook = Boolean(_optionalChain([companion, 'access', _9 => _9.state, 'optionalAccess', _10 => _10.look_pending]) || _optionalChain([companion, 'access', _11 => _11.state, 'optionalAccess', _12 => _12.look_status]) === "sent")
 
+  _pluginui.useEffect.call(void 0, () => client.subscribe(setSnapshot), [client])
   _pluginui.useEffect.call(void 0, () => {
-    const unsubscribe = client.subscribe(setSnapshot)
     const refresh = () => {
       if (document.visibilityState === "visible") void client.refresh().catch(() => {})
     }
-    const timer = setInterval(refresh, 5000)
+    const timer = setInterval(refresh, waitingForLook ? 2000 : 5000)
     document.addEventListener("visibilitychange", refresh)
     return () => {
-      unsubscribe()
       clearInterval(timer)
       document.removeEventListener("visibilitychange", refresh)
     }
-  }, [client])
+  }, [client, waitingForLook])
 
   async function refresh() {
     setRefreshing(true)

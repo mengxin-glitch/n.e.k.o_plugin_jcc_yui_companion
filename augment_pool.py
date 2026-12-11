@@ -237,7 +237,6 @@ def report(season: Season, records: list[Record], round_: str, *, queries: tuple
                 "message": f"{round_} 没有常规强化三选一。这版通常在 {'、'.join(rounds)} 选强化。",
             }
 
-    observed_tiers = set()
     observed_tiers = panel_tiers(panel, records)
     if not observed_tiers and not offer_rarity:
         observed_tiers = panel_tiers(observations, records)

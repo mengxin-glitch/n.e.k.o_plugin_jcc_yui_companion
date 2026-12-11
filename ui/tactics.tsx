@@ -1262,7 +1262,9 @@ function AdvisorResultCard({ topic, result, t }: { topic: AdvisorTopic; result?:
           </Inline>
         )}
         {topic === "craft" && !!result.one_away?.length && (
-          <Text>{t("tactics.oneAway", { items: result.one_away.map((entry) => `${entry.item}（还缺${entry.missing}）`).join(" · ") })}</Text>
+          <Text>{t("tactics.oneAway", { items: result.one_away.map((entry) => t("tactics.oneAwayItem", {
+            item: entry.item, missing: entry.missing,
+          })).join(" · ") })}</Text>
         )}
         {topic === "loadout" && !!result.swaps?.length && (
           <Stack gap={4}>
@@ -1422,9 +1424,7 @@ function AdvisorResultCard({ topic, result, t }: { topic: AdvisorTopic; result?:
           </Stack>
         )}
         {!rows.length && !result.message && !result.question && !result.next && (
-          <Text>{t(`tactics.emptyResult.${result.status ?? "unknown"}`, {
-            defaultValue: t("tactics.emptyResult.unknown"),
-          })}</Text>
+          <Text>{t(result.status === "not_found" ? "tactics.emptyResult.not_found" : "tactics.emptyResult.unknown")}</Text>
         )}
       </Stack>
     </Card>

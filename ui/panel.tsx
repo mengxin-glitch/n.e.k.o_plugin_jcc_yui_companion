@@ -18,7 +18,6 @@ import {
 } from "@neko/plugin-ui"
 import type { PluginSurfaceProps } from "@neko/plugin-ui"
 
-const tacticsPath = "/plugin/jcc_yui_companion/ui/"
 const chatModes = ["auto", "game", "daily"] as const
 
 type PersonaOption = { id: string; label: string; approach?: string; preview: string }
@@ -26,6 +25,7 @@ type ChatMode = typeof chatModes[number]
 type CatalogueIssue = { resource: string; status: "stale" | "unavailable"; checked_at?: string }
 type DisplayMode = "normal" | "focus" | "fullscreen"
 type CompanionState = {
+  dedicated_panel_available?: boolean
   mode?: "idle" | "quiet" | "watching"
   look_pending?: boolean
   look_status?: string
@@ -78,7 +78,10 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
       ? "panel.launcherDetected"
       : "panel.gameNotDetected"
   const gameWindowTone = state?.board_window_available ? "success" : state?.game_detected ? "info" : "default"
-  const tacticsUrl = props.host?.origin ? new URL(tacticsPath, props.host.origin).href : undefined
+  const dedicatedUrl = !props.desktop && state?.dedicated_panel_available && props.host?.origin
+    ? new URL(`/plugin/${encodeURIComponent(props.plugin.id)}/ui/`, props.host.origin)
+    : undefined
+  dedicatedUrl?.searchParams.set("locale", props.locale)
 
   let statusMessage = mode ? t(`mode.${mode}.hint`) : t("panel.startPlugin")
   if (matchNeedsConfirmation) {
@@ -89,6 +92,11 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
     statusMessage = t("panel.invite")
   } else if (state?.waiting_for_board) {
     statusMessage = t("panel.waitingForBoard")
+  } else if (state?.look_status) {
+    statusMessage = t(`look.${state.look_status}`, {
+      role: state.role ?? "Yui", defaultValue: t("panel.waitingForBoard"),
+    })
+    if (state.look_failed) statusMessage = t("look.failed", { message: statusMessage })
   } else if (state?.look_pending || state?.look_feedback) {
     statusMessage = state.look_feedback ?? t("panel.waitingForBoard")
   } else if (mode === "idle" && state?.invite_on_launch) {
@@ -175,7 +183,7 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
                 {state?.role && <Text>{t("panel.role", { role: state.role })}</Text>}
               </Inline>
               <Inline gap={8} wrap>
-                {!props.desktop && tacticsUrl && <FileDownload href={tacticsUrl} label={t("panel.openTacticsBrowser")} tone="default" />}
+                {dedicatedUrl && <FileDownload href={dedicatedUrl.href} label={t("panel.openTacticsBrowser")} tone="default" />}
                 {!props.desktop && <Button tone={displayMode !== "normal" ? "success" : "default"} onClick={toggleFocusMode}>
                   {t(displayMode === "normal" ? "panel.openFocus" : "panel.exitFocus")}
                 </Button>}
@@ -184,6 +192,7 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
             </Inline>
 
             <Heading>{t("panel.companionTitle")}</Heading>
+            {!props.desktop && control && !dedicatedUrl && <Text>{t("panel.dedicatedUnavailable")}</Text>}
             <Text>{statusMessage}</Text>
 
             {matchNeedsConfirmation && (

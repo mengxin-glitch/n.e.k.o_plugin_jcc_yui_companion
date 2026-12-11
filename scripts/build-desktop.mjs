@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 
 const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const nekoRoot = process.argv[2];
@@ -10,12 +11,20 @@ if (!nekoRoot) throw new Error("Usage: node scripts/build-desktop.mjs <N.E.K.O s
 const hostRoot = resolve(nekoRoot);
 const requireHost = createRequire(resolve(hostRoot, "frontend/plugin-manager/package.json"));
 const { transform } = requireHost("sucrase");
-const kitRoot = resolve(hostRoot, "frontend/plugin-manager/src/components/plugin/hosted/ui-kit");
-const [runtime, styles, displayClient] = await Promise.all([
-  readFile(resolve(kitRoot, "runtime.js"), "utf8"),
-  readFile(resolve(kitRoot, "styles.css"), "utf8"),
-  readFile(resolve(hostRoot, "static/plugin-ui-sdk/display.js"), "utf8"),
-]);
+const kitRoot = "frontend/plugin-manager/src/components/plugin/hosted/ui-kit";
+const kitFiles = [`${kitRoot}/runtime.js`, `${kitRoot}/styles.css`, "static/plugin-ui-sdk/display.js"];
+const [runtime, styles, displayClient] = await Promise.all(kitFiles.map(file => readFile(resolve(hostRoot, file), "utf8")));
+const sha256 = source => createHash("sha256").update(source.replace(/\r\n/g, "\n")).digest("hex");
+const kitHashes = Object.fromEntries(kitFiles.map((file, index) => [file, sha256([runtime, styles, displayClient][index])]));
+let hostCommit = null;
+try {
+  hostCommit = execFileSync("git", ["-C", hostRoot, "rev-parse", "--verify", "HEAD"], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+  }).trim();
+} catch {
+  // The input hashes also identify the bundled files when building from a source archive.
+}
 const license = "/* Apache-2.0. N.E.K.O. UI Kit. See NOTICE and LICENSE. */\n";
 const uiRuntime = `${license}const createPluginDisplayClient = (() => {
 const module = { exports: {}, nekoPluginDisplayFactoryOnly: true };
@@ -28,7 +37,7 @@ const compiled = [];
 const sourceHashes = {};
 for (const name of ["panel", "tactics", "desktop"]) {
   const source = await readFile(resolve(pluginRoot, `ui/${name}.tsx`), "utf8");
-  sourceHashes[`ui/${name}.tsx`] = createHash("sha256").update(source.replace(/\r\n/g, "\n")).digest("hex");
+  sourceHashes[`ui/${name}.tsx`] = sha256(source);
   const result = transform(source, {
     transforms: ["typescript", "jsx", "imports"],
     jsxPragma: "h",
@@ -54,11 +63,23 @@ window.JccPanels = { Desktop: modules["./desktop"].default };
 `;
 const output = resolve(pluginRoot, "static");
 const cleanGeneratedText = source => source.replace(/[ \t]+$/gm, "").trimEnd() + "\n";
+const startupMessages = {};
+for (const locale of ["en", "zh-CN"]) {
+  const file = `i18n/${locale}.json`;
+  const source = await readFile(resolve(pluginRoot, file), "utf8");
+  sourceHashes[file] = sha256(source);
+  startupMessages[locale] = Object.fromEntries(Object.entries(JSON.parse(source)).filter(
+    ([key]) => key.startsWith("desktop.") || key === "panel.startPlugin",
+  ));
+}
+const build = { host: { commit: hostCommit, files: kitHashes }, sources: sourceHashes };
 await mkdir(output, { recursive: true });
 await Promise.all([
   writeFile(resolve(output, "neko-ui.js"), cleanGeneratedText(uiRuntime)),
   writeFile(resolve(output, "neko-ui.css"), cleanGeneratedText(license + styles)),
   writeFile(resolve(output, "surfaces.js"), cleanGeneratedText(surfaces)),
-  writeFile(resolve(output, "build.json"), JSON.stringify({ sources: sourceHashes }, null, 2) + "\n"),
+  writeFile(resolve(output, "startup-locales.js"),
+    `// Generated from i18n/*.json by scripts/build-desktop.mjs.\nexport const startupMessages = ${JSON.stringify(startupMessages, null, 2)};\n`),
+  writeFile(resolve(output, "build.json"), JSON.stringify(build, null, 2) + "\n"),
 ]);
 console.log("Built the dedicated Golden Spatula panel from the existing companion and tactics components.");
