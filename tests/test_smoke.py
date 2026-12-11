@@ -1,6 +1,10 @@
+import asyncio
+import hashlib
 import json
 import tomllib
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 from plugin.plugins.jcc_yui_companion import YuiJccCompanion
 from plugin.plugins.jcc_yui_companion.capture import is_game_window, normalize_executable
@@ -99,3 +103,58 @@ def test_panel_locales_cover_dynamic_statuses_and_personas() -> None:
     assert {f"tactics.reaction.{persona}.{outcome}" for persona in PERSONAS for outcome in OUTCOMES} <= english.keys()
     assert chinese["panel.visionNotice"] == VISION_NOTICE
     assert "third-party cloud provider" in english["panel.visionNotice"]
+
+
+def test_dedicated_golden_spatula_panel_is_packaged_alongside_hosted_surfaces() -> None:
+    manifest = tomllib.loads((ROOT / "plugin.toml").read_text(encoding="utf-8"))["plugin"]
+    metadata = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    surfaces = {panel["id"] for panel in manifest["ui"]["panel"]}
+    html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
+    generated = json.loads((ROOT / "static" / "build.json").read_text(encoding="utf-8"))
+
+    assert manifest["version"] == metadata["version"] == "0.9.51"
+    assert manifest["ui"]["expose_legacy_static_panel"] is False
+    assert surfaces == {"main", "tactics"}
+    assert html.count('id="root"') == 1
+    assert '<script type="module" src="./desktop.js"></script>' in html
+    assert '"/ui/plugins/' not in html
+    assert "ui/desktop.tsx" in generated["sources"]
+    for source, expected_hash in generated["sources"].items():
+        text = (ROOT / source).read_text(encoding="utf-8")
+        assert hashlib.sha256(text.encode("utf-8")).hexdigest() == expected_hash
+    for asset in ("desktop.css", "desktop.js", "client.js", "neko-ui.js", "neko-ui.css", "surfaces.js"):
+        assert (ROOT / "static" / asset).is_file(), asset
+
+    for locale in ("en", "zh-CN"):
+        messages = json.loads((ROOT / "i18n" / f"{locale}.json").read_text(encoding="utf-8"))
+        assert {"desktop.title", "desktop.windowTitle", "desktop.connected", "desktop.disconnected"} <= messages.keys()
+    english = json.loads((ROOT / "i18n" / "en.json").read_text(encoding="utf-8"))
+    chinese = json.loads((ROOT / "i18n" / "zh-CN.json").read_text(encoding="utf-8"))
+    assert english.keys() == chinese.keys()
+
+
+def test_plugin_startup_registers_the_dedicated_static_panel(monkeypatch) -> None:
+    import plugin.plugins.jcc_yui_companion as companion_module
+
+    calls = []
+
+    class FakePlugin:
+        logger = None
+        session = SimpleNamespace(load_settings=AsyncMock(), role="Yui")
+        references = object()
+        match_coach = object()
+        game_input = SimpleNamespace(start=Mock())
+
+        def register_static_ui(self, **kwargs):
+            calls.append(kwargs)
+            return True
+
+    monkeypatch.setattr(companion_module, "register_tools", lambda *_: None)
+
+    async def check():
+        result = await companion_module.YuiJccCompanion.startup(FakePlugin())
+        assert result.unwrap() == {"role": "Yui"}
+
+    asyncio.run(check())
+
+    assert calls == [{"cache_control": "no-cache"}]

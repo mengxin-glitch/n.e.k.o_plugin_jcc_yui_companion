@@ -1,0 +1,90 @@
+:root {
+  color-scheme: dark;
+  font-family: Inter, "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  --bg: #121521;
+  --surface: #1c2030;
+  --surface-strong: #252a3c;
+  --text: #f0edf8;
+  --muted: #a5aec7;
+  --border: #32384c;
+  --primary: #a58bf5;
+  --success: #63cda7;
+  --warning: #eac47b;
+  --danger: #f391a6;
+}
+
+body { background: var(--bg); }
+button, input, select, textarea { font: inherit; }
+button:focus-visible, a:focus-visible { outline: 2px solid #eac47b; outline-offset: 3px; }
+.jcc-workspace { min-height: 100vh; display: grid; grid-template-columns: 214px minmax(0, 1fr); }
+.jcc-sidebar {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  padding: 28px 16px 20px;
+  border-right: 1px solid var(--border);
+  background: #171b29;
+}
+.jcc-brand { display: flex; align-items: center; gap: 12px; padding: 0 8px 30px; }
+.jcc-brand-mark { color: #eac47b; font-size: 32px; }
+.jcc-brand strong { display: block; font-size: 19px; letter-spacing: 1px; }
+.jcc-brand div > span { display: block; color: var(--muted); font-size: 12px; margin-top: 6px; }
+.jcc-navigation { display: grid; gap: 7px; }
+.jcc-nav-button {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 13px 14px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: #b9c1d6;
+  cursor: pointer;
+  text-align: left;
+}
+.jcc-nav-button > span { width: 20px; text-align: center; font-size: 18px; }
+.jcc-nav-button:hover { background: #24293b; color: var(--text); }
+.jcc-nav-button.is-active { border-color: #645181; background: #30283f; color: #f3d8ab; font-weight: 700; }
+.jcc-companion-status { display: grid; gap: 9px; margin-top: auto; padding: 25px 13px 0; font-size: 12px; color: var(--muted); }
+.jcc-companion-status strong { font-size: 18px; color: var(--text); margin-top: 6px; }
+.jcc-connection::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 8px; border-radius: 50%; background: var(--warning); }
+.jcc-connection.is-connected::before { background: var(--success); }
+.jcc-main { min-width: 0; }
+.jcc-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 24px 28px 20px; border-bottom: 1px solid var(--border); }
+.jcc-toolbar-eyebrow { font-size: 11px; color: var(--muted); letter-spacing: 1px; }
+.jcc-toolbar h1 { font-size: 25px; margin: 6px 0 0; }
+.jcc-toolbar-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.jcc-content { max-width: 1500px; margin: 0 auto; padding: 8px 12px 28px; }
+.jcc-content .neko-page { animation: none; }
+.jcc-content .neko-page > header { display: none; }
+.jcc-content input, .jcc-content select, .jcc-content textarea { color: var(--text); background: #121724; border-color: #454c66; border-radius: 8px; }
+.jcc-content input::placeholder, .jcc-content textarea::placeholder { color: var(--muted); }
+.jcc-content img { max-width: 100%; }
+.jcc-content .neko-button { border-radius: 8px; }
+.jcc-connection-error { margin: 18px 28px 0; }
+.jcc-startup { padding: 56px; max-width: 680px; margin: 10vh auto; }
+.jcc-startup p { color: var(--muted); line-height: 1.8; }
+.jcc-startup button { color: var(--text); background: #37304c; padding: 10px 20px; border: 1px solid #645181; border-radius: 8px; cursor: pointer; }
+
+@media (max-width: 860px) {
+  .jcc-workspace { grid-template-columns: 175px minmax(0, 1fr); }
+  .jcc-sidebar { padding: 22px 10px 16px; }
+  .jcc-brand { padding-inline: 4px; gap: 7px; }
+  .jcc-brand strong { font-size: 17px; }
+  .jcc-toolbar { padding: 20px; }
+  .jcc-content { padding-inline: 0; }
+}
+@media (max-width: 600px) {
+  .jcc-workspace { display: block; }
+  .jcc-sidebar { height: auto; position: static; padding: 16px 12px; border-bottom: 1px solid var(--border); border-right: 0; }
+  .jcc-brand { padding: 0 4px 15px; }
+  .jcc-navigation { display: flex; overflow-x: auto; gap: 5px; }
+  .jcc-nav-button { flex-shrink: 0; gap: 5px; padding: 10px; }
+  .jcc-companion-status { display: flex; align-items: center; flex-wrap: wrap; padding: 15px 4px 0; }
+  .jcc-companion-status strong { font-size: 13px; margin: 0; }
+  .jcc-toolbar { padding: 16px; }
+  .jcc-toolbar h1 { font-size: 21px; }
+  .jcc-connection-error { margin-inline: 16px; }
+}

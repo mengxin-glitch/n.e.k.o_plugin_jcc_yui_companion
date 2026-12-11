@@ -48,6 +48,7 @@ class YuiJccCompanion(NekoPluginBase):
 
     @lifecycle(id="startup")
     async def startup(self, **_):
+        self.register_static_ui(cache_control="no-cache")
         await self.session.load_settings()
         register_tools(self, self.session, self.references, self.match_coach)
         self.game_input.start()

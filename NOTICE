@@ -1,0 +1,14 @@
+Yui JCC Companion
+Copyright 2026 the Yui JCC Companion contributors.
+
+The files static/neko-ui.js and static/neko-ui.css include the N.E.K.O.
+Hosted UI Kit and display client from the Project N.E.K.O. source tree.
+N.E.K.O. is licensed under the Apache License, Version 2.0.
+The license is included in LICENSE.
+Copyright 2025 N.E.K.O. contributors.
+
+Upstream project
+https://github.com/Project-N-E-K-O/N.E.K.O
+
+The dedicated panel reuses the plugin's ui/panel.tsx and ui/tactics.tsx.
+Generated frontend assets can be reproduced with scripts/build-desktop.mjs.

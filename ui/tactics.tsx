@@ -1564,11 +1564,15 @@ function VideoSection({ result, action, suggestion, t, onResult, onError }: {
   )
 }
 
-export default function Tactics(props: PluginSurfaceProps<TacticsState>) {
+export default function Tactics(props: PluginSurfaceProps<TacticsState> & {
+  workspace?: { section: Section; onSectionChange: (section: Section) => void }
+}) {
   const { actions, state, t } = props
   const [error, setError] = useState("")
   const [displayMode, setDisplayMode] = useState<DisplayMode>("normal")
-  const [section, setSection] = useState<Section>("match")
+  const [localSection, setLocalSection] = useState<Section>("match")
+  const section = props.workspace?.section ?? localSection
+  const setSection = props.workspace?.onSectionChange ?? setLocalSection
   const findLineups = actions.find(({ id }) => id === "tactics_lineups")
   const loadEquipment = actions.find(({ id }) => id === "tactics_equipment")
   const reportOutcome = actions.find(({ id }) => id === "tactics_reaction")
@@ -1624,7 +1628,7 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState>) {
   }, [props.api])
 
   useEffect(() => {
-    if (!enabled) return
+    if (!enabled || props.workspace) return
     let refreshing = false
     const timer = setInterval(async () => {
       if (refreshing) return
@@ -1638,7 +1642,7 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState>) {
       }
     }, 5000)
     return () => clearInterval(timer)
-  }, [enabled, props.api])
+  }, [enabled, props.api, Boolean(props.workspace)])
 
   async function toggleFocusMode() {
     setError("")
@@ -1656,7 +1660,7 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState>) {
   }
 
   return (
-    <Page title={t("tactics.title")} subtitle={t("tactics.subtitle")}>
+    <Page title={props.workspace ? undefined : t("tactics.title")} subtitle={props.workspace ? undefined : t("tactics.subtitle")}>
       <Stack gap={14}>
         {!enabled && <Alert tone="warning" message={t("panel.startPlugin")} />}
         {checkingMatch && <Alert tone="info" message={t("tactics.confirmMatch")} />}
@@ -1667,15 +1671,15 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState>) {
             t={t}
             extra={(
               <>
-                <Button tone={displayMode !== "normal" ? "success" : "default"} onClick={toggleFocusMode}>
+                {!props.workspace && <Button tone={displayMode !== "normal" ? "success" : "default"} onClick={toggleFocusMode}>
                   {t(displayMode === "normal" ? "panel.openFocus" : "panel.exitFocus")}
-                </Button>
+                </Button>}
                 <RefreshButton label={t("panel.refresh")} onRefresh={clearError} onError={showError} />
               </>
             )}
           />
         )}
-        {enabled && <TabBar options={visibleSections} current={current} t={t} onSelect={setSection} />}
+        {enabled && !props.workspace && <TabBar options={visibleSections} current={current} t={t} onSelect={setSection} />}
         {error && <Alert tone="danger" message={error} />}
         {current === "match" && (
           <>

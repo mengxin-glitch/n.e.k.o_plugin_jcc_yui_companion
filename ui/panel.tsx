@@ -18,7 +18,7 @@ import {
 } from "@neko/plugin-ui"
 import type { PluginSurfaceProps } from "@neko/plugin-ui"
 
-const tacticsPath = "/ui/plugins/jcc_yui_companion?tab=panel&surface=tactics"
+const tacticsPath = "/plugin/jcc_yui_companion/ui/"
 const chatModes = ["auto", "game", "daily"] as const
 
 type PersonaOption = { id: string; label: string; approach?: string; preview: string }
@@ -51,7 +51,7 @@ type CompanionState = {
   equipment_catalogue?: { status: "checking" | "current" | "stale" | "unavailable"; version?: string; checked_at?: string }
 }
 
-export default function Panel(props: PluginSurfaceProps<CompanionState>) {
+export default function Panel(props: PluginSurfaceProps<CompanionState> & { desktop?: boolean }) {
   const { state, actions, t } = props
   const [error, setError] = useState("")
   const [displayMode, setDisplayMode] = useState<DisplayMode>("normal")
@@ -124,7 +124,7 @@ export default function Panel(props: PluginSurfaceProps<CompanionState>) {
   }, [props.api])
 
   useEffect(() => {
-    if (!monitorStatus) return
+    if (!monitorStatus || props.desktop) return
     let refreshing = false
     const timer = setInterval(async () => {
       if (refreshing) return
@@ -138,7 +138,7 @@ export default function Panel(props: PluginSurfaceProps<CompanionState>) {
       }
     }, 2000)
     return () => clearInterval(timer)
-  }, [props.api, monitorStatus])
+  }, [props.api, monitorStatus, props.desktop])
 
   async function toggleFocusMode() {
     clearError()
@@ -156,7 +156,7 @@ export default function Panel(props: PluginSurfaceProps<CompanionState>) {
   }
 
   return (
-    <Page title={t("panel.title")} subtitle={t("panel.subtitle")}>
+    <Page title={props.desktop ? undefined : t("panel.title")} subtitle={props.desktop ? undefined : t("panel.subtitle")}>
       <Stack gap={16}>
         <Card>
           <Stack gap={14}>
@@ -175,10 +175,10 @@ export default function Panel(props: PluginSurfaceProps<CompanionState>) {
                 {state?.role && <Text>{t("panel.role", { role: state.role })}</Text>}
               </Inline>
               <Inline gap={8} wrap>
-                {tacticsUrl && <FileDownload href={tacticsUrl} label={t("panel.openTacticsBrowser")} tone="default" />}
-                <Button tone={displayMode !== "normal" ? "success" : "default"} onClick={toggleFocusMode}>
+                {!props.desktop && tacticsUrl && <FileDownload href={tacticsUrl} label={t("panel.openTacticsBrowser")} tone="default" />}
+                {!props.desktop && <Button tone={displayMode !== "normal" ? "success" : "default"} onClick={toggleFocusMode}>
                   {t(displayMode === "normal" ? "panel.openFocus" : "panel.exitFocus")}
-                </Button>
+                </Button>}
                 <RefreshButton label={t("panel.refresh")} onRefresh={clearError} onError={showError} />
               </Inline>
             </Inline>
