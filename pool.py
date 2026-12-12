@@ -16,7 +16,9 @@ HOLDINGS_SCHEMA = {
         "copies": {"type": "integer", "minimum": 0, "maximum": 128, "description": "已确认的单张等价总数。"},
         "stars": {
             "type": "array", "maxItems": 32,
-            "items": {"type": "integer", "enum": [1, 2, 3]},
+            # Gemini's function declarations use enum for strings. These
+            # inclusive integer bounds also describe the valid star levels.
+            "items": {"type": "integer", "minimum": 1, "maximum": 3},
             "description": "逐只填写合成自普通单卡的弈子星级。二星算 3 张，三星算 9 张。排除临时升星和分身。",
         },
     },
@@ -37,7 +39,10 @@ TOOL_PARAMETERS = {
             "type": "integer", "minimum": 1, "maximum": 128,
             "description": "仅在玩家亲口提供本模式的单卡总量或提出假设时填写。",
         },
-        "target_stars": {"type": "integer", "enum": [2, 3], "description": "玩家明确要追的目标星级。"},
+        "target_stars": {
+            "type": "integer", "minimum": 2, "maximum": 3,
+            "description": "玩家明确要追的目标星级，只填 2 或 3。",
+        },
     },
     "additionalProperties": False,
 }

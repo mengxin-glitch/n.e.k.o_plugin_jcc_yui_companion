@@ -5,10 +5,12 @@ from __future__ import annotations
 import ctypes
 import ntpath
 import os
+import re
+import sys
 from ctypes import wintypes
 from functools import cache
 
-from .capture import normalize_executable, windows_api
+from .capture import RENDERER_EXECUTABLE, is_pc_launcher, launcher_renderer_paths, normalize_executable, windows_api
 from .game_profiles import JCC_PROFILE, GameProfile
 
 
@@ -73,6 +75,111 @@ def configured_game_paths(value: object) -> frozenset[str]:
         if drive and tail.startswith("\\") and tail.endswith(".exe"):
             paths.add(path)
     return frozenset(paths)
+
+
+def _extract_executable(value: object) -> str:
+    if not isinstance(value, str):
+        return ""
+    quoted = re.search(r'"([^"]+\.exe)"', value, re.IGNORECASE)
+    if quoted:
+        return normalize_executable(quoted.group(1))
+    candidate = value.strip()
+    return normalize_executable(candidate) if candidate.lower().endswith(".exe") else ""
+
+
+def registry_jcc_paths() -> tuple[str, ...]:
+    """Read launcher paths advertised by Windows uninstall entries."""
+
+    if sys.platform != "win32":
+        return ()
+    try:
+        import winreg
+    except ImportError:
+        return ()
+
+    roots = (
+        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
+        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+        (winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Uninstall"),
+    )
+    paths: list[str] = []
+    for hive, root_path in roots:
+        try:
+            with winreg.OpenKey(hive, root_path) as root:
+                count = winreg.QueryInfoKey(root)[0]
+                subkeys = [winreg.EnumKey(root, index) for index in range(count)]
+        except OSError:
+            continue
+        for subkey in subkeys:
+            try:
+                with winreg.OpenKey(hive, ntpath.join(root_path, subkey)) as key:
+                    display_name = winreg.QueryValueEx(key, "DisplayName")[0]
+                    if not isinstance(display_name, str) or "金铲铲" not in display_name:
+                        continue
+                    values = [
+                        winreg.QueryValueEx(key, name)[0]
+                        for name in ("InstallLocation", "DisplayIcon", "UninstallString")
+                        for _ in (0,)
+                        if _value_exists(key, name, winreg)
+                    ]
+            except OSError:
+                continue
+            for value in values:
+                path = _extract_executable(value)
+                if (
+                    path
+                    and not re.search(r"(?:卸载|uninstall)", ntpath.basename(path), re.IGNORECASE)
+                    and path not in paths
+                ):
+                    paths.append(path)
+    return tuple(paths)
+
+
+def _value_exists(key, name: str, winreg) -> bool:
+    try:
+        return bool(winreg.QueryValueEx(key, name)[0])
+    except OSError:
+        return False
+
+
+def jcc_installation_status(configured_path: str = "") -> dict[str, str]:
+    """Describe local launcher and board files without starting the game."""
+
+    if sys.platform != "win32":
+        return {"status": "unsupported", "launcher_path": "", "board_path": ""}
+
+    candidates = []
+    if configured_path:
+        candidates.append(normalize_executable(configured_path))
+    candidates.extend(
+        path
+        for path in registry_jcc_paths()
+        if path not in candidates
+        and not re.search(r"(?:卸载|uninstall)", ntpath.basename(path), re.IGNORECASE)
+    )
+
+    launcher = next(
+        (path for path in candidates if is_pc_launcher(path) and os.path.isfile(path)),
+        "",
+    )
+    direct_board = next(
+        (
+            path for path in candidates
+            if ntpath.basename(path) == RENDERER_EXECUTABLE and os.path.isfile(path)
+        ),
+        "",
+    )
+    if direct_board:
+        return {"status": "board_available", "launcher_path": launcher, "board_path": direct_board}
+    if launcher:
+        board = next(
+            (path for path in launcher_renderer_paths(launcher) if os.path.isfile(path)),
+            "",
+        )
+        if board:
+            return {"status": "board_available", "launcher_path": launcher, "board_path": board}
+        return {"status": "launcher_only", "launcher_path": launcher, "board_path": ""}
+    return {"status": "not_found", "launcher_path": "", "board_path": ""}
 
 
 def running_game(profiles: tuple[GameProfile, ...]) -> tuple[str | None, bool]:

@@ -2,7 +2,7 @@ import { startupMessages } from "./startup-locales.js";
 
 const companionActions = new Set([
   "companion_control", "set_launch_invitation", "set_companion_persona",
-  "set_game_chat_mode", "answer_launch_invitation",
+  "set_game_chat_mode", "answer_launch_invitation", "set_event_narration",
 ]);
 
 export function supportedLocale(locale) {

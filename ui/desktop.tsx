@@ -40,20 +40,25 @@ export default function Desktop({ client }: { client: DesktopClient }) {
   const gameStatus = companion.state?.board_window_available
     ? "panel.boardDetected"
     : companion.state?.game_detected ? "panel.launcherDetected" : "panel.gameNotDetected"
-  const waitingForLook = Boolean(companion.state?.look_pending || companion.state?.look_status === "sent")
+  // The companion panel does not poll inside this window, so refresh faster while a prompt waits for the player.
+  const pending = companion.state
+  const needsFastRefresh = Boolean(
+    pending?.look_pending || pending?.look_status === "sent" || pending?.launch_invitation
+    || pending?.match_needs_confirmation || pending?.waiting_for_board,
+  )
 
   useEffect(() => client.subscribe(setSnapshot), [client])
   useEffect(() => {
     const refresh = () => {
       if (document.visibilityState === "visible") void client.refresh().catch(() => {})
     }
-    const timer = setInterval(refresh, waitingForLook ? 2000 : 5000)
+    const timer = setInterval(refresh, needsFastRefresh ? 2000 : 5000)
     document.addEventListener("visibilitychange", refresh)
     return () => {
       clearInterval(timer)
       document.removeEventListener("visibilitychange", refresh)
     }
-  }, [client, waitingForLook])
+  }, [client, needsFastRefresh])
 
   async function refresh() {
     setRefreshing(true)

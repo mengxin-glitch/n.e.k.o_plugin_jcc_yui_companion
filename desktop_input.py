@@ -150,9 +150,11 @@ class DesktopWindows:
     def _position(self, window: Window, after: int) -> bool:
         if self.capture.window(window.handle) != window:
             return False
+        ctypes.set_last_error(0)
         if not self.set_window_pos(window.handle, after, 0, 0, 0, 0, POSITION_WITHOUT_ACTIVATING):
             code = ctypes.get_last_error()
-            if code == ERROR_INVALID_WINDOW_HANDLE:
+            # Without an error code there is nothing to report; keep the saved style so a later pass retries.
+            if code in (0, ERROR_INVALID_WINDOW_HANDLE):
                 return False
             raise ctypes.WinError(code)
         return True

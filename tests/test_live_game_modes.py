@@ -1,7 +1,9 @@
 import asyncio
+import ntpath
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import pytest
 from plugin.plugins.jcc_yui_companion import YuiJccCompanion, game_chat, game_process, game_profiles
 from plugin.plugins.jcc_yui_companion.capture import RENDERER_EXECUTABLE, normalize_executable
 from plugin.plugins.jcc_yui_companion.companion import CompanionSession
@@ -61,6 +63,97 @@ def test_running_game_follows_profile_order_and_checks_full_paths(monkeypatch):
     assert game_process.running_game(profiles) == (None, False)
     processes.clear()
     assert game_process.running_game(profiles) == (None, True)
+
+
+@pytest.mark.parametrize("launcher_configured", [False, True])
+def test_configured_jcc_process_matches_only_the_board_path(monkeypatch, launcher_configured):
+    launcher = r"D:\Games\金铲铲之战PC版（Beta测试）.exe"
+    board = (
+        ntpath.join(r"D:\Games\game\x64\package", RENDERER_EXECUTABLE)
+        if launcher_configured else r"D:\Games\renamed-board.exe"
+    )
+    settings = {"game_executable": launcher if launcher_configured else board}
+    profiles = game_profiles.configured_profiles(settings)
+    processes = {1: normalize_executable(launcher), 2: "/elsewhere/" + ntpath.basename(board)}
+    snapshot = Mock(matching=lambda names: {
+        pid: ntpath.basename(path).casefold()
+        for pid, path in processes.items() if ntpath.basename(path).casefold() in names
+    })
+    monkeypatch.setattr(game_process, "windows_processes", lambda: snapshot)
+    monkeypatch.setattr(
+        game_process, "windows_api",
+        lambda: SimpleNamespace(process_executable=processes.__getitem__),
+    )
+
+    assert game_process.running_game(profiles) == (None, True)
+    processes[3] = board.upper()
+    assert game_process.running_game(profiles) == ("jcc", True)
+    assert game_profiles.find_profile(profiles, "金铲铲") == profiles[0]
+
+
+def test_configured_real_pc_launcher_accepts_current_renderer_layout(monkeypatch):
+    launcher = r"E:\Program Files\jkchess\1.0.1.24\金铲铲之战PC版（BETA测试）.exe"
+    board = r"E:\Program Files\jkchess\game\x64\package\jkchess_hd.exe"
+    profiles = game_profiles.configured_profiles({"game_executable": launcher})
+    processes = {1: normalize_executable(launcher), 2: normalize_executable(board)}
+    snapshot = Mock(matching=lambda names: {
+        pid: ntpath.basename(path).casefold()
+        for pid, path in processes.items()
+        if ntpath.basename(path).casefold() in names
+    })
+    monkeypatch.setattr(game_process, "windows_processes", lambda: snapshot)
+    monkeypatch.setattr(
+        game_process,
+        "windows_api",
+        lambda: SimpleNamespace(process_executable=processes.__getitem__),
+    )
+
+    assert game_process.running_game(profiles) == ("jcc", True)
+    assert normalize_executable(board) in profiles[0].paths
+
+
+@pytest.mark.parametrize("board_ready", [False, True])
+def test_installation_status_distinguishes_launcher_and_board_resources(monkeypatch, board_ready):
+    launcher = r"E:\Program Files\jkchess\1.0.1.24\金铲铲之战PC版（BETA测试）.exe"
+    board = r"E:\Program Files\jkchess\1.0.1.24\x64\package\jkchess_hd.exe"
+    existing = {normalize_executable(launcher)}
+    if board_ready:
+        existing.add(normalize_executable(board))
+    monkeypatch.setattr(game_process, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(game_process, "registry_jcc_paths", lambda: (normalize_executable(launcher),))
+    monkeypatch.setattr(game_process.os.path, "isfile", lambda path: normalize_executable(path) in existing)
+
+    status = game_process.jcc_installation_status()
+
+    assert status["status"] == ("board_available" if board_ready else "launcher_only")
+    assert status["launcher_path"] == normalize_executable(launcher)
+    assert status["board_path"] == (normalize_executable(board) if board_ready else "")
+
+
+def test_installation_status_ignores_uninstaller_registry_entry(monkeypatch):
+    launcher = r"E:\Program Files\jkchess\1.0.1.24\金铲铲之战PC版（BETA测试）.exe"
+    uninstaller = r"E:\Program Files\jkchess\game\金铲铲之战 PC版（BETA测试）卸载.exe"
+    board = r"E:\Program Files\jkchess\game\x64\package\jkchess_hd.exe"
+    existing = {
+        normalize_executable(launcher),
+        normalize_executable(uninstaller),
+        normalize_executable(board),
+    }
+    monkeypatch.setattr(game_process, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(
+        game_process,
+        "registry_jcc_paths",
+        lambda: (normalize_executable(uninstaller), normalize_executable(launcher)),
+    )
+    monkeypatch.setattr(game_process.os.path, "isfile", lambda path: normalize_executable(path) in existing)
+
+    status = game_process.jcc_installation_status()
+
+    assert status == {
+        "status": "board_available",
+        "launcher_path": normalize_executable(launcher),
+        "board_path": normalize_executable(board),
+    }
 
 
 def session_with_clock(monkeypatch, settings=None):
@@ -151,8 +244,11 @@ def test_player_can_name_the_game_for_manual_game_chat(monkeypatch):
     assert reloaded.game_chat.view()["game"]["name"] == "空洞骑士"
 
 
-def test_closing_jcc_pauses_watching_and_keeps_the_match(monkeypatch):
-    clock, session = session_with_clock(monkeypatch)
+@pytest.mark.parametrize("preference", ["auto", "daily", "game"])
+def test_closing_jcc_pauses_watching_and_keeps_the_match(monkeypatch, preference):
+    clock, session = session_with_clock(
+        monkeypatch, {"game_chat_mode": preference, "game_chat_game": "金铲铲"},
+    )
     monkeypatch.setattr(session, "_capture_problem", lambda: "")
     plugin = SimpleNamespace(
         session=session, references=SimpleNamespace(warm=AsyncMock()), push_message=Mock(),
@@ -177,6 +273,7 @@ def test_closing_jcc_pauses_watching_and_keeps_the_match(monkeypatch):
     assert session.match.view(clock.now)[0]["gold"] == 30
     notice = plugin.push_message.call_args.kwargs
     assert notice["ai_behavior"] == "blind" and "继续本局" in notice["parts"][0]["text"]
+    assert session.game_chat.view()["active"] is (preference == "game")
     # A quiet companion is left alone when the game closes.
     assert session.pause_for_game_exit() == ""
 

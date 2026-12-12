@@ -78,6 +78,29 @@
           "maximum": 300,
           "default": 90
         },
+        "narration": {
+          "type": "object",
+          "title": "自动事件播报",
+          "description": "建议在陪伴面板调整，保存后立即生效。在这里修改后重启插件。",
+          "properties": {
+            "preview": {
+              "type": "boolean",
+              "title": "静默预演事件播报",
+              "description": "继续识别并在面板展示本来要播出的事件。此设置控制自动事件播报。",
+              "default": false
+            },
+            "muted_events": {
+              "type": "array",
+              "title": "静音的事件",
+              "items": {
+                "type": "string",
+                "enum": ["match_loss", "health_drop", "star_up", "level_up", "augment_picked", "item_changed", "round_changed", "health_recovered"]
+              },
+              "uniqueItems": true,
+              "default": []
+            }
+          }
+        },
         "game_executable": {
           "type": "string",
           "title": "游戏程序完整路径",

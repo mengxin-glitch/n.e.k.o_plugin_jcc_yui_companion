@@ -74,6 +74,44 @@ def test_automatic_watch_skips_small_changes_and_explicit_look_sends_anyway(monk
     asyncio.run(check())
 
 
+def test_event_narration_flushes_without_starting_a_second_screenshot_turn(monkeypatch):
+    captures = Mock(return_value=Frame(b"board", bytes([50] * 336), BOARD))
+    clock, host, session, board = setup_observation(monkeypatch, captures)
+    session.mode = "watching"
+    session.watch_until = float("inf")
+    session.next_watch = clock.now + session.watch_interval
+    session.record_events(
+        [
+            {
+                "type": "match_loss",
+                "priority": "critical",
+                "coalesce_key": "jcc-event-match-result",
+                "summary": "血量归零，本局已经结束。",
+                "source": "screen",
+            }
+        ],
+        clock.now,
+        narrate=True,
+    )
+    # Ordinary snapshot updates advance the fact revision without starting a new match.
+    session.match_revision += 1
+    clock.now += 1
+
+    async def check():
+        await board.observe_board()
+
+    asyncio.run(check())
+    assert captures.call_count == 0
+    assert host.push_message.call_count == 1
+    message = host.push_message.call_args.kwargs
+    assert message["coalesce_key"] == "jcc-event-narration"
+    assert message["ai_behavior"] == "respond"
+    assert "血量归零" in message["parts"][0]["text"]
+    assert "简短安慰" in message["parts"][0]["text"]
+    assert session.next_watch == 100.0 + session.watch_interval
+    assert (asyncio.run(session.companion(action="status"))["event_narration"]["pending_count"]) == 0
+
+
 def test_first_chat_look_waits_for_permission_and_reports_if_read_is_unconfirmed(monkeypatch):
     captures = Mock(return_value=Frame(b"board", bytes([50] * 336), BOARD))
     clock, host, session, board = setup_observation(monkeypatch, captures)

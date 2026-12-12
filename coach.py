@@ -13,11 +13,19 @@ from .augments import clean_options, selection_rules
 from .catalogue_entries import name_key_for
 from .chase import chase_count_advice
 from .equipment import clean_request as clean_equipment_request
+from .event_cues import atmosphere_hint, match_event_cues
 from .knowledge import clean, reference_records
 from .match_input import FOCUSES, clean_round, clean_snapshot
 from .match_state import MatchContext
 from .personas import PERSONAS
-from .prompts import AUGMENT_GUIDE, AUGMENT_POOL_GUIDE, COACH_GUIDE, EQUIPMENT_GUIDE, SCREEN_ANSWER_GUIDE
+from .prompts import (
+    AUGMENT_GUIDE,
+    AUGMENT_POOL_GUIDE,
+    AUTOMATIC_EVENT_RESPONSE,
+    COACH_GUIDE,
+    EQUIPMENT_GUIDE,
+    SCREEN_ANSWER_GUIDE,
+)
 from .screen_context import (
     clarification_rules,
     clean_screen_context,
@@ -162,6 +170,10 @@ class MatchCoach:
             if source != "screen" and snapshot.get("equipment_updates") and purchase_status not in ("already_recorded", "recount"):
                 equipment_question = match.update_equipment(snapshot["equipment_updates"], carry_reported="carry_items" in snapshot)
             facts, provenance = match.view(now)
+            events = match_event_cues(remembered, facts, source=source)
+            proactive_events = bool(events) and screen is not None and not observation.requested and session.mode == "watching"
+            if not example:
+                session.record_events(events, now, narrate=proactive_events)
             if screen is not None and first_screen_read:
                 observation.screen = screen
                 observation.match_round = match.current_round
@@ -175,9 +187,14 @@ class MatchCoach:
             "sample": example,
             "facts": facts,
             "observations": provenance,
+            "events": events,
             "chat_names": chat_names_for(self.references.catalogue.cached_season()),
             "answer_guide": reply_guide + COACH_GUIDE,
         }
+        if proactive_events:
+            result["event_response"] = AUTOMATIC_EVENT_RESPONSE
+        elif hint := atmosphere_hint(events):
+            result["atmosphere"] = hint
         if screen is not None:
             result["screen"] = screen
             result["answer_guide"] += SCREEN_ANSWER_GUIDE

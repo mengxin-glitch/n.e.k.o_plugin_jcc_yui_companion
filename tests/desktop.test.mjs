@@ -15,7 +15,7 @@ const page = new URL("ui/?locale=en", pluginRoot);
 const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), { status, headers });
 const makeContext = (id, marker = "first") => ({
   state: { marker },
-  actions: [{ id: id === "main" ? "companion_control" : "tactics_lineups" }],
+  actions: (id === "main" ? ["companion_control", "set_event_narration"] : ["tactics_lineups"]).map(id => ({ id })),
   i18n: {
     messages: {
       "zh-CN": { "hello": "你好，{role}", "desktop.connectionError": "连接失败 {message}" },
@@ -175,15 +175,19 @@ test("actions use the correct surface and the host CSRF token", async () => {
   });
   await client.refresh();
   assert.deepEqual(await client.call("companion_control", { action: "quiet" }), { status: "ok" });
+  await client.call("set_event_narration", { setting: "health_drop", enabled: false });
   await client.call("tactics_lineups", { mode: "browse" });
   assert.equal(tokens, 1);
   assert.equal(JSON.parse(posts[0].body).surface_id, "main");
-  assert.equal(JSON.parse(posts[1].body).surface_id, "tactics");
+  const narration = JSON.parse(posts[1].body);
+  assert.equal(narration.surface_id, "main");
+  assert.deepEqual(narration.args, { setting: "health_drop", enabled: false });
+  assert.equal(JSON.parse(posts[2].body).surface_id, "tactics");
   assert.equal(posts[0].headers["X-CSRF-Token"], "test-token");
   assert.equal(posts[0].credentials, "same-origin");
   assert.equal(posts[0].redirect, "error");
   await assert.rejects(client.call("unexposed_action"), /has not exposed 'unexposed_action'/);
-  assert.equal(posts.length, 2);
+  assert.equal(posts.length, 3);
   client.dispose();
 });
 

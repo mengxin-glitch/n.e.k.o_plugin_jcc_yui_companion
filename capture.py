@@ -152,15 +152,22 @@ def is_pc_launcher(executable: str) -> bool:
     return bool(PC_LAUNCHER_NAME.match(name))
 
 
-def is_launcher_renderer(path: str, launcher_path: str) -> bool:
-    if not is_pc_launcher(launcher_path):
-        return False
+def launcher_renderer_paths(launcher_path: str) -> frozenset[str]:
     launcher_folder = ntpath.dirname(launcher_path)
-    renderer = ntpath.join("game", "x64", "package", RENDERER_EXECUTABLE)
-    return path in (
-        ntpath.join(launcher_folder, renderer),
-        ntpath.join(ntpath.dirname(launcher_folder), renderer),
+    relative_paths = (
+        ntpath.join("x64", "package", RENDERER_EXECUTABLE),
+        ntpath.join("game", "x64", "package", RENDERER_EXECUTABLE),
     )
+    parent_folders = (launcher_folder, ntpath.dirname(launcher_folder))
+    return frozenset(
+        ntpath.join(folder, relative_path)
+        for folder in parent_folders
+        for relative_path in relative_paths
+    )
+
+
+def is_launcher_renderer(path: str, launcher_path: str) -> bool:
+    return is_pc_launcher(launcher_path) and path in launcher_renderer_paths(launcher_path)
 
 
 def is_game_window(title: str, executable: str, configured_path: str = "") -> bool:

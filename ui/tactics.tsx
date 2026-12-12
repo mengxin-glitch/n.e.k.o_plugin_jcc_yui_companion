@@ -69,6 +69,20 @@ type TacticsState = {
   lineup_question?: { lineup_id: string; name: string; question: string; submitted: boolean } | null
   videos?: VideoResult | null
   analysis?: Record<string, AdvisorResult>
+  match_revision?: number
+  recent_events?: {
+    type: string
+    priority: "critical" | "normal"
+    summary: string
+    source: string
+  }[]
+  event_narration?: {
+    pending_count: number
+    deferred_count: number
+    dropped_duplicates: number
+    last_outcome?: { status: "previewed" | "submitted" | "retry_wait"; summaries: string[] } | null
+  }
+  match_fact_provenance?: Partial<Record<Metric, { source: string; age_seconds: number }>>
 }
 type Video = {
   title: string
@@ -1684,6 +1698,45 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState> & {
         {current === "match" && (
           <>
             {!visibleMetrics.length && !checkingMatch && <Text>{t("tactics.noFacts")}</Text>}
+            {state?.match_fact_provenance && Object.keys(state.match_fact_provenance).length > 0 && (
+              <Text>
+                {t("panel.factSource", {
+                  source: t(`panel.source.${Object.values(state.match_fact_provenance)[0].source}`, {
+                    defaultValue: Object.values(state.match_fact_provenance)[0].source,
+                  }),
+                  age: Object.values(state.match_fact_provenance)[0].age_seconds,
+                })}
+              </Text>
+            )}
+            {state?.recent_events?.length ? (
+              <Pane icon="⚡" title={t("panel.recentEvents")}>
+                {state.recent_events.map((event, index) => (
+                  <Inline key={`${event.type}-${index}`} gap={8} align="center" wrap>
+                    <StatusBadge tone={event.priority === "critical" ? "warning" : "info"}>
+                      {t(`panel.eventPriority.${event.priority}`)}
+                    </StatusBadge>
+                    <Text>{event.summary}</Text>
+                  </Inline>
+                ))}
+              </Pane>
+            ) : null}
+            {state?.event_narration && (
+              <Pane icon="🔊" title={t("panel.eventNarration")}>
+                <Text>
+                  {t("panel.eventNarrationSummary", {
+                    pending: state.event_narration.pending_count,
+                    deferred: state.event_narration.deferred_count,
+                    duplicates: state.event_narration.dropped_duplicates,
+                  })}
+                </Text>
+                {state.event_narration.last_outcome && (
+                  <Stack gap={4}>
+                    <Text>{t(`panel.narrationOutcome.${state.event_narration.last_outcome.status}`)}</Text>
+                    <Text>{state.event_narration.last_outcome.summaries.join(" · ")}</Text>
+                  </Stack>
+                )}
+              </Pane>
+            )}
             {state?.advice?.length ? (
               <Pane icon="💡" title={t("tactics.advice", { round: state.advice_round })}>
                 {state.advice.map((advice, index) => (

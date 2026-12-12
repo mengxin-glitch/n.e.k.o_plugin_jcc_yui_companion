@@ -74,6 +74,26 @@ def test_coaching_replies_receive_chat_style_and_verified_equipment_names():
     asyncio.run(check())
 
 
+def test_voice_tools_declare_star_levels_as_integer_ranges():
+    host = Mock()
+    session = CompanionSession(host)
+    references = ReferenceQueries(session)
+    register_tools(host, session, references, MatchCoach(session, references, host.logger))
+    tools = {call.kwargs["name"]: call.kwargs["parameters"]["properties"]
+             for call in host.register_llm_tool.call_args_list}
+    chase = tools["jcc_coach"]["snapshot"]["properties"]["chase"]["properties"]
+
+    for properties in (tools["jcc_pool"], chase):
+        target = properties["target_stars"]
+        assert target["type"] == "integer"
+        assert (target["minimum"], target["maximum"]) == (2, 3)
+        assert "enum" not in target
+
+        for group in ("own", "opponents"):
+            stars = properties[group]["properties"]["stars"]["items"]
+            assert stars == {"type": "integer", "minimum": 1, "maximum": 3}
+
+
 def test_advisor_cache_never_answers_across_a_new_match_or_the_confirmation_gate(monkeypatch):
     monkeypatch.setattr(tool_registration, "READ_ONLY_BUDGET_SECONDS", 0.01)
     host = Mock()

@@ -22,9 +22,11 @@ from .coach import MatchCoach
 from .companion import CompanionSession
 from .desktop_input import GameInputMonitor
 from .equipment import REQUEST_SCHEMA as EQUIPMENT_REQUEST_SCHEMA
+from .event_narration import NARRATION_EVENT_TYPES
 from .game_chat import CHAT_GAME_PARAMETER, CHAT_MODE_PARAMETER
 from .game_profiles import JCC_GAME
 from .invitation import INVITE_ACTION, INVITE_DECISIONS, answer_launch_invitation
+from .match_input import TOOL_PARAMETERS as COACH_PARAMETERS
 from .observation import BoardObservation
 from .personas import PERSONA_PARAMETER
 from .reactions import OUTCOME_PARAMETER
@@ -105,7 +107,13 @@ class YuiJccCompanion(NekoPluginBase):
 
     @ui.context(id="tactics_state")
     async def tactics_state(self):
-        return self.tactics.state()
+        state = self.tactics.state()
+        companion = await self.session.companion(action="status")
+        state["match_revision"] = companion.get("match_revision", 0)
+        state["recent_events"] = companion.get("recent_events", [])
+        state["match_fact_provenance"] = companion.get("match_fact_provenance", {})
+        state["event_narration"] = companion.get("event_narration", {})
+        return state
 
     @ui.action(label=tr("tactics.lineups", default="Lineups"), refresh_context=True)
     @plugin_entry(
@@ -302,6 +310,18 @@ class YuiJccCompanion(NekoPluginBase):
             return Err(SdkError("这次没有把结果送到角色聊天，可以稍后再试。"))
         return Ok({"submitted": True})
 
+    @plugin_entry(
+        id="jcc_coach",
+        name="金铲铲对局教练兼容入口",
+        description="兼容旧宿主把金铲铲教练误路由成普通插件入口。正式模型工具仍使用 jcc_coach。",
+        input_schema=COACH_PARAMETERS,
+        persist=False,
+        timeout=14,
+    )
+    async def jcc_coach(self, **request):
+        """Forward the legacy unprefixed route to the canonical coach handler."""
+        return Ok(await self.match_coach.coach(**request))
+
     @ui.action(label=tr("panel.companionControl", default="Change companion mode"), refresh_context=True)
     @plugin_entry(
         id="companion_control",
@@ -339,6 +359,24 @@ class YuiJccCompanion(NekoPluginBase):
     )
     async def set_launch_invitation(self, enabled: bool, **_):
         return await self.session.set_launch_invitation(enabled)
+
+    @ui.action(label=tr("panel.eventNarrationSettings", default="Event narration settings"), refresh_context=True)
+    @plugin_entry(
+        id="set_event_narration",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "setting": {"type": "string", "enum": ["preview", *NARRATION_EVENT_TYPES]},
+                "enabled": {"type": "boolean"},
+            },
+            "required": ["setting", "enabled"],
+            "additionalProperties": False,
+        },
+        persist=False,
+        timeout=6,
+    )
+    async def set_event_narration(self, setting: str, enabled: bool, **_):
+        return await self.session.set_event_narration(setting, enabled)
 
     @ui.action(label=tr("gameChat.title", default="Chat mode"), refresh_context=True)
     @plugin_entry(

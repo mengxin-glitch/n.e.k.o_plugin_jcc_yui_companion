@@ -2,6 +2,7 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import pytest
 from plugin.plugins.jcc_yui_companion import coach, companion
 from plugin.plugins.jcc_yui_companion.companion import CompanionSession, ScreenObservation
 from plugin.plugins.jcc_yui_companion.look_feedback import LookStatus
@@ -71,6 +72,31 @@ def test_enemy_board_cannot_replace_the_players_lineup_when_asked_again(monkeypa
         assert (await reviewer.coach(screen_context=OPPONENT_BOARD, **args))["status"] == "expired"
 
     asyncio.run(check())
+
+
+@pytest.mark.parametrize("requested", [True, False])
+def test_only_automatic_screens_schedule_separate_event_narration(monkeypatch, requested):
+    clock, session, reviewer = setup_screen(monkeypatch)
+    session.mode = "watching"
+    session.watch_until = clock.now + 30
+    session.screen_observation = ScreenObservation("current", clock.now, requested=requested)
+    assert session.match.update({"round": "4-2", "health": 28}, "player", clock.now - 1)
+
+    result = asyncio.run(reviewer.coach(
+        source="screen", observation_id="current", focus="position", screen_context=OWN_BOARD,
+        snapshot={"round": "4-3", "health": 16},
+    ))
+
+    assert result["status"] == "ok"
+    if requested:
+        assert result["atmosphere"]["tone"] == "alert"
+        assert "event_response" not in result
+    else:
+        assert "按玩家的设置处理" in result["event_response"]
+        assert "本轮不要复述" in result["event_response"]
+        assert "atmosphere" not in result
+    assert result["events"] == list(session.recent_events)
+    assert session.event_narration.view()["pending_count"] == (0 if requested else 2)
 
 
 def test_scouting_view_requires_clarification_if_it_also_reports_own_units(monkeypatch):

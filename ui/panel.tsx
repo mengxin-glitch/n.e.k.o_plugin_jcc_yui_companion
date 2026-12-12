@@ -4,7 +4,7 @@ import {
   Button,
   Card,
   FileDownload,
-  Grid,
+  Columns,
   Heading,
   Inline,
   Page,
@@ -21,6 +21,23 @@ import type { PluginSurfaceProps } from "@neko/plugin-ui"
 const chatModes = ["auto", "game", "daily"] as const
 
 type PersonaOption = { id: string; label: string; approach?: string; preview: string }
+type RecentEvent = {
+  type: string
+  priority: "critical" | "normal"
+  summary: string
+  source: string
+}
+type FactProvenance = { source: string; age_seconds: number }
+type EventNarrationState = {
+  settings?: { preview: boolean; muted_events: string[] }
+  event_types?: string[]
+  pending_count: number
+  pending_priority?: "critical" | "normal" | null
+  deferred_count: number
+  dropped_duplicates: number
+  last_decision?: { action: string } | null
+  last_outcome?: { status: "previewed" | "submitted" | "retry_wait"; summaries: string[] } | null
+}
 type ChatMode = typeof chatModes[number]
 type CatalogueIssue = { resource: string; status: "stale" | "unavailable"; checked_at?: string }
 type DisplayMode = "normal" | "focus" | "fullscreen"
@@ -35,6 +52,7 @@ type CompanionState = {
   match_needs_confirmation?: boolean
   match_confirmation_round?: string | null
   waiting_for_board?: boolean
+  watch_expired?: boolean
   mouse_assist?: boolean
   mouse_passthrough?: boolean
   mouse_passthrough_issue?: "host_layout" | "failed"
@@ -43,7 +61,17 @@ type CompanionState = {
   game_detected?: boolean
   game_chat?: { preference: ChatMode; active: boolean; detection_available: boolean }
   board_window_available?: boolean
+  game_installation?: {
+    status: "board_available" | "launcher_only" | "not_found" | "unsupported"
+    launcher_path?: string
+    board_path?: string
+  }
   match_facts?: { round?: string; health?: number; gold?: number; level?: number }
+  match_fact_provenance?: Partial<Record<"round" | "health" | "gold" | "level", FactProvenance>>
+  match_revision?: number
+  recent_events?: RecentEvent[]
+  recent_event_age_seconds?: number
+  event_narration?: EventNarrationState
   persona?: string
   personas?: PersonaOption[]
   role?: string
@@ -60,6 +88,9 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
   const answerInvitation = actions.find((action) => action.id === "answer_launch_invitation")
   const changePersona = actions.find((action) => action.id === "set_companion_persona")
   const changeChatMode = actions.find((action) => action.id === "set_game_chat_mode")
+  const changeNarration = actions.find((action) => action.id === "set_event_narration")
+  const narration = state?.event_narration
+  const narrationSettings = narration?.settings
   const personas = state?.personas ?? []
   const currentPersona = personas.find((persona) => persona.id === state?.persona)
   const equipment = state?.equipment_catalogue
@@ -78,6 +109,10 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
       ? "panel.launcherDetected"
       : "panel.gameNotDetected"
   const gameWindowTone = state?.board_window_available ? "success" : state?.game_detected ? "info" : "default"
+  const installation = state?.game_installation
+  const installationTone = installation?.status === "board_available"
+    ? "success"
+    : installation?.status === "launcher_only" ? "warning" : "default"
   const dedicatedUrl = !props.desktop && state?.dedicated_panel_available && props.host?.origin
     ? new URL(`/plugin/${encodeURIComponent(props.plugin.id)}/ui/`, props.host.origin)
     : undefined
@@ -100,9 +135,9 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
   } else if (state?.look_pending || state?.look_feedback) {
     statusMessage = state.look_feedback ?? t("panel.waitingForBoard")
   } else if (mode === "idle" && state?.invite_on_launch) {
-    statusMessage = t(
-      state.game_detected ? "panel.waitingForBoardWindow" : "panel.waitingForGameWindow",
-    )
+    statusMessage = installation?.status === "launcher_only"
+      ? t("panel.installationHint.launcher_only")
+      : t(state.game_detected ? "panel.waitingForBoardWindow" : "panel.waitingForGameWindow")
   }
 
   const monitorStatus = mode !== undefined && (
@@ -113,6 +148,19 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
   const showError = (problem: Error) => setError(problem.message || t("panel.actionFailed"))
   const clearError = () => setError("")
   const personaLabel = (persona: PersonaOption) => t(`persona.${persona.id}.label`, { defaultValue: persona.label })
+  const sourceLabel = (source: string) => t(`panel.source.${source}`, { defaultValue: source })
+  const latestFact = Object.values(state?.match_fact_provenance ?? {})
+    .sort((left, right) => left.age_seconds - right.age_seconds)[0]
+  // Show check times in the plugin language rather than the browser default.
+  const formatTime = (value?: string) => {
+    const date = value ? new Date(value) : undefined
+    if (!date || Number.isNaN(date.getTime())) return ""
+    try {
+      return date.toLocaleString(props.locale)
+    } catch {
+      return date.toLocaleString()
+    }
+  }
 
   useEffect(() => {
     let mounted = true
@@ -179,6 +227,11 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
                 <StatusBadge tone={gameWindowTone}>
                   {t(gameWindowStatus)}
                 </StatusBadge>
+                {installation && installation.status !== "unsupported" && (
+                  <StatusBadge tone={installationTone}>
+                    {t(`panel.installation.${installation.status}`)}
+                  </StatusBadge>
+                )}
                 {state?.mouse_passthrough && <StatusBadge tone="success">{t("panel.mouseReady")}</StatusBadge>}
                 {state?.role && <Text>{t("panel.role", { role: state.role })}</Text>}
               </Inline>
@@ -197,6 +250,9 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
 
             {matchNeedsConfirmation && (
               <Alert tone="warning" message={statusMessage} />
+            )}
+            {state?.watch_expired && mode === "quiet" && (
+              <Alert tone="info" message={t("panel.watchExpired")} />
             )}
             {state?.mouse_passthrough_issue && (
               <Alert tone="warning" message={t(`mouse.${state.mouse_passthrough_issue}`)} />
@@ -252,10 +308,22 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
                       {t("panel.pauseWatching")}
                     </ActionButton>
                   )}
-                  <ActionButton action={control} values={{ action: "new_match" }} onResult={clearError} onError={showError}>
+                  <ActionButton
+                    action={control}
+                    values={{ action: "new_match" }}
+                    confirm={t("panel.newMatchConfirm")}
+                    onResult={clearError}
+                    onError={showError}
+                  >
                     {t("panel.newMatch")}
                   </ActionButton>
-                  <ActionButton action={control} values={{ action: "stop" }} onResult={clearError} onError={showError}>
+                  <ActionButton
+                    action={control}
+                    values={{ action: "stop" }}
+                    confirm={t("panel.stopConfirm")}
+                    onResult={clearError}
+                    onError={showError}
+                  >
                     {t("panel.stop")}
                   </ActionButton>
                 </>
@@ -275,7 +343,13 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
                   <ActionButton action={control} values={{ action: "resume_match" }} tone="primary" onResult={clearError} onError={showError}>
                     {t("panel.resumeMatch")}
                   </ActionButton>
-                  <ActionButton action={control} values={{ action: "new_match" }} onResult={clearError} onError={showError}>
+                  <ActionButton
+                    action={control}
+                    values={{ action: "new_match" }}
+                    confirm={t("panel.newMatchConfirm")}
+                    onResult={clearError}
+                    onError={showError}
+                  >
                     {t("panel.newMatch")}
                   </ActionButton>
                 </>
@@ -313,7 +387,7 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
           </Card>
         )}
 
-        <Grid cols={4}>
+        <Columns cols={4} minWidth={120}>
           {(["round", "health", "gold", "level"] as const).map((key) => (
             <StatCard
               key={key}
@@ -321,7 +395,100 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
               value={facts[key] ?? "—"}
             />
           ))}
-        </Grid>
+        </Columns>
+        {latestFact && (
+          <Text>
+            {t("panel.factSource", {
+              source: sourceLabel(latestFact.source),
+              age: latestFact.age_seconds,
+            })}
+          </Text>
+        )}
+
+        {state?.recent_events && state.recent_events.length > 0 && (
+          <Card>
+            <Stack gap={8}>
+              <Inline gap={8} align="center" justify="space-between" wrap>
+                <Heading>{t("panel.recentEvents")}</Heading>
+                {typeof state.match_revision === "number" && (
+                  <Text>{t("panel.matchRevision", { revision: state.match_revision })}</Text>
+                )}
+              </Inline>
+              {state.recent_events.map((event, index) => (
+                <Inline key={`${event.type}-${index}`} gap={8} align="center" wrap>
+                  <StatusBadge tone={event.priority === "critical" ? "warning" : "info"}>
+                    {t(`panel.eventPriority.${event.priority}`)}
+                  </StatusBadge>
+                  <Text>{event.summary}</Text>
+                  <Text>{t("panel.eventSource", { source: sourceLabel(event.source) })}</Text>
+                </Inline>
+              ))}
+            </Stack>
+          </Card>
+        )}
+        {narration && (
+          <Card>
+            <Stack gap={10}>
+              <Inline gap={8} align="center" justify="space-between" wrap>
+                <Heading>{t("panel.eventNarration")}</Heading>
+                <StatusBadge tone={narration.pending_count ? "info" : "default"}>
+                  {t(
+                    `panel.eventNarration.${narration.last_decision?.action ?? "idle"}`,
+                    { defaultValue: t("panel.eventNarration.idle") },
+                  )}
+                </StatusBadge>
+              </Inline>
+              <Text>
+                {t("panel.eventNarrationSummary", {
+                  pending: narration.pending_count,
+                  deferred: narration.deferred_count,
+                  duplicates: narration.dropped_duplicates,
+                })}
+              </Text>
+              {narration.last_outcome && (
+                <Stack gap={4}>
+                  <Text>{t(`panel.narrationOutcome.${narration.last_outcome.status}`)}</Text>
+                  <Text>{narration.last_outcome.summaries.join(" · ")}</Text>
+                </Stack>
+              )}
+              {changeNarration && narrationSettings && (
+                <Stack gap={8}>
+                  <Inline gap={8} align="center" wrap>
+                    <ActionButton
+                      action={changeNarration}
+                      values={{ setting: "preview", enabled: !narrationSettings.preview }}
+                      tone={narrationSettings.preview ? "info" : "default"}
+                      onResult={clearError}
+                      onError={showError}
+                    >
+                      {t(narrationSettings.preview ? "panel.narrationPreviewOn" : "panel.narrationPreviewOff")}
+                    </ActionButton>
+                    <Text>{t("panel.narrationPreviewHint")}</Text>
+                  </Inline>
+                  <Inline gap={8} wrap>
+                    {narration.event_types?.map((event) => {
+                      const enabled = !narrationSettings.muted_events.includes(event)
+                      return (
+                        <ActionButton
+                          key={event}
+                          action={changeNarration}
+                          values={{ setting: event, enabled: !enabled }}
+                          tone={enabled ? "success" : "default"}
+                          onResult={clearError}
+                          onError={showError}
+                        >
+                          {t(enabled ? "panel.narrationEventOn" : "panel.narrationEventOff", {
+                            event: t(`panel.narrationEvent.${event}`, { defaultValue: event }),
+                          })}
+                        </ActionButton>
+                      )
+                    })}
+                  </Inline>
+                </Stack>
+              )}
+            </Stack>
+          </Card>
+        )}
 
         {invitation && typeof state?.invite_on_launch === "boolean" && (
           <Card>
@@ -377,19 +544,19 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
               ? <Text>{t(state.catalogue.stale ? "panel.catalogueStale" : "panel.catalogueVersion", {
                   season: state.catalogue.season,
                   version: state.catalogue.version,
-                  time: new Date(state.catalogue.checked_at).toLocaleString(),
+                  time: formatTime(state.catalogue.checked_at),
                 })}</Text>
               : <Text>{t("panel.catalogueUnchecked")}</Text>}
             {equipment && <Text>{t(`panel.equipmentCatalogue.${equipment.status}`, {
               version: equipment.version ?? "",
-              time: equipment.checked_at ? new Date(equipment.checked_at).toLocaleString() : "",
+              time: formatTime(equipment.checked_at),
             })}</Text>}
             {control && state?.catalogue?.issues?.filter(({ resource }) => resource !== "equipurl").map((issue) => (
               <Text key={issue.resource}>{t(
                 issue.status === "stale" && issue.checked_at ? "panel.catalogueTableStale" : "panel.catalogueTableUnavailable",
                 {
                   table: t(`catalogue.${issue.resource}`, { defaultValue: issue.resource }),
-                  time: issue.checked_at ? new Date(issue.checked_at).toLocaleString() : "",
+                  time: formatTime(issue.checked_at),
                 },
               )}</Text>
             ))}

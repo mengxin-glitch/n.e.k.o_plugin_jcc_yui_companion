@@ -96,6 +96,7 @@ def test_current_verified_equipment_aliases_do_not_enable_unverified_rules():
 
     records_by_name = {record.name: record for record in records}
     assert records_by_name["鬼索的狂暴之刃"].score("羊刀") == 3
+    assert records_by_name["鬼索的狂暴之刃"].score("阳刀") == 3
     assert records_by_name["最后的轻语"].score("轻语") == 3
     assert records_by_name["珠光护手"].score("法爆") == 3
     assert chat_names_for(current)["鬼索的狂暴之刃"] == "羊刀"

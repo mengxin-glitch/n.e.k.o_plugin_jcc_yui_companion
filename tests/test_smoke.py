@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, Mock
 from plugin.plugins.jcc_yui_companion import YuiJccCompanion
 from plugin.plugins.jcc_yui_companion.advisor import STAR_FIELDS
 from plugin.plugins.jcc_yui_companion.capture import is_game_window, normalize_executable
+from plugin.plugins.jcc_yui_companion.event_narration import NARRATION_EVENT_TYPES
 from plugin.plugins.jcc_yui_companion.game_chat import CHAT_MODES
 from plugin.plugins.jcc_yui_companion.look_feedback import LOOK_TEXT, VISION_NOTICE, LookStatus
 from plugin.plugins.jcc_yui_companion.personas import PERSONAS
@@ -40,12 +41,23 @@ def test_manifest_lists_panel_actions_when_the_host_falls_back_from_package_meta
     entries = {entry["id"] for entry in plugin["entries"]}
     assert entries == {
         "companion_control", "set_launch_invitation", "set_companion_persona", "answer_launch_invitation",
-        "set_game_chat_mode",
+        "set_game_chat_mode", "set_event_narration",
         "tactics_lineups", "tactics_equipment", "tactics_reaction", "tactics_ask_reaction",
         "tactics_search", "tactics_refresh_catalogue", "tactics_analyze",
         "tactics_pick_lineup", "tactics_ask_lineup", "tactics_videos", "tactics_matchup",
+        "jcc_coach",
     }
     assert all(callable(getattr(YuiJccCompanion, entry, None)) for entry in entries)
+
+
+def test_legacy_coach_entry_forwards_to_the_canonical_handler() -> None:
+    coach = AsyncMock(return_value={"status": "ok", "rules": {"next": "继续稳血"}})
+    plugin = SimpleNamespace(match_coach=SimpleNamespace(coach=coach))
+
+    result = asyncio.run(YuiJccCompanion.jcc_coach(plugin, focus="auto"))
+
+    assert result.unwrap() == {"status": "ok", "rules": {"next": "继续稳血"}}
+    coach.assert_awaited_once_with(focus="auto")
 
 
 def test_review_permissions_and_defaults() -> None:
@@ -57,6 +69,7 @@ def test_review_permissions_and_defaults() -> None:
     assert defaults["companion"]["game_executable"] == ""
     assert defaults["companion"]["game_chat_mode"] == "auto"
     assert defaults["companion"]["game_chat_executables"] == []
+    assert defaults["companion"]["narration"] == {"preview": False, "muted_events": []}
     assert manifest["permissions"]["require"]["system.network:connect"]["hosts"] == [
         "jcc.qq.com",
         "game.gtimg.cn",
@@ -136,7 +149,13 @@ def test_all_surface_translation_keys_and_dynamic_key_families_exist():
         "mouse.{}": ("host_layout", "failed"),
         "panel.equipmentCatalogue.{}": ("checking", "current", "stale", "unavailable"),
         "panel.focusResult.{}": ("declined", "cancelled", "unsupported", "busy", "failed"),
+            "panel.installation.{}": ("board_available", "launcher_only", "not_found"),
         "panel.metric.{}": metrics,
+        "panel.eventPriority.{}": ("critical", "normal"),
+        "panel.eventNarration.{}": ("idle", "deferred", "ready", "blocked"),
+        "panel.narrationEvent.{}": NARRATION_EVENT_TYPES,
+        "panel.narrationOutcome.{}": ("previewed", "submitted", "retry_wait"),
+        "panel.source.{}": ("screen", "player", "example", "mixed"),
         "tactics.{}": ("early_game", "leveling", "positioning", "augments"),
         "tactics.analysis.{}": ("craft", "loadout", "strength", "augments", "emblems", "stars"),
         "tactics.catalogueRefresh.{}": ("refreshing", "current", "stale", "unavailable"),

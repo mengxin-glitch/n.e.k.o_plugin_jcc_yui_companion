@@ -8,10 +8,12 @@ from secrets import token_hex
 from typing import TYPE_CHECKING
 
 from .capture import CaptureUnavailable, MouseBusy, capture_game, is_current_board_window
-from .companion import ScreenObservation
+from .companion import WATCH_DURATION_SECONDS, ScreenObservation
+from .event_cues import atmosphere_hint
+from .event_narration import NarrationDecision
 from .invitation import check_launch_invitation
 from .look_feedback import LOOK_FAILED, LOOK_TEXT, LookStatus
-from .prompts import OBSERVATION_GUIDE
+from .prompts import AUTOMATIC_OBSERVATION_GUIDE, EVENT_NARRATION_GUIDE, OBSERVATION_GUIDE
 
 if TYPE_CHECKING:
     from plugin.sdk.plugin import NekoPluginBase
@@ -19,6 +21,10 @@ if TYPE_CHECKING:
     from .companion import CompanionSession, LookRequest
 
 AUTOMATIC_RETRY_SECONDS = 10
+WATCH_EXPIRED_NOTICE = (
+    f"边看边聊已满 {WATCH_DURATION_SECONDS // 60} 分钟，先转为安静陪聊，本局记录还在。"
+    "想继续让我看，在陪伴面板点「边看边聊」或直接喊我。"
+)
 MOUSE_NOTICE = "金铲铲棋盘已放行鼠标，聊天浮窗会退到游戏后面。切出游戏后恢复点按。"
 
 
@@ -60,6 +66,27 @@ class BoardObservation:
             self.host.logger.warning(f"金铲铲状态提示未提交（{type(error).__name__}）")
         return False
 
+    def _send_event_narration(self, decision: NarrationDecision) -> bool:
+        if not decision.events:
+            return False
+        summaries = "；".join(str(event.get("summary") or "") for event in decision.events)
+        hint = atmosphere_hint(list(decision.events))
+        direction = hint["instruction"] if hint else ""
+        text = EVENT_NARRATION_GUIDE.format(summaries=summaries, direction=direction)
+        try:
+            result = self.host.push_message(
+                source=self.host.plugin_id,
+                target_lanlan=self.session.role,
+                visibility=[],
+                ai_behavior="respond",
+                parts=[{"type": "text", "text": self.session.reply_guide(live=True) + text}],
+                coalesce_key="jcc-event-narration",
+            )
+            return result.get("submitted") is True
+        except Exception as error:
+            self.host.logger.warning(f"金铲铲事件播报提交失败（{type(error).__name__}）")
+            return False
+
     def _still_wanted(self, revision: int, request: LookRequest | None) -> bool:
         session = self.session
         now = time.monotonic()
@@ -81,6 +108,10 @@ class BoardObservation:
         with session.lock:
             session.expire_watch(now)
             request = session.pending_look
+            if session.watch_expired_notice:
+                # Tell the player once; the panel keeps showing the reason until watch mode restarts.
+                if self._send_notice(WATCH_EXPIRED_NOTICE, "jcc-watch-expired"):
+                    session.watch_expired_notice = False
             if (
                 session.input_game_pid is not None
                 and session.input_game_pid not in session.input_notice_pids
@@ -102,9 +133,27 @@ class BoardObservation:
                 return
             if session.waiting_for_board:
                 return
+            player_busy = session.live.player_recently_spoke(now)
+            narration_decision = session.event_narration.tick(
+                now,
+                user_busy=request is not None or player_busy,
+                mode=session.mode,
+                match_needs_confirmation=session.match_needs_confirmation,
+                match_generation=session.match_generation,
+            )
+            if narration_decision.action == "ready":
+                if session.event_narration.settings.preview:
+                    session.event_narration.mark_previewed(narration_decision, now)
+                else:
+                    submitted = self._send_event_narration(narration_decision)
+                    submitted_at = time.monotonic()
+                    session.event_narration.mark_submitted(narration_decision, submitted, submitted_at)
+                    # Leave the existing screenshot interval intact and keep separate turns apart.
+                    session.next_watch = max(session.next_watch, submitted_at + AUTOMATIC_RETRY_SECONDS)
+                    return
             if request is None and (session.mode != "watching" or now < session.next_watch):
                 return
-            if request is None and session.live.player_recently_spoke(now):
+            if request is None and player_busy:
                 # Let Yui finish answering the player before an automatic comment starts a new turn.
                 session.live.note_deferred()
                 session.next_watch = now + AUTOMATIC_RETRY_SECONDS
@@ -139,10 +188,7 @@ class BoardObservation:
                 observation = ScreenObservation(token_hex(6), captured_at, requested=request is not None)
                 prompt = OBSERVATION_GUIDE + f"本次观察编号是 {observation.token}。"
                 if request is None:
-                    prompt += (
-                        "这是边看边聊的一次观察。优先简短回应确认属于玩家的升星、关键变化或结算。"
-                        "平稳回合和加载时可以陪聊一句，把操作建议留给玩家发问或确实需要处理的局势。"
-                    )
+                    prompt += AUTOMATIC_OBSERVATION_GUIDE
                 elif request.question:
                     prompt += f"玩家想确认的棋盘问题是「{request.question}」。请先回答这个问题。"
                 else:

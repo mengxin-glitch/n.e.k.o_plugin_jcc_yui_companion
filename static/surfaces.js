@@ -60,6 +60,34 @@ const chatModes = ["auto", "game", "daily"]
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
  function Panel(props) {
   const { state, actions, t } = props
   const [error, setError] = _pluginui.useState.call(void 0, "")
@@ -69,59 +97,79 @@ const chatModes = ["auto", "game", "daily"]
   const answerInvitation = actions.find((action) => action.id === "answer_launch_invitation")
   const changePersona = actions.find((action) => action.id === "set_companion_persona")
   const changeChatMode = actions.find((action) => action.id === "set_game_chat_mode")
-  const personas = _nullishCoalesce(_optionalChain([state, 'optionalAccess', _ => _.personas]), () => ( []))
-  const currentPersona = personas.find((persona) => persona.id === _optionalChain([state, 'optionalAccess', _2 => _2.persona]))
-  const equipment = _optionalChain([state, 'optionalAccess', _3 => _3.equipment_catalogue])
-  const mode = control ? _optionalChain([state, 'optionalAccess', _4 => _4.mode]) : undefined
-  const gameChat = changeChatMode ? _optionalChain([state, 'optionalAccess', _5 => _5.game_chat]) : undefined
+  const changeNarration = actions.find((action) => action.id === "set_event_narration")
+  const narration = _optionalChain([state, 'optionalAccess', _ => _.event_narration])
+  const narrationSettings = _optionalChain([narration, 'optionalAccess', _2 => _2.settings])
+  const personas = _nullishCoalesce(_optionalChain([state, 'optionalAccess', _3 => _3.personas]), () => ( []))
+  const currentPersona = personas.find((persona) => persona.id === _optionalChain([state, 'optionalAccess', _4 => _4.persona]))
+  const equipment = _optionalChain([state, 'optionalAccess', _5 => _5.equipment_catalogue])
+  const mode = control ? _optionalChain([state, 'optionalAccess', _6 => _6.mode]) : undefined
+  const gameChat = changeChatMode ? _optionalChain([state, 'optionalAccess', _7 => _7.game_chat]) : undefined
   const active = mode === "quiet" || mode === "watching"
-  const matchNeedsConfirmation = _optionalChain([state, 'optionalAccess', _6 => _6.match_needs_confirmation]) === true
-  const inviteToken = mode === "idle" && !matchNeedsConfirmation && answerInvitation ? _optionalChain([state, 'optionalAccess', _7 => _7.launch_invitation]) : undefined
+  const matchNeedsConfirmation = _optionalChain([state, 'optionalAccess', _8 => _8.match_needs_confirmation]) === true
+  const inviteToken = mode === "idle" && !matchNeedsConfirmation && answerInvitation ? _optionalChain([state, 'optionalAccess', _9 => _9.launch_invitation]) : undefined
   const canStartWatching = !matchNeedsConfirmation && (mode === "idle" || mode === "quiet")
   const watchAction = inviteToken ? answerInvitation : canStartWatching ? control : undefined
-  const facts = _nullishCoalesce(_optionalChain([state, 'optionalAccess', _8 => _8.match_facts]), () => ( {}))
+  const facts = _nullishCoalesce(_optionalChain([state, 'optionalAccess', _10 => _10.match_facts]), () => ( {}))
   const statusTone = mode === "watching" ? "success" : mode === "quiet" ? "info" : "default"
-  const gameWindowStatus = _optionalChain([state, 'optionalAccess', _9 => _9.board_window_available])
+  const gameWindowStatus = _optionalChain([state, 'optionalAccess', _11 => _11.board_window_available])
     ? "panel.boardDetected"
-    : _optionalChain([state, 'optionalAccess', _10 => _10.game_detected])
+    : _optionalChain([state, 'optionalAccess', _12 => _12.game_detected])
       ? "panel.launcherDetected"
       : "panel.gameNotDetected"
-  const gameWindowTone = _optionalChain([state, 'optionalAccess', _11 => _11.board_window_available]) ? "success" : _optionalChain([state, 'optionalAccess', _12 => _12.game_detected]) ? "info" : "default"
-  const dedicatedUrl = !props.desktop && _optionalChain([state, 'optionalAccess', _13 => _13.dedicated_panel_available]) && _optionalChain([props, 'access', _14 => _14.host, 'optionalAccess', _15 => _15.origin])
+  const gameWindowTone = _optionalChain([state, 'optionalAccess', _13 => _13.board_window_available]) ? "success" : _optionalChain([state, 'optionalAccess', _14 => _14.game_detected]) ? "info" : "default"
+  const installation = _optionalChain([state, 'optionalAccess', _15 => _15.game_installation])
+  const installationTone = _optionalChain([installation, 'optionalAccess', _16 => _16.status]) === "board_available"
+    ? "success"
+    : _optionalChain([installation, 'optionalAccess', _17 => _17.status]) === "launcher_only" ? "warning" : "default"
+  const dedicatedUrl = !props.desktop && _optionalChain([state, 'optionalAccess', _18 => _18.dedicated_panel_available]) && _optionalChain([props, 'access', _19 => _19.host, 'optionalAccess', _20 => _20.origin])
     ? new URL(`/plugin/${encodeURIComponent(props.plugin.id)}/ui/`, props.host.origin)
     : undefined
-  _optionalChain([dedicatedUrl, 'optionalAccess', _16 => _16.searchParams, 'access', _17 => _17.set, 'call', _18 => _18("locale", props.locale)])
+  _optionalChain([dedicatedUrl, 'optionalAccess', _21 => _21.searchParams, 'access', _22 => _22.set, 'call', _23 => _23("locale", props.locale)])
 
   let statusMessage = mode ? t(`mode.${mode}.hint`) : t("panel.startPlugin")
   if (matchNeedsConfirmation) {
-    statusMessage = _optionalChain([state, 'optionalAccess', _19 => _19.match_confirmation_round])
+    statusMessage = _optionalChain([state, 'optionalAccess', _24 => _24.match_confirmation_round])
       ? t("panel.confirmEarlierRound", { round: state.match_confirmation_round })
       : t("panel.confirmMatch")
   } else if (inviteToken) {
     statusMessage = t("panel.invite")
-  } else if (_optionalChain([state, 'optionalAccess', _20 => _20.waiting_for_board])) {
+  } else if (_optionalChain([state, 'optionalAccess', _25 => _25.waiting_for_board])) {
     statusMessage = t("panel.waitingForBoard")
-  } else if (_optionalChain([state, 'optionalAccess', _21 => _21.look_status])) {
+  } else if (_optionalChain([state, 'optionalAccess', _26 => _26.look_status])) {
     statusMessage = t(`look.${state.look_status}`, {
       role: _nullishCoalesce(state.role, () => ( "Yui")), defaultValue: t("panel.waitingForBoard"),
     })
     if (state.look_failed) statusMessage = t("look.failed", { message: statusMessage })
-  } else if (_optionalChain([state, 'optionalAccess', _22 => _22.look_pending]) || _optionalChain([state, 'optionalAccess', _23 => _23.look_feedback])) {
+  } else if (_optionalChain([state, 'optionalAccess', _27 => _27.look_pending]) || _optionalChain([state, 'optionalAccess', _28 => _28.look_feedback])) {
     statusMessage = _nullishCoalesce(state.look_feedback, () => ( t("panel.waitingForBoard")))
-  } else if (mode === "idle" && _optionalChain([state, 'optionalAccess', _24 => _24.invite_on_launch])) {
-    statusMessage = t(
-      state.game_detected ? "panel.waitingForBoardWindow" : "panel.waitingForGameWindow",
-    )
+  } else if (mode === "idle" && _optionalChain([state, 'optionalAccess', _29 => _29.invite_on_launch])) {
+    statusMessage = _optionalChain([installation, 'optionalAccess', _30 => _30.status]) === "launcher_only"
+      ? t("panel.installationHint.launcher_only")
+      : t(state.game_detected ? "panel.waitingForBoardWindow" : "panel.waitingForGameWindow")
   }
 
   const monitorStatus = mode !== undefined && (
-    mode !== "idle" || _optionalChain([state, 'optionalAccess', _25 => _25.invite_on_launch]) === true || _optionalChain([state, 'optionalAccess', _26 => _26.look_pending]) === true
-    || Boolean(_optionalChain([state, 'optionalAccess', _27 => _27.look_status])) || _optionalChain([equipment, 'optionalAccess', _28 => _28.status]) === "checking" || matchNeedsConfirmation
-    || _optionalChain([gameChat, 'optionalAccess', _29 => _29.preference]) === "auto"
+    mode !== "idle" || _optionalChain([state, 'optionalAccess', _31 => _31.invite_on_launch]) === true || _optionalChain([state, 'optionalAccess', _32 => _32.look_pending]) === true
+    || Boolean(_optionalChain([state, 'optionalAccess', _33 => _33.look_status])) || _optionalChain([equipment, 'optionalAccess', _34 => _34.status]) === "checking" || matchNeedsConfirmation
+    || _optionalChain([gameChat, 'optionalAccess', _35 => _35.preference]) === "auto"
   )
   const showError = (problem) => setError(problem.message || t("panel.actionFailed"))
   const clearError = () => setError("")
   const personaLabel = (persona) => t(`persona.${persona.id}.label`, { defaultValue: persona.label })
+  const sourceLabel = (source) => t(`panel.source.${source}`, { defaultValue: source })
+  const latestFact = Object.values(_nullishCoalesce(_optionalChain([state, 'optionalAccess', _36 => _36.match_fact_provenance]), () => ( {})))
+    .sort((left, right) => left.age_seconds - right.age_seconds)[0]
+  // Show check times in the plugin language rather than the browser default.
+  const formatTime = (value) => {
+    const date = value ? new Date(value) : undefined
+    if (!date || Number.isNaN(date.getTime())) return ""
+    try {
+      return date.toLocaleString(props.locale)
+    } catch (e) {
+      return date.toLocaleString()
+    }
+  }
 
   _pluginui.useEffect.call(void 0, () => {
     let mounted = true
@@ -148,7 +196,7 @@ const chatModes = ["auto", "game", "daily"]
       refreshing = true
       try {
         await props.api.refresh()
-      } catch (e) {
+      } catch (e2) {
         // The next tick can refresh again after a transient host failure.
       } finally {
         refreshing = false
@@ -188,8 +236,13 @@ const chatModes = ["auto", "game", "daily"]
                 , h(_pluginui.StatusBadge, { tone: gameWindowTone,}
                   , t(gameWindowStatus)
                 )
-                , _optionalChain([state, 'optionalAccess', _30 => _30.mouse_passthrough]) && h(_pluginui.StatusBadge, { tone: "success",}, t("panel.mouseReady"))
-                , _optionalChain([state, 'optionalAccess', _31 => _31.role]) && h(_pluginui.Text, null, t("panel.role", { role: state.role }))
+                , installation && installation.status !== "unsupported" && (
+                  h(_pluginui.StatusBadge, { tone: installationTone,}
+                    , t(`panel.installation.${installation.status}`)
+                  )
+                )
+                , _optionalChain([state, 'optionalAccess', _37 => _37.mouse_passthrough]) && h(_pluginui.StatusBadge, { tone: "success",}, t("panel.mouseReady"))
+                , _optionalChain([state, 'optionalAccess', _38 => _38.role]) && h(_pluginui.Text, null, t("panel.role", { role: state.role }))
               )
               , h(_pluginui.Inline, { gap: 8, wrap: true,}
                 , dedicatedUrl && h(_pluginui.FileDownload, { href: dedicatedUrl.href, label: t("panel.openTacticsBrowser"), tone: "default",} )
@@ -207,10 +260,13 @@ const chatModes = ["auto", "game", "daily"]
             , matchNeedsConfirmation && (
               h(_pluginui.Alert, { tone: "warning", message: statusMessage,} )
             )
-            , _optionalChain([state, 'optionalAccess', _32 => _32.mouse_passthrough_issue]) && (
+            , _optionalChain([state, 'optionalAccess', _39 => _39.watch_expired]) && mode === "quiet" && (
+              h(_pluginui.Alert, { tone: "info", message: t("panel.watchExpired"),} )
+            )
+            , _optionalChain([state, 'optionalAccess', _40 => _40.mouse_passthrough_issue]) && (
               h(_pluginui.Alert, { tone: "warning", message: t(`mouse.${state.mouse_passthrough_issue}`),} )
             )
-            , (watchAction || active) && !_optionalChain([state, 'optionalAccess', _33 => _33.vision_acknowledged]) && (
+            , (watchAction || active) && !_optionalChain([state, 'optionalAccess', _41 => _41.vision_acknowledged]) && (
               h(_pluginui.Alert, { tone: "info", message: t("panel.visionNotice"),} )
             )
 
@@ -261,10 +317,22 @@ const chatModes = ["auto", "game", "daily"]
                       , t("panel.pauseWatching")
                     )
                   )
-                  , h(_pluginui.ActionButton, { action: control, values: { action: "new_match" }, onResult: clearError, onError: showError,}
+                  , h(_pluginui.ActionButton, {
+                    action: control,
+                    values: { action: "new_match" },
+                    confirm: t("panel.newMatchConfirm"),
+                    onResult: clearError,
+                    onError: showError,}
+
                     , t("panel.newMatch")
                   )
-                  , h(_pluginui.ActionButton, { action: control, values: { action: "stop" }, onResult: clearError, onError: showError,}
+                  , h(_pluginui.ActionButton, {
+                    action: control,
+                    values: { action: "stop" },
+                    confirm: t("panel.stopConfirm"),
+                    onResult: clearError,
+                    onError: showError,}
+
                     , t("panel.stop")
                   )
                 )
@@ -284,7 +352,13 @@ const chatModes = ["auto", "game", "daily"]
                   , h(_pluginui.ActionButton, { action: control, values: { action: "resume_match" }, tone: "primary", onResult: clearError, onError: showError,}
                     , t("panel.resumeMatch")
                   )
-                  , h(_pluginui.ActionButton, { action: control, values: { action: "new_match" }, onResult: clearError, onError: showError,}
+                  , h(_pluginui.ActionButton, {
+                    action: control,
+                    values: { action: "new_match" },
+                    confirm: t("panel.newMatchConfirm"),
+                    onResult: clearError,
+                    onError: showError,}
+
                     , t("panel.newMatch")
                   )
                 )
@@ -322,7 +396,7 @@ const chatModes = ["auto", "game", "daily"]
           )
         )
 
-        , h(_pluginui.Grid, { cols: 4,}
+        , h(_pluginui.Columns, { cols: 4, minWidth: 120,}
           , (["round", "health", "gold", "level"] ).map((key) => (
             h(_pluginui.StatCard, {
               key: key,
@@ -331,8 +405,101 @@ const chatModes = ["auto", "game", "daily"]
             )
           ))
         )
+        , latestFact && (
+          h(_pluginui.Text, null
+            , t("panel.factSource", {
+              source: sourceLabel(latestFact.source),
+              age: latestFact.age_seconds,
+            })
+          )
+        )
 
-        , invitation && typeof _optionalChain([state, 'optionalAccess', _34 => _34.invite_on_launch]) === "boolean" && (
+        , _optionalChain([state, 'optionalAccess', _42 => _42.recent_events]) && state.recent_events.length > 0 && (
+          h(_pluginui.Card, null
+            , h(_pluginui.Stack, { gap: 8,}
+              , h(_pluginui.Inline, { gap: 8, align: "center", justify: "space-between", wrap: true,}
+                , h(_pluginui.Heading, null, t("panel.recentEvents"))
+                , typeof state.match_revision === "number" && (
+                  h(_pluginui.Text, null, t("panel.matchRevision", { revision: state.match_revision }))
+                )
+              )
+              , state.recent_events.map((event, index) => (
+                h(_pluginui.Inline, { key: `${event.type}-${index}`, gap: 8, align: "center", wrap: true,}
+                  , h(_pluginui.StatusBadge, { tone: event.priority === "critical" ? "warning" : "info",}
+                    , t(`panel.eventPriority.${event.priority}`)
+                  )
+                  , h(_pluginui.Text, null, event.summary)
+                  , h(_pluginui.Text, null, t("panel.eventSource", { source: sourceLabel(event.source) }))
+                )
+              ))
+            )
+          )
+        )
+        , narration && (
+          h(_pluginui.Card, null
+            , h(_pluginui.Stack, { gap: 10,}
+              , h(_pluginui.Inline, { gap: 8, align: "center", justify: "space-between", wrap: true,}
+                , h(_pluginui.Heading, null, t("panel.eventNarration"))
+                , h(_pluginui.StatusBadge, { tone: narration.pending_count ? "info" : "default",}
+                  , t(
+                    `panel.eventNarration.${_nullishCoalesce(_optionalChain([narration, 'access', _43 => _43.last_decision, 'optionalAccess', _44 => _44.action]), () => ( "idle"))}`,
+                    { defaultValue: t("panel.eventNarration.idle") },
+                  )
+                )
+              )
+              , h(_pluginui.Text, null
+                , t("panel.eventNarrationSummary", {
+                  pending: narration.pending_count,
+                  deferred: narration.deferred_count,
+                  duplicates: narration.dropped_duplicates,
+                })
+              )
+              , narration.last_outcome && (
+                h(_pluginui.Stack, { gap: 4,}
+                  , h(_pluginui.Text, null, t(`panel.narrationOutcome.${narration.last_outcome.status}`))
+                  , h(_pluginui.Text, null, narration.last_outcome.summaries.join(" · "))
+                )
+              )
+              , changeNarration && narrationSettings && (
+                h(_pluginui.Stack, { gap: 8,}
+                  , h(_pluginui.Inline, { gap: 8, align: "center", wrap: true,}
+                    , h(_pluginui.ActionButton, {
+                      action: changeNarration,
+                      values: { setting: "preview", enabled: !narrationSettings.preview },
+                      tone: narrationSettings.preview ? "info" : "default",
+                      onResult: clearError,
+                      onError: showError,}
+
+                      , t(narrationSettings.preview ? "panel.narrationPreviewOn" : "panel.narrationPreviewOff")
+                    )
+                    , h(_pluginui.Text, null, t("panel.narrationPreviewHint"))
+                  )
+                  , h(_pluginui.Inline, { gap: 8, wrap: true,}
+                    , _optionalChain([narration, 'access', _45 => _45.event_types, 'optionalAccess', _46 => _46.map, 'call', _47 => _47((event) => {
+                      const enabled = !narrationSettings.muted_events.includes(event)
+                      return (
+                        h(_pluginui.ActionButton, {
+                          key: event,
+                          action: changeNarration,
+                          values: { setting: event, enabled: !enabled },
+                          tone: enabled ? "success" : "default",
+                          onResult: clearError,
+                          onError: showError,}
+
+                          , t(enabled ? "panel.narrationEventOn" : "panel.narrationEventOff", {
+                            event: t(`panel.narrationEvent.${event}`, { defaultValue: event }),
+                          })
+                        )
+                      )
+                    })])
+                  )
+                )
+              )
+            )
+          )
+        )
+
+        , invitation && typeof _optionalChain([state, 'optionalAccess', _48 => _48.invite_on_launch]) === "boolean" && (
           h(_pluginui.Card, null
             , h(_pluginui.Inline, { gap: 12, wrap: true, align: "center", justify: "space-between",}
               , h(_pluginui.Stack, { gap: 4,}
@@ -382,23 +549,23 @@ const chatModes = ["auto", "game", "daily"]
         , h(_pluginui.Card, null
           , h(_pluginui.Stack, { gap: 8,}
             , h(_pluginui.Heading, null, t("panel.dataTitle"))
-            , _optionalChain([state, 'optionalAccess', _35 => _35.catalogue])
+            , _optionalChain([state, 'optionalAccess', _49 => _49.catalogue])
               ? h(_pluginui.Text, null, t(state.catalogue.stale ? "panel.catalogueStale" : "panel.catalogueVersion", {
                   season: state.catalogue.season,
                   version: state.catalogue.version,
-                  time: new Date(state.catalogue.checked_at).toLocaleString(),
+                  time: formatTime(state.catalogue.checked_at),
                 }))
               : h(_pluginui.Text, null, t("panel.catalogueUnchecked"))
             , equipment && h(_pluginui.Text, null, t(`panel.equipmentCatalogue.${equipment.status}`, {
               version: _nullishCoalesce(equipment.version, () => ( "")),
-              time: equipment.checked_at ? new Date(equipment.checked_at).toLocaleString() : "",
+              time: formatTime(equipment.checked_at),
             }))
-            , control && _optionalChain([state, 'optionalAccess', _36 => _36.catalogue, 'optionalAccess', _37 => _37.issues, 'optionalAccess', _38 => _38.filter, 'call', _39 => _39(({ resource }) => resource !== "equipurl"), 'access', _40 => _40.map, 'call', _41 => _41((issue) => (
+            , control && _optionalChain([state, 'optionalAccess', _50 => _50.catalogue, 'optionalAccess', _51 => _51.issues, 'optionalAccess', _52 => _52.filter, 'call', _53 => _53(({ resource }) => resource !== "equipurl"), 'access', _54 => _54.map, 'call', _55 => _55((issue) => (
               h(_pluginui.Text, { key: issue.resource,}, t(
                 issue.status === "stale" && issue.checked_at ? "panel.catalogueTableStale" : "panel.catalogueTableUnavailable",
                 {
                   table: t(`catalogue.${issue.resource}`, { defaultValue: issue.resource }),
-                  time: issue.checked_at ? new Date(issue.checked_at).toLocaleString() : "",
+                  time: formatTime(issue.checked_at),
                 },
               ))
             ))])
@@ -429,6 +596,20 @@ const searchCategories = ["auto", "hero", "trait", "equipment", "augment"]
 
 
 const sections = ["match", "lineup", "equipment", "matchup", "videos", "library"]
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 
@@ -2104,7 +2285,46 @@ function VideoSection({ result, action, suggestion, t, onResult, onError }
         , current === "match" && (
           h(Fragment, null
             , !visibleMetrics.length && !checkingMatch && h(_pluginui.Text, null, t("tactics.noFacts"))
-            , _optionalChain([state, 'optionalAccess', _172 => _172.advice, 'optionalAccess', _173 => _173.length]) ? (
+            , _optionalChain([state, 'optionalAccess', _172 => _172.match_fact_provenance]) && Object.keys(state.match_fact_provenance).length > 0 && (
+              h(_pluginui.Text, null
+                , t("panel.factSource", {
+                  source: t(`panel.source.${Object.values(state.match_fact_provenance)[0].source}`, {
+                    defaultValue: Object.values(state.match_fact_provenance)[0].source,
+                  }),
+                  age: Object.values(state.match_fact_provenance)[0].age_seconds,
+                })
+              )
+            )
+            , _optionalChain([state, 'optionalAccess', _173 => _173.recent_events, 'optionalAccess', _174 => _174.length]) ? (
+              h(Pane, { icon: "⚡", title: t("panel.recentEvents"),}
+                , state.recent_events.map((event, index) => (
+                  h(_pluginui.Inline, { key: `${event.type}-${index}`, gap: 8, align: "center", wrap: true,}
+                    , h(_pluginui.StatusBadge, { tone: event.priority === "critical" ? "warning" : "info",}
+                      , t(`panel.eventPriority.${event.priority}`)
+                    )
+                    , h(_pluginui.Text, null, event.summary)
+                  )
+                ))
+              )
+            ) : null
+            , _optionalChain([state, 'optionalAccess', _175 => _175.event_narration]) && (
+              h(Pane, { icon: "🔊", title: t("panel.eventNarration"),}
+                , h(_pluginui.Text, null
+                  , t("panel.eventNarrationSummary", {
+                    pending: state.event_narration.pending_count,
+                    deferred: state.event_narration.deferred_count,
+                    duplicates: state.event_narration.dropped_duplicates,
+                  })
+                )
+                , state.event_narration.last_outcome && (
+                  h(_pluginui.Stack, { gap: 4,}
+                    , h(_pluginui.Text, null, t(`panel.narrationOutcome.${state.event_narration.last_outcome.status}`))
+                    , h(_pluginui.Text, null, state.event_narration.last_outcome.summaries.join(" · "))
+                  )
+                )
+              )
+            )
+            , _optionalChain([state, 'optionalAccess', _176 => _176.advice, 'optionalAccess', _177 => _177.length]) ? (
               h(Pane, { icon: "💡", title: t("tactics.advice", { round: state.advice_round }),}
                 , state.advice.map((advice, index) => (
                   h('div', { key: index, style: { borderLeft: "3px solid #ec4899", paddingLeft: 10, display: "flex", flexDirection: "column", gap: 2 },}
@@ -2116,7 +2336,7 @@ function VideoSection({ result, action, suggestion, t, onResult, onError }
               )
             ) : null
             , h(NeedsPane, {
-              result: _optionalChain([state, 'optionalAccess', _174 => _174.analysis, 'optionalAccess', _175 => _175.needs]),
+              result: _optionalChain([state, 'optionalAccess', _178 => _178.analysis, 'optionalAccess', _179 => _179.needs]),
               action: analyze,
               checkingMatch: checkingMatch,
               t: t,
@@ -2124,7 +2344,7 @@ function VideoSection({ result, action, suggestion, t, onResult, onError }
               onError: showError,}
             )
             , h(CarouselPane, {
-              result: _optionalChain([state, 'optionalAccess', _176 => _176.analysis, 'optionalAccess', _177 => _177.carousel]),
+              result: _optionalChain([state, 'optionalAccess', _180 => _180.analysis, 'optionalAccess', _181 => _181.carousel]),
               action: analyze,
               checkingMatch: checkingMatch,
               t: t,
@@ -2132,7 +2352,7 @@ function VideoSection({ result, action, suggestion, t, onResult, onError }
               onError: showError,}
             )
             , target ? (
-              h(TargetLineupCard, { target: target, question: _optionalChain([state, 'optionalAccess', _178 => _178.lineup_question]), actions: lineupActions, role: role, t: t, onResult: clearError, onError: showError,} )
+              h(TargetLineupCard, { target: target, question: _optionalChain([state, 'optionalAccess', _182 => _182.lineup_question]), actions: lineupActions, role: role, t: t, onResult: clearError, onError: showError,} )
             ) : findLineups && (
               h(Pane, { icon: "🧩", title: t("tactics.noTarget"), extra: h(_pluginui.Button, { tone: "success", onClick: () => { setSection("lineup") },}, t("tactics.goConsult")),} )
             )
@@ -2145,7 +2365,7 @@ function VideoSection({ result, action, suggestion, t, onResult, onError }
                         key: outcome,
                         action: reportOutcome,
                         values: { outcome },
-                        tone: _optionalChain([reaction, 'optionalAccess', _179 => _179.outcome]) === outcome ? "primary" : "default",
+                        tone: _optionalChain([reaction, 'optionalAccess', _183 => _183.outcome]) === outcome ? "primary" : "default",
                         onResult: clearError,
                         onError: showError,}
 
@@ -2195,11 +2415,11 @@ function VideoSection({ result, action, suggestion, t, onResult, onError }
           h(_pluginui.Stack, { gap: 12,}
             , checkingMatch
               ? h(_pluginui.Text, null, t("tactics.confirmMatch"))
-              : h(EquipmentCard, { action: loadEquipment, result: _optionalChain([state, 'optionalAccess', _180 => _180.equipment]), t: t, onResult: clearError, onError: showError,} )
+              : h(EquipmentCard, { action: loadEquipment, result: _optionalChain([state, 'optionalAccess', _184 => _184.equipment]), t: t, onResult: clearError, onError: showError,} )
 
             , h(AdvisorSection, {
               action: analyze,
-              results: _optionalChain([state, 'optionalAccess', _181 => _181.analysis]),
+              results: _optionalChain([state, 'optionalAccess', _185 => _185.analysis]),
               checkingMatch: checkingMatch,
               t: t,
               onResult: clearError,
@@ -2208,13 +2428,13 @@ function VideoSection({ result, action, suggestion, t, onResult, onError }
           )
         )
         , current === "matchup" && (
-          h(MatchupSection, { result: _optionalChain([state, 'optionalAccess', _182 => _182.analysis, 'optionalAccess', _183 => _183.matchup]), action: analyze, checkingMatch: checkingMatch, t: t, onResult: clearError, onError: showError,} )
+          h(MatchupSection, { result: _optionalChain([state, 'optionalAccess', _186 => _186.analysis, 'optionalAccess', _187 => _187.matchup]), action: analyze, checkingMatch: checkingMatch, t: t, onResult: clearError, onError: showError,} )
         )
         , current === "videos" && findVideos && (
           h(VideoSection, {
-            result: _optionalChain([state, 'optionalAccess', _184 => _184.videos]),
+            result: _optionalChain([state, 'optionalAccess', _188 => _188.videos]),
             action: findVideos,
-            suggestion: _nullishCoalesce(_optionalChain([target, 'optionalAccess', _185 => _185.lineup, 'access', _186 => _186.name]), () => ( t("tactics.videosDefault"))),
+            suggestion: _nullishCoalesce(_optionalChain([target, 'optionalAccess', _189 => _189.lineup, 'access', _190 => _190.name]), () => ( t("tactics.videosDefault"))),
             t: t,
             onResult: clearError,
             onError: showError,}
@@ -2223,12 +2443,12 @@ function VideoSection({ result, action, suggestion, t, onResult, onError }
         , current === "library" && (
           h(Fragment, null
             , searchCatalogue && (
-              h(SearchCard, { action: searchCatalogue, result: _optionalChain([state, 'optionalAccess', _187 => _187.search]), role: role, t: t, onResult: clearError, onError: showError,} )
+              h(SearchCard, { action: searchCatalogue, result: _optionalChain([state, 'optionalAccess', _191 => _191.search]), role: role, t: t, onResult: clearError, onError: showError,} )
             )
             , h(CatalogueCard, {
               action: refreshCatalogue,
-              status: _optionalChain([state, 'optionalAccess', _188 => _188.catalogue]),
-              refresh: _optionalChain([state, 'optionalAccess', _189 => _189.catalogue_refresh]),
+              status: _optionalChain([state, 'optionalAccess', _192 => _192.catalogue]),
+              refresh: _optionalChain([state, 'optionalAccess', _193 => _193.catalogue_refresh]),
               t: t,
               onResult: clearError,
               onError: showError,}
@@ -2289,20 +2509,25 @@ const sections = [
   const gameStatus = _optionalChain([companion, 'access', _5 => _5.state, 'optionalAccess', _6 => _6.board_window_available])
     ? "panel.boardDetected"
     : _optionalChain([companion, 'access', _7 => _7.state, 'optionalAccess', _8 => _8.game_detected]) ? "panel.launcherDetected" : "panel.gameNotDetected"
-  const waitingForLook = Boolean(_optionalChain([companion, 'access', _9 => _9.state, 'optionalAccess', _10 => _10.look_pending]) || _optionalChain([companion, 'access', _11 => _11.state, 'optionalAccess', _12 => _12.look_status]) === "sent")
+  // The companion panel does not poll inside this window, so refresh faster while a prompt waits for the player.
+  const pending = companion.state
+  const needsFastRefresh = Boolean(
+    _optionalChain([pending, 'optionalAccess', _9 => _9.look_pending]) || _optionalChain([pending, 'optionalAccess', _10 => _10.look_status]) === "sent" || _optionalChain([pending, 'optionalAccess', _11 => _11.launch_invitation])
+    || _optionalChain([pending, 'optionalAccess', _12 => _12.match_needs_confirmation]) || _optionalChain([pending, 'optionalAccess', _13 => _13.waiting_for_board]),
+  )
 
   _pluginui.useEffect.call(void 0, () => client.subscribe(setSnapshot), [client])
   _pluginui.useEffect.call(void 0, () => {
     const refresh = () => {
       if (document.visibilityState === "visible") void client.refresh().catch(() => {})
     }
-    const timer = setInterval(refresh, waitingForLook ? 2000 : 5000)
+    const timer = setInterval(refresh, needsFastRefresh ? 2000 : 5000)
     document.addEventListener("visibilitychange", refresh)
     return () => {
       clearInterval(timer)
       document.removeEventListener("visibilitychange", refresh)
     }
-  }, [client, waitingForLook])
+  }, [client, needsFastRefresh])
 
   async function refresh() {
     setRefreshing(true)

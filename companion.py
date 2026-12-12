@@ -13,7 +13,10 @@ from typing import TYPE_CHECKING
 from plugin.sdk.plugin import Err, Ok, SdkError
 
 from .capture import normalize_executable
+from .event_cues import coalesce_event_cues
+from .event_narration import NARRATION_EVENT_TYPES, NARRATION_SETTING, EventNarrationArbiter, NarrationSettings
 from .game_chat import CHAT_GAME_SETTING, CHAT_MODE_SETTING, CHAT_MODES, GameChat
+from .game_process import jcc_installation_status
 from .invitation import GameLaunch, LaunchInvitation
 from .live_dialogue import LiveDialogue
 from .look_feedback import (
@@ -42,6 +45,11 @@ if TYPE_CHECKING:
     from plugin.sdk.plugin import NekoPluginBase
 
 WATCH_DURATION_SECONDS = 90 * 60
+EVENT_DISPLAY_SECONDS = 45
+# Several observations can arrive close together while the player changes
+# screens. Keep a short merge window so the panel and the next reply retain the
+# whole burst without carrying old events through the rest of the round.
+EVENT_MERGE_SECONDS = 8
 INVITE_SETTING = "companion.invite_on_launch"
 PERSONA_SETTING = "companion.persona"
 
@@ -80,12 +88,18 @@ class CompanionSession:
         self.vision_acknowledged = False
         self.watch_until = 0.0
         self.next_watch = 0.0
+        # Set when watch mode times out, so the panel and chat can say why screenshots stopped.
+        self.watch_expired = False
+        self.watch_expired_notice = False
         self.last_frame: bytes | None = None
         self.watch_revision = 0
         self.capturing = False
         self.match = MatchContext()
         self.match_generation = 0
         self.match_revision = 0
+        self.recent_events: tuple[dict, ...] = ()
+        self.recent_events_at = 0.0
+        self.event_narration = EventNarrationArbiter()
         self.screen_observation: ScreenObservation | None = None
         self.match_launch = 0
         self.match_board_pid: int | None = None
@@ -111,6 +125,7 @@ class CompanionSession:
         settings = config.get("companion")
         if isinstance(settings, dict):
             self.game_chat.configure(settings)
+            self.event_narration.configure(NarrationSettings.from_config(settings.get("narration")))
             self.invite_on_launch = settings.get("invite_on_launch") is not False
             persona = settings.get("persona")
             if isinstance(persona, str) and persona in PERSONAS:
@@ -144,7 +159,11 @@ class CompanionSession:
             self.mark_launch_handled("陪伴已开启。")
             if self.mode == "idle":
                 self.input_enabled = True
+        if mode in ("idle", "quiet"):
+            self.event_narration.clear()
         self.mode = mode
+        self.watch_expired = False
+        self.watch_expired_notice = False
         self.clear_observation()
         self.last_frame = None
         self.watch_until = 0.0
@@ -162,6 +181,9 @@ class CompanionSession:
         self.match.clear()
         self.match_generation += 1
         self.match_revision += 1
+        self.recent_events = ()
+        self.recent_events_at = 0.0
+        self.event_narration.clear()
         self.confirm_match()
         self.reaction = None
         self.input_notice_pids.clear()
@@ -181,6 +203,9 @@ class CompanionSession:
         if not self.match_needs_confirmation:
             self.match_needs_confirmation = True
             self.match_confirmation_round = reported_round
+            self.recent_events = ()
+            self.recent_events_at = 0.0
+            self.event_narration.clear()
             self.clear_observation()
             if reported_round is None:
                 self.waiting_for_board = False
@@ -188,6 +213,17 @@ class CompanionSession:
                 self.next_watch = 0.0
             self.match_generation += 1
             self.match_revision += 1
+
+    def record_events(self, events: list[dict], now: float, *, narrate: bool = False) -> None:
+        if not events:
+            return
+        merged = list(events)
+        if self.recent_events and now - self.recent_events_at <= EVENT_MERGE_SECONDS:
+            merged = coalesce_event_cues([*self.recent_events, *events])
+        self.recent_events = tuple(merged[-6:])
+        self.recent_events_at = now
+        if narrate and self.mode == "watching":
+            self.event_narration.offer(events, now, self.match_generation)
 
     def observe_launch(self) -> bool:
         if self.mode == "idle" or self.match_needs_confirmation:
@@ -279,6 +315,9 @@ class CompanionSession:
     def expire_watch(self, now: float):
         if self.mode == "watching" and now >= self.watch_until:
             self.mode = "quiet"
+            self.event_narration.clear()
+            self.watch_expired = True
+            self.watch_expired_notice = True
             self.last_frame = None
             if self.screen_observation and not self.screen_observation.requested:
                 self.screen_observation = None
@@ -301,6 +340,25 @@ class CompanionSession:
                 if not enabled and self.invitation and not self.invitation.resolution:
                     self.mark_launch_handled("已关闭开游戏邀请。")
         return Ok({"invite_on_launch": enabled})
+
+    async def set_event_narration(self, setting: str, enabled: bool):
+        if type(enabled) is not bool or setting not in ("preview", *NARRATION_EVENT_TYPES):
+            return Err(SdkError("请选择一个有效的播报设置。"))
+        async with self._settings_lock:
+            current = self.event_narration.settings
+            if setting == "preview":
+                settings = NarrationSettings(enabled, current.muted_events)
+            else:
+                muted = current.muted_events - {setting} if enabled else current.muted_events | {setting}
+                settings = NarrationSettings(current.preview, muted)
+            if settings != current:
+                try:
+                    await self.host.config.set(NARRATION_SETTING, settings.view(), timeout=3.0)
+                except SdkError:
+                    return Err(SdkError("这次没能保存播报设置，请再试一次。"))
+                with self.lock:
+                    self.event_narration.configure(settings)
+            return Ok(settings.view())
 
     async def _change_persona(self, persona: str) -> dict:
         if not isinstance(persona, str) or persona not in PERSONAS:
@@ -342,6 +400,7 @@ class CompanionSession:
             if self.mode != "watching":
                 return ""
             self.mode = "quiet"
+            self.event_narration.clear()
             self.clear_observation()
             self.last_frame = None
             self.watch_until = 0.0
@@ -442,7 +501,7 @@ class CompanionSession:
                 return {"mode": self.mode, "message": "金铲铲陪伴已结束。"}
             if action == "status":
                 pending = self.pending_look if self.pending_look and now < self.pending_look.expires_at else None
-                match_facts, _ = self.match.view(now)
+                match_facts, match_provenance = self.match.view(now)
                 if self.look_result == LookStatus.SENT and now >= self.look_ack_deadline:
                     self.look_result = LookStatus.ACK_TIMEOUT
                 result = {
@@ -459,19 +518,37 @@ class CompanionSession:
                     "invite_on_launch": self.invite_on_launch,
                     "game_chat": self.game_chat.view(),
                     "live": self.live.view(now),
+                    "event_narration": self.event_narration.view(now),
                     "vision_acknowledged": self.vision_acknowledged,
                     "match_needs_confirmation": self.match_needs_confirmation,
                     "match_confirmation_round": self.match_confirmation_round,
                     "waiting_for_board": self.waiting_for_board,
+                    "watch_expired": self.watch_expired and self.mode == "quiet",
                     "mouse_assist": self.input_enabled,
                     "game_detected": self.launch.is_open,
                     "board_window_available": self.launch.board_pid is not None,
+                    "game_installation": jcc_installation_status(self.game_executable),
                     "match_facts": {
                         key: match_facts[key]
                         for key in ("round", "health", "gold", "level")
                         if key in match_facts and not self.match_needs_confirmation
                     },
+                    "match_fact_provenance": {
+                        key: match_provenance[key]
+                        for key in ("round", "health", "gold", "level")
+                        if key in match_provenance and not self.match_needs_confirmation
+                    },
+                    "match_revision": self.match_revision,
                 }
+                if (
+                    self.recent_events
+                    and now - self.recent_events_at <= EVENT_DISPLAY_SECONDS
+                    and not self.match_needs_confirmation
+                ):
+                    result["recent_events"] = list(self.recent_events)
+                    result["recent_event_age_seconds"] = max(
+                        0, int(now - self.recent_events_at)
+                    )
                 invitation = self.invitation
                 if (
                     self.mode == "idle" and pending is None and self.invite_on_launch and self.launch.is_open

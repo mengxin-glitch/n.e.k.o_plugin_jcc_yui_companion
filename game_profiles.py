@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import ntpath
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from .capture import RENDERER_EXECUTABLE, normalize_executable
+from .capture import RENDERER_EXECUTABLE, is_pc_launcher, launcher_renderer_paths, normalize_executable
 
 JCC_GAME = "jcc"
 CUSTOM_PREFIX = "custom:"
@@ -89,7 +89,13 @@ def _profile(index: int, name: str, executables: object) -> GameProfile | None:
 
 def configured_profiles(settings: dict) -> tuple[GameProfile, ...]:
     """Build the detection order: 金铲铲之战, games the player added, then common games."""
-    profiles = [JCC_PROFILE]
+    jcc = JCC_PROFILE
+    configured_path = _executable(settings.get("game_executable"))
+    if configured_path and configured_path[0] == "path":
+        path = configured_path[1]
+        board_paths = launcher_renderer_paths(path) if is_pc_launcher(path) else frozenset({path})
+        jcc = replace(jcc, executables=frozenset(), paths=board_paths)
+    profiles = [jcc]
     entries = settings.get("game_profiles")
     for entry in entries if isinstance(entries, list) else []:
         if isinstance(entry, dict):
@@ -119,7 +125,7 @@ def find_profile(profiles: tuple[GameProfile, ...], value: object) -> GameProfil
         if folded in (profile.id.casefold(), profile.name.casefold()):
             return profile
     if folded in ("金铲铲", "jcc", "金鏟鏟", "金鏟鏟之戰"):
-        return JCC_PROFILE
+        return next((profile for profile in profiles if profile.id == JCC_GAME), JCC_PROFILE)
     if folded.startswith(CUSTOM_PREFIX):
         name = clean_game_name(name[len(CUSTOM_PREFIX):])
         if not name:

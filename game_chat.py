@@ -183,7 +183,7 @@ class GameChat:
                 self._missing_since = None
 
     async def refresh(self, role: str) -> ChatTransition | None:
-        """Poll the process list; return the change of current game, if any."""
+        """Update chat mode and return any transition in the detected game process."""
         game, certain = None, False
         check_failure = None
         if sys.platform == "win32":
@@ -198,16 +198,17 @@ class GameChat:
                 self.host.logger.warning(f"游戏进程暂时无法检查（{check_failure}）")
             now = time.monotonic()
             before = self.current
+            detected_before = self.detected_game
             self._observe(game, certain, now)
             after = self.current
-            if before == after:
-                self._sync(role, now)
-                return None
-            self._retry_at = 0.0
+            if before != after:
+                self._retry_at = 0.0
             self._sync(role, now)
-            if self.preference == "auto":
+            if self.preference == "auto" and before != after:
                 self._announce(role, after)
-            return ChatTransition(before.id if before else None, after.id if after else None)
+            if detected_before != self.detected_game:
+                return ChatTransition(detected_before, self.detected_game)
+            return None
 
     def close(self, role: str) -> None:
         with self._lock:
