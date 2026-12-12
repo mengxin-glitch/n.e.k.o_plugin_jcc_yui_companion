@@ -213,6 +213,7 @@ def test_scouting_view_requires_clarification_if_it_also_reports_own_units(monke
 @pytest.mark.parametrize("change", ["round_reset", "long_gap", "new_match", "watch_paused"])
 def test_expired_advice_cannot_generate_events_across_a_match_boundary(monkeypatch, change):
     clock, session, reviewer = setup_screen(monkeypatch)
+    monkeypatch.setattr(session, "_capture_problem", lambda: "")
     session.mode = "watching"
     session.watch_until = clock.now + 5400
 
@@ -228,10 +229,10 @@ def test_expired_advice_cannot_generate_events_across_a_match_boundary(monkeypat
         clock.now += 600 if change == "long_gap" else session.watch_interval
         assert session.match.view(clock.now)[0] == {}
         if change == "new_match":
-            await session.companion(action="new_match")
+            assert (await session.companion(action="new_match"))["mode"] == "watching"
         if change == "watch_paused":
-            await session.companion(action="quiet")
-            await session.companion(action="watch", from_panel=True)
+            assert (await session.companion(action="quiet"))["mode"] == "quiet"
+            assert (await session.companion(action="watch", from_panel=True))["mode"] == "watching"
         result = await read("2-1" if change == "round_reset" else "4-3", 3)
         if change == "round_reset":
             assert result["status"] == "round_confirmation" and session.match_needs_confirmation
