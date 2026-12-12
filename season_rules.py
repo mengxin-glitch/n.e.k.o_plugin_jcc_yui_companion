@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -30,7 +30,7 @@ class SeasonRules:
     release_notes: str = ""
 
 
-OFFER_ROUNDS_19_19_1 = ("2-1", "3-2", "4-2")
+S20_OFFER_ROUNDS = ("2-1", "3-2", "4-2")
 S20_ALIASES = {
     "鬼索的狂暴之刃": ("羊刀", "鬼索", "阳刀"),
     "朔极之矛": ("青龙刀",),
@@ -96,37 +96,40 @@ S20_SPOKEN_NAMES = {
     "莫雷洛秘典": "鬼书",
     "秘法手套": "偷偷",
 }
+# Checked for 19.19.1 and 19.19.2 only. Round filters are from DataJ, the single
+# pool estimate is from guide 5013. Neither is an official exhaustive ruleset.
+S20_CHECKED_RULES = SeasonRules(
+    aliases=S20_ALIASES,
+    spoken_names=S20_SPOKEN_NAMES,
+    special_traits_verified=True,
+    guest_trait="音乐总监",
+    guest_traits=frozenset({"K/DA", "五杀乐队", "真实伤害", "离子火花", "心之钢"}),
+    multi_slot_traits=frozenset({"一只怪乐团"}),
+    star_count_traits=frozenset({"K/DA"}),
+    mana_items=frozenset({"蓝霸符", "光明版蓝霸符", "朔极之矛", "光明版朔极之矛", "魔蕴", "黎明核心"}),
+    offer_rounds=S20_OFFER_ROUNDS,
+    round_source="https://www.dataj.cc/hex",
+    encounters={
+        "彩彩彩之旅": (S20_OFFER_ROUNDS, "棱彩"),
+        "棱彩之旅": (S20_OFFER_ROUNDS, "棱彩"),
+        "金金金之旅": (S20_OFFER_ROUNDS, "金色"),
+        "棱彩前奏": (("2-1",), "棱彩"),
+        "黄金前奏": (("2-1",), "金色"),
+        "棱彩终章": (("4-2",), "棱彩"),
+        "黄金终章": (("4-2",), "金色"),
+    },
+    next_tier_modifiers=("强化之能量", "高级贷款", "高级贷款+"),
+    pool_counts={"14557": (10, GUIDE_ROOT + "5013.json", "官网刊载的爵士金克丝阵容攻略")},
+)
 RULES_BY_VERSION = {
-    ("19", "S20", "19.19.1"): SeasonRules(
-        aliases=S20_ALIASES,
-        spoken_names=S20_SPOKEN_NAMES,
-        special_traits_verified=True,
-        guest_trait="音乐总监",
-        guest_traits=frozenset({"K/DA", "五杀乐队", "真实伤害", "离子火花", "心之钢"}),
-        multi_slot_traits=frozenset({"一只怪乐团"}),
-        star_count_traits=frozenset({"K/DA"}),
-        mana_items=frozenset({"蓝霸符", "光明版蓝霸符", "朔极之矛", "光明版朔极之矛", "魔蕴", "黎明核心"}),
-        offer_rounds=OFFER_ROUNDS_19_19_1,
-        round_source="https://www.dataj.cc/hex",
+    ("19", "S20", "19.19.1"): replace(
+        S20_CHECKED_RULES,
         encounter_source="https://game.gtimg.cn/images/lol/act/jkzlk/js/19/19.19.1-S20/galaxy.js",
-        encounters={
-            "彩彩彩之旅": (OFFER_ROUNDS_19_19_1, "棱彩"),
-            "棱彩之旅": (OFFER_ROUNDS_19_19_1, "棱彩"),
-            "金金金之旅": (OFFER_ROUNDS_19_19_1, "金色"),
-            "棱彩前奏": (("2-1",), "棱彩"),
-            "黄金前奏": (("2-1",), "金色"),
-            "棱彩终章": (("4-2",), "棱彩"),
-            "黄金终章": (("4-2",), "金色"),
-        },
-        next_tier_modifiers=("强化之能量", "高级贷款", "高级贷款+"),
-        pool_counts={"14557": (10, GUIDE_ROOT + "5013.json", "官网刊载的爵士金克丝阵容攻略")},
         release_notes="https://jcc.qq.com/#/news/16683212306413942401",
     ),
-    ("19", "S20", "19.19.2"): SeasonRules(
-        # The 19.19.2 S20 equipment and champion tables confirm these names.
-        # Special trait, encounter, augment-round and pool rules have not been verified for this patch.
-        aliases=S20_ALIASES,
-        spoken_names=S20_SPOKEN_NAMES,
+    ("19", "S20", "19.19.2"): replace(
+        S20_CHECKED_RULES,
+        encounter_source="https://game.gtimg.cn/images/lol/act/jkzlk/js/19/19.19.2-S20/galaxy.js",
     ),
 }
 UNVERIFIED_RULES = SeasonRules()

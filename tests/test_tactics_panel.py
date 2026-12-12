@@ -4,6 +4,7 @@ import json
 import time
 import urllib.error
 import urllib.parse
+from dataclasses import replace
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
@@ -26,6 +27,76 @@ def make_panel():
     session.host.push_message.return_value = {"submitted": True}
     references = Mock()
     return session, references, TacticsPanel(session, references)
+
+
+def test_home_previews_have_independent_search_state_and_follow_table_revisions():
+    session, references, panel = make_panel()
+    catalogue = references.catalogue
+    season = replace(SEASON, urls={**SEASON.urls, "herourl": "heroes", "equipurl": "items"})
+    catalogue.cached_season.return_value = season
+    catalogue.season_status.return_value = {"version": season.version}
+    revisions = {"lineup": 1, "herourl": 2, "equipurl": 3}
+    catalogue.resource_status.side_effect = lambda key: {"status": "current", "revision": revisions[key]}
+    catalogue.lookup = AsyncMock(return_value={
+        "status": "ok", "version": season.version, "matches": [{"entries": [LINEUP]}],
+    })
+    panel.lineups = {"mode": "search", "entries": [], "query": "别的阵容", "version": season.version}
+
+    async def check():
+        await panel.refresh_previews()
+        await panel.refresh_previews()
+        assert catalogue.lookup.await_count == 1
+        state = panel.state()
+        assert state["preview_lineups"] == [LINEUP] and state["lineups"]["query"] == "别的阵容"
+        revisions["equipurl"] += 1
+        assert not panel.state()["preview_lineups"]
+        assert panel.pick_lineup("7")["status"] == "not_found"
+        await panel.refresh_previews()
+        assert catalogue.lookup.await_count == 2
+        assert panel.pick_lineup("7")["status"] == "ok"
+        assert panel.state()["target_lineup"]["lineup"] == LINEUP
+        catalogue.season_status.return_value = {"version": "20.1"}
+        assert panel.state()["target_lineup"] is None
+        assert panel.state()["lineups"]["status"] == "updated"
+        assert not panel.state()["preview_lineups"] and not session.match_revision
+
+    asyncio.run(check())
+
+
+def test_preview_failure_is_throttled_and_does_not_block_manual_search():
+    _, references, panel = make_panel()
+    references.catalogue.cached_season.return_value = SEASON
+    references.catalogue.lookup = AsyncMock(side_effect=[
+        TimeoutError(), {"status": "ok", "matches": [{"entries": [LINEUP]}]},
+    ])
+
+    async def check():
+        await panel.refresh_previews()
+        await panel.refresh_previews()
+        assert references.catalogue.lookup.await_count == 1
+        assert not panel.state()["preview_lineups"]
+        assert (await panel.load_lineups("search", "金克丝"))["status"] == "ok"
+
+    asyncio.run(check())
+
+
+def test_recap_is_bounded_and_never_mixes_advice_with_picks_or_other_matches():
+    session, _, panel = make_panel()
+    for step in range(1, 8):
+        session.match.review.report(f"3-{step}", {"action": "保留金币", "spent": 0})
+    session.match.review.selected_augments("3-2", ["玩家选择"])
+    session.match.review.advice({"round": "3-2"}, {"priority": "augment_pick", "next": "教练建议"})
+    assert panel.state()["recap"] == []
+    asyncio.run(session.companion(action="reaction", outcome="match_win"))
+    state = panel.state()
+    assert len(state["recap"]) == 6 and not state["advice"]
+    first = state["recap"][0]
+    assert first["round"] == "3-2" and first["spent"] == 0
+    assert first["picked"] == ["玩家选择"] and first["advice"] == ["教练建议"]
+    session.require_match_confirmation()
+    assert not panel.state()["recap"] and panel.state()["match_outcome"] is None
+    asyncio.run(session.companion(action="new_match"))
+    assert not panel.state()["recap"] and panel.state()["match_outcome"] is None
 
 
 def test_guides_with_coordinates_get_a_board_and_unreadable_ones_do_not():
@@ -83,6 +154,84 @@ def test_progress_matches_names_and_requires_the_named_form():
     facts = {"board": ({"name": "薇恩", "form": "星守"},)}
     assert lineup_progress(LINEUP, facts)["have"] == ["星守 薇恩"]
     assert lineup_progress(LINEUP, {}) is None
+
+
+def test_target_progress_and_question_use_the_season_aliases():
+    session, references, panel = make_panel()
+    references.catalogue.cached_season.return_value = SEASON
+    lineup = {**LINEUP, "units": ["厄运小姐", "蕾欧娜", "凯尔", "崔斯特", "星守 薇恩"]}
+    panel.lineups = {"mode": "browse", "entries": [lineup]}
+    panel.pick_lineup("7")
+    session.match.update({
+        "board": ({"name": "女枪"}, {"name": "薇恩"}),
+        "bench": ({"name": "日女"},),
+        "units": ("天使",),
+        "pairs": ("卡牌",),
+    }, "player", time.monotonic())
+
+    assert panel.state()["target_lineup"]["progress"] == {
+        "have": ["厄运小姐", "蕾欧娜", "凯尔", "崔斯特"], "missing": ["星守 薇恩"],
+    }
+    assert panel.ask_about_lineup("7")["status"] == "ok"
+    question = session.host.push_message.call_args.kwargs["parts"][0]["text"]
+    assert "已有：厄运小姐、蕾欧娜、凯尔、崔斯特；还缺：星守 薇恩" in question
+    references.catalogue.cached_season.return_value = None
+    assert panel.state()["target_lineup"]["progress"]["have"] == []
+
+
+@pytest.mark.parametrize("action", ["start", "watch"])
+def test_lobby_selection_survives_start_but_not_an_explicit_new_match(action, monkeypatch):
+    session, _, panel = make_panel()
+    monkeypatch.setattr(session, "_capture_problem", lambda: "")
+    panel.lineups = {"mode": "browse", "entries": [LINEUP]}
+    assert panel.pick_lineup("7")["status"] == "ok"
+    before = session.match_generation
+    asyncio.run(session.companion(action=action, from_panel=True))
+    assert session.match_generation > before
+    assert panel.state()["target_lineup"]["lineup"] == LINEUP
+    asyncio.run(session.companion(action="new_match"))
+    assert panel.state()["target_lineup"] is None
+
+
+def test_existing_match_in_idle_mode_cannot_be_mistaken_for_a_lobby_plan():
+    session, _, panel = make_panel()
+    panel.lineups = {"mode": "browse", "entries": [LINEUP]}
+    session.match.update({"round": "4-2", "health": 13}, "player", time.monotonic())
+    panel.pick_lineup("7")
+    asyncio.run(session.companion(action="start"))
+    assert not panel.state()["target_lineup"] and not panel.state()["facts"]
+
+
+def test_new_facts_before_the_first_panel_refresh_cannot_restore_a_previous_target():
+    session, _, panel = make_panel()
+    panel.lineups = {"mode": "browse", "entries": [LINEUP]}
+    panel.pick_lineup("7")
+    asyncio.run(session.companion(action="new_match"))
+    session.match.update({"round": "1-2", "board": ({"name": "布隆"},)}, "player", time.monotonic())
+    assert panel.state()["target_lineup"] is None
+
+
+def test_resuming_without_recent_facts_keeps_the_target():
+    session, _, panel = make_panel()
+    panel.lineups = {"mode": "browse", "entries": [LINEUP]}
+    panel.pick_lineup("7")
+    session.require_match_confirmation()
+    assert panel.state()["target_lineup"] is None
+    asyncio.run(session.companion(action="resume_match"))
+    assert panel.state()["target_lineup"] == {"lineup": LINEUP, "progress": None}
+
+
+def test_old_fit_actions_cannot_reapply_or_ask_about_a_hidden_recommendation():
+    session, references, panel = make_panel()
+    references.catalogue.lookup = AsyncMock(return_value={"status": "ok", "options": [LINEUP]})
+    session.match.update({"board": ({"name": "金克丝"},)}, "player", time.monotonic())
+    assert asyncio.run(panel.load_lineups("fit"))["status"] == "ok"
+    assert panel.pick_lineup("7")["status"] == "ok"
+    asyncio.run(session.companion(action="new_match"))
+    assert panel.ask_about_lineup("7")["status"] == "not_found"
+    session.host.push_message.assert_not_called()
+    assert panel.pick_lineup("7")["status"] == "not_found"
+    assert panel.state()["target_lineup"] is None
 
 
 def test_lineup_search_pick_ask_and_new_match_clears_the_target():

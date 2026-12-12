@@ -1,12 +1,29 @@
 """Compare the augments offered in the current selection."""
 
 import re
+import unicodedata
 
 from .catalogue_entries import NameKey
 from .knowledge import AUGMENT_RARITY, Record, augment_name_key, canonical_name, clean, match_augments, normalize
 from .personas import DEFAULT_PERSONA, PERSONAS, Persona
 
 NEEDS = ("稳血", "前排", "输出", "装备", "经济", "升人口")
+RARITY_ALIASES = {
+    "银色": ("银", "白银", "银色", "silver"),
+    "金色": ("金", "黄金", "金色", "gold"),
+    "棱彩": ("彩", "彩色", "棱彩", "prismatic"),
+}
+RARITY_NAMES = {alias: tier for tier, aliases in RARITY_ALIASES.items() for alias in aliases}
+
+
+def clean_rarity(value: object) -> str | None:
+    """Match a whole tier name so that e.g. 金蛋 never becomes a gold offer."""
+    if not isinstance(value, str):
+        return None
+    name = unicodedata.normalize("NFKC", value).casefold().strip()
+    return RARITY_NAMES.get(name)
+
+
 OPTIONS_SCHEMA = {
     "type": "array",
     "maxItems": 3,
@@ -54,8 +71,8 @@ def clean_options(values: list) -> tuple[dict, ...]:
         if not normalize(name):
             continue
         option = {"name": name}
-        if raw.get("rarity") in AUGMENT_RARITY.values():
-            option["rarity"] = raw["rarity"]
+        if rarity := clean_rarity(raw.get("rarity")):
+            option["rarity"] = rarity
         if isinstance(raw.get("effect"), str) and (effect := clean(raw["effect"])[:550]):
             option["effect"] = effect
         options.append(option)

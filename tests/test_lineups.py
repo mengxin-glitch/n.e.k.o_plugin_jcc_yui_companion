@@ -6,7 +6,8 @@ import pytest
 from plugin.plugins.jcc_yui_companion.catalogue import Season
 from plugin.plugins.jcc_yui_companion.catalogue_entries import name_key_for
 from plugin.plugins.jcc_yui_companion.knowledge import OfficialKnowledge
-from plugin.plugins.jcc_yui_companion.lineups import fit_lineups, lineup_records
+from plugin.plugins.jcc_yui_companion.lineups import coach_lineups, fit_lineups, lineup_records
+from plugin.plugins.jcc_yui_companion.turn_advice import turn_advice
 
 
 def champion(name, species="-1"):
@@ -18,6 +19,38 @@ def guide(name, hero_id, item_ids):
         "line_name": name,
         "hero_location": [{"hero_id": hero_id, "equipment_id": item_ids, "is_carry_hero": True}],
     }}
+
+
+def test_coach_names_the_matched_route_and_retains_panel_images_outside_chat():
+    guide_data = {
+        "name": "【离子火花-金克丝】7离子火花2主唱", "lineup_id": "4996",
+        "board": [{"hero": "金克丝", "row": 3, "col": 0, "portrait_url": "image", "item_icons": ["icon"]}],
+        "fit": {
+            "carry": "金克丝", "carry_in_hand": True, "equipped_items": ["鬼索的狂暴之刃"],
+            "ready_items": ["无尽之刃"], "craftable_items": [{"recipe": ["弓", "拳套"], "item": "最后的轻语"}],
+            "unconfirmed_items": ["蓝霸符"],
+        },
+    }
+    original = {"status": "ok", "options": [guide_data]}
+    result = coach_lineups(original)
+    assert result["options"][0]["board"] == [{"hero": "金克丝", "row": 3, "col": 0}]
+    assert original["options"][0]["board"][0]["portrait_url"] == "image"
+    references = {"official_lineups": result, "chat_names": {
+        "鬼索的狂暴之刃": "羊刀", "无尽之刃": "无尽", "最后的轻语": "轻语",
+    }}
+    advice = turn_advice({"health": 52}, "lineup", references, [], False)
+    assert advice["lineup_id"] == "4996"
+    assert all(part in advice["next"] for part in ("离子火花", "已经穿了羊刀", "手里的无尽", "能合轻语"))
+    assert "蓝霸符" not in advice["next"]
+    assert turn_advice({"health": 12}, "lineup", references, [], False)["priority"] == "survive"
+
+
+def test_unconfirmed_carry_does_not_receive_unconditional_instructions():
+    guide_data = {"name": "真实伤害", "fit": {"carry": "阿卡丽", "carry_form": "真实伤害", "carry_in_hand": False}}
+    references = {"official_lineups": {"status": "ok", "stale": True, "options": [guide_data]}}
+    advice = turn_advice({}, "lineup", references, [], False)
+    assert "上次" in advice["next"] and "真实伤害 阿卡丽" in advice["question"]
+    assert "已经" not in advice["next"]
 
 
 def test_lineup_prefers_owned_carry_limits_results_and_spends_components_once():

@@ -34,7 +34,7 @@ from .reference_queries import ReferenceQueries
 from .tactics import LINEUP_MODES, SEARCH_CATEGORIES, TacticsPanel
 from .tool_registration import register_tools
 
-PANEL_ACTIONS = ("start", "look", "watch", "quiet", "stop", "new_match", "resume_match", "restore_mouse", "pass_mouse")
+PANEL_ACTIONS = ("start", "quiet", "stop", "new_match", "resume_match", "restore_mouse", "pass_mouse")
 
 
 @neko_plugin
@@ -48,6 +48,7 @@ class YuiJccCompanion(NekoPluginBase):
         self.observation = BoardObservation(self, self.session)
         self.game_input = GameInputMonitor(self.session, self.logger)
         self.dedicated_panel_available = False
+        self._preview_task: asyncio.Task | None = None
 
     @lifecycle(id="startup")
     async def startup(self, **_):
@@ -60,11 +61,17 @@ class YuiJccCompanion(NekoPluginBase):
 
     @lifecycle(id="shutdown")
     async def shutdown(self, **_):
+        tasks = [task for task in (getattr(self, "_preview_task", None), getattr(self, "_warmup", None))
+                 if isinstance(task, asyncio.Task)]
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
         self.session.game_chat.close(self.session.role)
         await self.game_input.stop()
         with self.session.lock:
-            self.session.set_mode("idle")
             self.session.reset_match()
+            self.session.set_mode("idle")
         return Ok({"status": "stopped"})
 
     @timer_interval(id="observe_board", seconds=2)
@@ -99,7 +106,7 @@ class YuiJccCompanion(NekoPluginBase):
 
     @ui.context(id="companion_state")
     async def companion_state(self):
-        status = await self.session.companion(action="status")
+        status = await self.session.companion(action="status", from_panel=True)
         status["dedicated_panel_available"] = self.dedicated_panel_available
         status["catalogue"] = self.references.catalogue.season_status()
         status["equipment_catalogue"] = self.references.catalogue.resource_status("equipurl")
@@ -107,8 +114,13 @@ class YuiJccCompanion(NekoPluginBase):
 
     @ui.context(id="tactics_state")
     async def tactics_state(self):
-        state = self.tactics.state()
         companion = await self.session.companion(action="status")
+        state = self.tactics.state()
+        if not (state.get("has_lineup_facts") or state.get("target_lineup") or state.get("match_outcome")
+                or state.get("match_needs_confirmation") or state.get("preview_lineups")):
+            task = getattr(self, "_preview_task", None)
+            if task is None or task.done():
+                self._preview_task = asyncio.create_task(self.tactics.refresh_previews())
         state["match_revision"] = companion.get("match_revision", 0)
         state["recent_events"] = companion.get("recent_events", [])
         state["match_fact_provenance"] = companion.get("match_fact_provenance", {})
@@ -322,6 +334,27 @@ class YuiJccCompanion(NekoPluginBase):
         """Forward the legacy unprefixed route to the canonical coach handler."""
         return Ok(await self.match_coach.coach(**request))
 
+    @ui.action(label=tr("panel.look", default="Look at the board"), refresh_context=True)
+    @plugin_entry(
+        id="companion_vision",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["look", "watch"]},
+                "token": {"type": "string", "maxLength": 32},
+            },
+            "required": ["action", "token"],
+            "additionalProperties": False,
+        },
+        persist=False,
+        timeout=5,
+    )
+    async def companion_vision(self, action: str, token: str, **_):
+        result = self.session.panel_vision(action, token)
+        if "mode" not in result and result.get("status") != "waiting_for_window":
+            return Err(SdkError(result["message"]))
+        return Ok(result)
+
     @ui.action(label=tr("panel.companionControl", default="Change companion mode"), refresh_context=True)
     @plugin_entry(
         id="companion_control",
@@ -339,8 +372,8 @@ class YuiJccCompanion(NekoPluginBase):
     async def companion_control(self, action: str, **_):
         if action not in PANEL_ACTIONS:
             return Err(SdkError("请在陪伴面板选择一个操作。"))
-        result = await self.session.companion(action=action, from_panel=True)
-        if "mode" not in result and result.get("status") != "waiting_for_window":
+        result = await self.session.companion(action=action)
+        if "mode" not in result:
             return Err(SdkError(result["message"]))
         return Ok(result)
 

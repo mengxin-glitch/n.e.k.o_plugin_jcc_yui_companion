@@ -7,7 +7,7 @@ import unicodedata
 
 from .augments import NEEDS as AUGMENT_NEEDS
 from .augments import OPTIONS_SCHEMA as AUGMENT_OPTIONS_SCHEMA
-from .augments import clean_options
+from .augments import clean_options, clean_rarity
 from .chase import SCHEMA as CHASE_SCHEMA
 from .chase import clean_chase
 from .equipment import REQUEST_SCHEMA as EQUIPMENT_REQUEST_SCHEMA
@@ -197,12 +197,18 @@ def round_key(value: str) -> tuple[int, int]:
     return int(stage), int(step)
 
 
+SPOKEN_DIGITS = str.maketrans("一二三四五六七八九两", "1234567892")
+ROUND_NUMBER = r"([1-9][0-9]?|[一二三四五六七八九两])"
+ROUND_PATTERN = re.compile(rf"\s*{ROUND_NUMBER}\s*[-–—杠]\s*{ROUND_NUMBER}\s*")
+
+
 def clean_round(value: object) -> str | None:
-    if isinstance(value, str):
-        match = re.fullmatch(r"\s*([1-9]\d?)\s*[-–—杠]\s*([1-9]\d?)\s*", unicodedata.normalize("NFKC", value))
-        if match:
-            return f"{match[1]}-{match[2]}"
-    return None
+    if not isinstance(value, str):
+        return None
+    match = ROUND_PATTERN.fullmatch(unicodedata.normalize("NFKC", value))
+    if not match:
+        return None
+    return f"{match[1]}-{match[2]}".translate(SPOKEN_DIGITS)
 
 
 def clean_member_updates(value: object, schema: dict, changes: tuple[str, ...]) -> tuple[dict, ...]:
@@ -276,8 +282,8 @@ def clean_snapshot(value: object) -> dict:
         cleaned["augment_options"] = clean_options(value["augment_options"])
     if value.get("augment_refreshed") is True:
         cleaned["augment_refreshed"] = True
-    if value.get("augment_offer_rarity") in AUGMENT_RARITY.values():
-        cleaned["augment_offer_rarity"] = value["augment_offer_rarity"]
+    if rarity := clean_rarity(value.get("augment_offer_rarity")):
+        cleaned["augment_offer_rarity"] = rarity
     if encounter := clean(value.get("opening_encounter"))[:60]:
         cleaned["opening_encounter"] = encounter
     if value.get("augment_need") in AUGMENT_NEEDS:

@@ -156,6 +156,51 @@ def test_installation_status_ignores_uninstaller_registry_entry(monkeypatch):
     }
 
 
+def test_installation_status_finds_board_after_an_old_launcher_entry(monkeypatch):
+    old_launcher = normalize_executable(r"D:\Old install\金铲铲之战PC版（BETA测试）.exe")
+    launcher = normalize_executable(r"E:\Program Files\jkchess\1.0.1.24\金铲铲之战PC版（BETA测试）.exe")
+    board = normalize_executable(r"E:\Program Files\jkchess\game\x64\package\jkchess_hd.exe")
+    existing = {old_launcher, launcher, board}
+    monkeypatch.setattr(game_process, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(game_process, "registry_jcc_paths", lambda: (old_launcher, launcher))
+    monkeypatch.setattr(game_process.os.path, "isfile", existing.__contains__)
+
+    assert game_process.jcc_installation_status() == {
+        "status": "board_available",
+        "launcher_path": launcher,
+        "board_path": board,
+    }
+
+
+@pytest.mark.parametrize("icon_value", ['"{}",0', '{},-3'])
+def test_registry_executable_accepts_display_icon_resource_index(icon_value):
+    launcher = r"E:\Program Files\jkchess\1.0.1.24\金铲铲之战PC版（BETA测试）.exe"
+
+    assert game_process._extract_executable(icon_value.format(launcher)) == normalize_executable(launcher)
+
+
+def test_configured_board_status_matches_the_process_filter(monkeypatch):
+    registry_board = normalize_executable(r"E:\Game\jkchess_hd.exe")
+    custom_board = normalize_executable(r"D:\Games\my-board.exe")
+    existing = {registry_board, custom_board}
+    monkeypatch.setattr(game_process, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(game_process, "registry_jcc_paths", lambda: (registry_board,))
+    monkeypatch.setattr(game_process.os.path, "isfile", existing.__contains__)
+    assert game_process.jcc_installation_status(custom_board)["board_path"] == custom_board
+    existing.remove(custom_board)
+    assert game_process.jcc_installation_status(custom_board)["status"] == "configured_missing"
+    assert game_process.jcc_installation_status()["board_path"] == registry_board
+
+
+def test_configured_launcher_survives_version_folder_change_with_a_shared_board(monkeypatch):
+    old_launcher = normalize_executable(r"D:\jkchess\1.0.1.23\金铲铲之战PC版.exe")
+    board = normalize_executable(r"D:\jkchess\Game\x64\package\jkchess_hd.exe")
+    monkeypatch.setattr(game_process, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(game_process, "registry_jcc_paths", lambda: ())
+    monkeypatch.setattr(game_process.os.path, "isfile", lambda path: path == board)
+    assert game_process.jcc_installation_status(old_launcher)["board_path"] == board
+
+
 def session_with_clock(monkeypatch, settings=None):
     clock = SimpleNamespace(now=0.0, game=None, certain=True)
     host = Mock()
@@ -207,6 +252,30 @@ def test_auto_mode_switches_between_games_and_names_the_game(monkeypatch):
     ]
 
 
+def test_jcc_reappearance_resets_exit_grace_with_another_game_open(monkeypatch):
+    clock, session = session_with_clock(monkeypatch)
+
+    async def poll(now, game):
+        clock.now, clock.game = now, game
+        return await session.game_chat.refresh(session.role)
+
+    async def check():
+        entered = await poll(0, "jcc")
+        assert entered.entered("jcc")
+        assert await poll(2, "lol") is None
+        assert await poll(4, "jcc") is None
+        assert await poll(6, "lol") is None
+        assert await poll(11, "lol") is None
+        assert session.game_chat.view()["detected_game"]["id"] == "jcc"
+        switched = await poll(12, "lol")
+        assert switched.left("jcc") and switched.entered("lol")
+
+    asyncio.run(check())
+    assert pushed(session, "jcc-game-chat-notice") == [
+        "已切到游戏聊天（金铲铲之战）。", "已切到游戏聊天（英雄联盟）。",
+    ]
+
+
 def test_notices_can_be_turned_off_and_common_games_ignored(monkeypatch):
     clock, session = session_with_clock(monkeypatch, {"game_chat_notice": False, "auto_detect_common_games": False})
     assert [game["id"] for game in session.game_chat.view()["games"]] == ["jcc"]
@@ -245,7 +314,8 @@ def test_player_can_name_the_game_for_manual_game_chat(monkeypatch):
 
 
 @pytest.mark.parametrize("preference", ["auto", "daily", "game"])
-def test_closing_jcc_pauses_watching_and_keeps_the_match(monkeypatch, preference):
+@pytest.mark.parametrize("fallback_game", [None, "lol"])
+def test_closing_jcc_pauses_watching_and_keeps_the_match(monkeypatch, preference, fallback_game):
     clock, session = session_with_clock(
         monkeypatch, {"game_chat_mode": preference, "game_chat_game": "金铲铲"},
     )
@@ -262,18 +332,21 @@ def test_closing_jcc_pauses_watching_and_keeps_the_match(monkeypatch, preference
         plugin.references.warm.assert_awaited_once()
         await session.companion(action="watch", from_panel=True)
         session.match.update({"round": "3-2", "gold": 30}, "player", clock.now)
-        clock.game, clock.now = None, 2
+        clock.game, clock.now = fallback_game, 2
         await YuiJccCompanion.detect_game_chat(plugin)
         assert session.mode == "watching"
-        clock.now = 9
+        assert session.game_chat.view()["detected_game"]["id"] == "jcc"
+        plugin.push_message.assert_not_called()
+        clock.now += game_chat.EXIT_GRACE_SECONDS
         await YuiJccCompanion.detect_game_chat(plugin)
 
     asyncio.run(check())
     assert session.mode == "quiet"
     assert session.match.view(clock.now)[0]["gold"] == 30
+    plugin.push_message.assert_called_once()
     notice = plugin.push_message.call_args.kwargs
     assert notice["ai_behavior"] == "blind" and "继续本局" in notice["parts"][0]["text"]
-    assert session.game_chat.view()["active"] is (preference == "game")
+    assert session.game_chat.view()["active"] is (preference == "game" or (preference == "auto" and bool(fallback_game)))
     # A quiet companion is left alone when the game closes.
     assert session.pause_for_game_exit() == ""
 
@@ -423,6 +496,38 @@ def test_failed_calls_are_recorded_and_raised():
         assert live.view(live.clock())["recent"][-1]["status"] == "error"
 
     asyncio.run(check())
+
+
+def test_running_tool_outlives_display_history_and_cancellation_releases_it():
+    clock = SimpleNamespace(now=0.0)
+    live = LiveDialogue(clock=lambda: clock.now)
+
+    async def check():
+        waiting = asyncio.Event()
+        slow = live.wrap("jcc_coach", waiting.wait)
+        fast = live.wrap("jcc_pool", AsyncMock(return_value={"status": "ok"}))
+        running = asyncio.create_task(slow())
+        await asyncio.sleep(0)
+        for _ in range(7):
+            await fast()
+        clock.now = 15.0
+        assert live.view(clock.now)["in_progress"] == 1
+        assert live.player_recently_spoke(clock.now)
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+        assert live.view(clock.now)["in_progress"] == 0
+        assert not live.player_recently_spoke(clock.now)
+
+    asyncio.run(check())
+
+
+def test_voice_tool_cancel_is_visible_in_recent_turns():
+    live = LiveDialogue()
+    tool = live.wrap("jcc_coach", AsyncMock(side_effect=asyncio.CancelledError))
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(tool())
+    assert live.view(live.clock())["recent"][-1]["status"] == "cancelled"
 
 
 def test_automatic_watch_comment_waits_while_the_player_is_talking(monkeypatch):

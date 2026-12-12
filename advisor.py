@@ -868,7 +868,7 @@ def emblems(ctx: Context, facts: dict, synergies: dict) -> dict:
     options = []
     for trait in synergies.get("traits", ()):
         missing = trait.get("missing")
-        if not missing or missing > 2 or trait["thresholds"] == [1]:
+        if not missing or missing > 2 or trait["thresholds"] == [1] or trait["count"] != trait["possible_count"]:
             continue
         trait_id = trait_ids.get(trait["name"])
         if trait_id not in emblem_items:
@@ -876,39 +876,55 @@ def emblems(ctx: Context, facts: dict, synergies: dict) -> dict:
         item_key, emblem = emblem_items[trait_id]
         row = ctx.data["equipurl"][item_key]
         recipe = equipment_recipe(row, ctx.data["equipurl"])
-        holders = []
+        emblem_key = ctx.name_key(emblem).removesuffix("纹章")
+        by_stars = trait["count_basis"] == "星级总和"
+        holders = {}
         for champion in mine:
             if trait_id in hero_trait_ids(ctx.roster[champion.hero_id], definitions):
+                continue
+            if any(ctx.name_key(name).removesuffix("纹章") == emblem_key for name in champion.worn):
                 continue
             used = occupied_slots(champion.worn, ctx.names, ctx.name_key)
             if used >= 3:
                 continue
-            holders.append({
+            # Multiple copies of the same champion can only contribute once to a trait.
+            gain = (champion.stars or 1) if by_stars else 1
+            if champion.name in holders and holders[champion.name]["gain"] >= gain:
+                continue
+            holders[champion.name] = {
                 "champion": champion.name, "role": champion.role,
-                "free_slots": 3 - used if champion.complete else None,
-            })
+                "free_slots": 3 - used if champion.complete else None, "gain": gain,
+            }
+        single = [holder for holder in holders.values() if holder["gain"] >= missing]
+        needed = 1 if single else missing
+        if len(holders) < needed:
+            continue
+        candidates = single or list(holders.values())
         # Emblems on the frontline keep the carry's slots for damage items.
-        holders.sort(key=lambda holder: (holder["role"] != FRONTLINE, -(holder["free_slots"] or 0)))
+        candidates.sort(key=lambda holder: (holder["role"] != FRONTLINE, -(holder["free_slots"] or 0)))
+        to_craft = max(0, needed - inventory[emblem])
         options.append({
             "trait": trait["name"], "emblem": emblem, "from_tier": trait["active_tier"], "to_tier": trait["next_tier"],
-            "emblems_needed": missing, "next_effect": trait.get("next_effect"),
-            "recipe": recipe, "ready": inventory[emblem] > 0,
-            "craftable_now": bool(recipe) and not (Counter(recipe) - components),
-            "holders": holders[:4], "is_target": normalize(trait["name"]) in targets,
+            "emblems_needed": needed, "next_effect": trait.get("next_effect"),
+            "recipe": recipe, "ready": to_craft == 0,
+            "craftable_now": bool(to_craft and recipe) and Counter(recipe * to_craft) <= components,
+            "holders": candidates[:4], "is_target": normalize(trait["name"]) in targets,
         })
     options.sort(key=lambda option: (
-        option["is_target"], option["ready"] or option["craftable_now"], -option["emblems_needed"], bool(option["holders"]),
+        option["is_target"], option["ready"] or option["craftable_now"], -option["emblems_needed"],
     ), reverse=True)
     result = {"status": "ok" if options else "not_found", "options": options[:6]}
     if options:
         first = options[0]
-        holder = f"，给{first['holders'][0]['champion']}戴" if first["holders"] else ""
-        how = "手里就有" if first["ready"] else "现在就能合" if first["craftable_now"] else "需要找配方"
+        wearers = first["holders"][:first["emblems_needed"]]
+        names = "、".join(holder["champion"] for holder in wearers)
+        how = "手里就有" if first["ready"] else "现在就能合齐" if first["craftable_now"] else "还要凑齐纹章"
+        check = "先确认装备格，" if any(holder["free_slots"] is None for holder in wearers) else ""
         result["next"] = (
-            f"补{first['emblems_needed']}个{first['emblem']}能把{first['trait']}开到 {first['to_tier']}（{how}）{holder}。"
+            f"{check}给{names}各戴一枚{first['emblem']}能把{first['trait']}开到 {first['to_tier']}（{how}）。"
         )
     else:
-        result["next"] = "当前没有差一两个纹章就能升档的羁绊。"
+        result["next"] = "按已确认的弈子和装备格，目前找不到用一两枚纹章升档的方案。"
     return result
 
 
@@ -1027,6 +1043,8 @@ def carousel(ctx: Context, facts: dict, request: dict, synergies: dict) -> dict:
     need_names = {need["need"] for need in needs["needs"]}
     mine, _ = ctx.profiles(facts)
     owned = {ctx.name_key(champion.name) for champion in mine}
+    fielded = {ctx.name_key(champion.name) for champion in mine if champion.location == "board"}
+    singles = Counter(ctx.name_key(champion.name) for champion in mine if champion.stars == 1)
     targets = {ctx.name_key(name) for name in facts.get("targets", ())}
     near_traits = {need["trait"] for need in needs["needs"] if need["need"] == "羁绊"}
     definitions = ctx.data["raceurl"] | ctx.data["joburl"]
@@ -1068,9 +1086,12 @@ def carousel(ctx: Context, facts: dict, request: dict, synergies: dict) -> dict:
                 reasons.append(f"{item.name}现成就能给场上弈子用")
         if name := slot.get("champion"):
             key = ctx.name_key(name)
-            if key in owned:
+            if singles[key] >= 2:
                 score += 3
-                reasons.append("已有同名弈子，能凑升星")
+                reasons.append("已有两张一星，能凑两星")
+            elif key in owned:
+                score += 1
+                reasons.append("已有同名弈子，可留作升星材料")
             if key in targets:
                 score += 3
                 reasons.append("是你在追的目标")
@@ -1080,7 +1101,8 @@ def carousel(ctx: Context, facts: dict, request: dict, synergies: dict) -> dict:
                 trait_names = {
                     clean(definitions[trait]["name"]) for trait in hero_trait_ids(ctx.roster[hero_id], definitions)
                 }
-                if trait_names & near_traits:
+                base_name, _ = champion_name_and_form(ctx.roster[hero_id]["name"])
+                if ctx.name_key(base_name) not in fielded and trait_names & near_traits:
                     score += 2
                     reasons.append(f"能把{sorted(trait_names & near_traits)[0]}开到下一档")
                 if "前排" in need_names and is_frontline(ctx, hero_id):

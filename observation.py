@@ -33,103 +33,116 @@ class BoardObservation:
         self.host = host
         self.session = session
 
-    def _send_cue(self, text: str, *, image: dict | None = None, automatic: bool = False) -> bool:
-        session = self.session
-        parts = [{"type": "text", "text": session.reply_guide(live=True) + text}]
+    def _send(self, role: str, text: str, coalesce_key: str, *, notice: bool = False, image: dict | None = None) -> bool:
+        # The host can call back into the session synchronously. Only pass snapshotted data here.
+        parts = [{"type": "text", "text": text}]
         if image is not None:
             parts.append(image)
-        result = self.host.push_message(
-            source=self.host.plugin_id,
-            target_lanlan=session.role,
-            visibility=[],
-            ai_behavior="respond",
-            parts=parts,
-            coalesce_key="jcc-watch" if automatic else "jcc-look",
-        )
-        return result.get("submitted") is True
-
-    def _send_notice(self, text: str, coalesce_key: str) -> bool:
-        session = self.session
         try:
             result = self.host.push_message(
                 source=self.host.plugin_id,
-                target_lanlan=session.role,
-                visibility=["chat", "hud"],
-                ai_behavior="blind",
-                parts=[{"type": "text", "text": text}],
+                target_lanlan=role,
+                visibility=["chat", "hud"] if notice else [],
+                ai_behavior="blind" if notice else "respond",
+                parts=parts,
                 coalesce_key=coalesce_key,
             )
             if result.get("submitted") is True:
                 return True
-            self.host.logger.warning("金铲铲状态提示未提交")
+            self.host.logger.warning(f"金铲铲消息未提交（{coalesce_key}）")
         except Exception as error:
-            self.host.logger.warning(f"金铲铲状态提示未提交（{type(error).__name__}）")
+            self.host.logger.warning(f"金铲铲消息未提交（{coalesce_key}，{type(error).__name__}）")
         return False
 
-    def _send_event_narration(self, decision: NarrationDecision) -> bool:
-        if not decision.events:
-            return False
+    def _narration_text(self, decision: NarrationDecision) -> str:
         summaries = "；".join(str(event.get("summary") or "") for event in decision.events)
         hint = atmosphere_hint(list(decision.events))
         direction = hint["instruction"] if hint else ""
         text = EVENT_NARRATION_GUIDE.format(summaries=summaries, direction=direction)
-        try:
-            result = self.host.push_message(
-                source=self.host.plugin_id,
-                target_lanlan=self.session.role,
-                visibility=[],
-                ai_behavior="respond",
-                parts=[{"type": "text", "text": self.session.reply_guide(live=True) + text}],
-                coalesce_key="jcc-event-narration",
-            )
-            return result.get("submitted") is True
-        except Exception as error:
-            self.host.logger.warning(f"金铲铲事件播报提交失败（{type(error).__name__}）")
-            return False
+        return self.session.reply_guide(live=True) + text
 
-    def _still_wanted(self, revision: int, request: LookRequest | None) -> bool:
+    def _watch_key(self) -> tuple[int, int]:
+        return self.session.match_generation, self.session.watch_revision
+
+    def _still_wanted(self, key: tuple[int, int], request: LookRequest | None) -> bool:
         session = self.session
         now = time.monotonic()
         session.expire_watch(now)
-        if revision != session.watch_revision or session.match_needs_confirmation or session.waiting_for_board:
+        if key != self._watch_key() or session.match_needs_confirmation or session.waiting_for_board:
+            return False
+        if session.pending_look is not request or session.path_error:
             return False
         if request is not None:
             return now < request.expires_at
-        return session.mode == "watching"
+        if session.mode != "watching":
+            return False
+        # A new player turn can start while the capture or image upload is in flight.
+        if session.live.player_recently_spoke(now):
+            self._postpone_automatic_watch(now)
+            return False
+        return True
+
+    def _postpone_automatic_watch(self, now: float) -> None:
+        self.session.live.note_deferred()
+        self.session.next_watch = now + AUTOMATIC_RETRY_SECONDS
+
+    def _deliver_notices(self) -> None:
+        session = self.session
+        with session.lock:
+            session.expire_watch(time.monotonic())
+            expired, key, role = session.watch_expired_notice, self._watch_key(), session.role
+        if expired and self._send(role, WATCH_EXPIRED_NOTICE, "jcc-watch-expired", notice=True):
+            with session.lock:
+                if key == self._watch_key():
+                    session.watch_expired_notice = False
+        with session.lock:
+            pid = session.input_game_pid
+            if (pid is None or pid in session.input_notice_pids or time.monotonic() < session.input_notice_retry_at
+                    or not session.input_enabled or session.waiting_for_board):
+                return
+            generation, role = session.match_generation, session.role
+        sent = self._send(role, MOUSE_NOTICE, "jcc-mouse-passthrough", notice=True)
+        with session.lock:
+            if generation != session.match_generation or pid != session.input_game_pid or not session.input_enabled:
+                return
+            if sent:
+                session.input_notice_pids.add(pid)
+            else:
+                session.input_notice_retry_at = time.monotonic() + AUTOMATIC_RETRY_SECONDS
 
     async def observe_board(self):
         session = self.session
-        now = time.monotonic()
         try:
-            await check_launch_invitation(self.host, session, now)
+            await check_launch_invitation(self.host, session, time.monotonic())
         except OSError as error:
             self.host.logger.warning(f"金铲铲窗口检查失败（{type(error).__name__}）")
-        now = time.monotonic()
         with session.lock:
-            session.expire_watch(now)
-            request = session.pending_look
-            if session.watch_expired_notice:
-                # Tell the player once; the panel keeps showing the reason until watch mode restarts.
-                if self._send_notice(WATCH_EXPIRED_NOTICE, "jcc-watch-expired"):
-                    session.watch_expired_notice = False
-            if (
-                session.input_game_pid is not None
-                and session.input_game_pid not in session.input_notice_pids
-                and now >= session.input_notice_retry_at
-                and session.input_enabled
-                and not session.waiting_for_board
-            ):
-                if self._send_notice(MOUSE_NOTICE, "jcc-mouse-passthrough"):
-                    session.input_notice_pids.add(session.input_game_pid)
-                else:
-                    session.input_notice_retry_at = now + AUTOMATIC_RETRY_SECONDS
-            if session.capturing or session.path_error or session.match_needs_confirmation:
+            if session.capturing:
                 return
+            session.capturing = True
+        try:
+            self._deliver_notices()
+            await self._observe_once()
+        finally:
+            with session.lock:
+                session.capturing = False
+
+    async def _observe_once(self):
+        session = self.session
+        with session.lock:
+            now = time.monotonic()
+            if session.path_error or session.match_needs_confirmation:
+                return
+            request, role, key = session.pending_look, session.role, self._watch_key()
             if request and request.expires_at <= now:
                 session.pending_look = None
                 session.look_result = request.status
-                self.host.logger.info("金铲铲看图请求到期")
-                self._send_notice(LOOK_FAILED + LOOK_TEXT[request.status], "jcc-look-failure")
+        if request and request.expires_at <= now:
+            self.host.logger.info("金铲铲看图请求到期")
+            self._send(role, LOOK_FAILED + LOOK_TEXT[request.status], "jcc-look-failure", notice=True)
+            return
+        with session.lock:
+            if key != self._watch_key() or session.pending_look is not request:
                 return
             if session.waiting_for_board:
                 return
@@ -141,33 +154,36 @@ class BoardObservation:
                 match_needs_confirmation=session.match_needs_confirmation,
                 match_generation=session.match_generation,
             )
-            if narration_decision.action == "ready":
-                if session.event_narration.settings.preview:
-                    session.event_narration.mark_previewed(narration_decision, now)
-                else:
-                    submitted = self._send_event_narration(narration_decision)
-                    submitted_at = time.monotonic()
-                    session.event_narration.mark_submitted(narration_decision, submitted, submitted_at)
-                    # Leave the existing screenshot interval intact and keep separate turns apart.
-                    session.next_watch = max(session.next_watch, submitted_at + AUTOMATIC_RETRY_SECONDS)
+            if narration_decision.action == "ready" and session.event_narration.settings.preview:
+                session.event_narration.mark_previewed(narration_decision, now)
+            narrating = session.event_narration.begin_submission(narration_decision)
+            if narrating:
+                text = self._narration_text(narration_decision)
+            elif request is None:
+                if session.mode != "watching" or now < session.next_watch:
                     return
-            if request is None and (session.mode != "watching" or now < session.next_watch):
-                return
-            if request is None and player_busy:
-                # Let Yui finish answering the player before an automatic comment starts a new turn.
-                session.live.note_deferred()
-                session.next_watch = now + AUTOMATIC_RETRY_SECONDS
-                return
-            revision = session.watch_revision
-            session.capturing = True
+                if player_busy:
+                    self._postpone_automatic_watch(now)
+                    return
+        if narrating:
+            submitted = self._send(role, text, "jcc-event-narration")
+            submitted_at = time.monotonic()
+            with session.lock:
+                session.event_narration.mark_submitted(narration_decision, submitted, submitted_at)
+                if key == self._watch_key() and session.mode == "watching":
+                    session.next_watch = max(session.next_watch, submitted_at + AUTOMATIC_RETRY_SECONDS)
+            return
+        await self._capture(key, request, role)
 
+    async def _capture(self, key: tuple[int, int], request: LookRequest | None, role: str):
+        session = self.session
         try:
             frame = await asyncio.to_thread(capture_game, session.game_executable)
             if frame is None:
                 return
             captured_at = time.monotonic()
             with session.lock:
-                if not self._still_wanted(revision, request):
+                if not self._still_wanted(key, request):
                     return
                 if session.match_board_pid not in (None, frame.window.process_id):
                     return
@@ -183,7 +199,7 @@ class BoardObservation:
             if not is_current_board_window(frame.window, session.game_executable):
                 return
             with session.lock:
-                if not self._still_wanted(revision, request):
+                if not self._still_wanted(key, request) or session.match_board_pid not in (None, frame.window.process_id):
                     return
                 observation = ScreenObservation(token_hex(6), captured_at, requested=request is not None)
                 prompt = OBSERVATION_GUIDE + f"本次观察编号是 {observation.token}。"
@@ -193,12 +209,14 @@ class BoardObservation:
                     prompt += f"玩家想确认的棋盘问题是「{request.question}」。请先回答这个问题。"
                 else:
                     prompt += "玩家请你看一下这轮，指出画面上最值得关注的一件事。"
-                try:
-                    accepted = self._send_cue(prompt, image=image, automatic=request is None)
-                except Exception as error:
-                    # A refused push is a delivery problem, not a failure to process the frame.
-                    self.host.logger.warning(f"金铲铲看图提交失败（{type(error).__name__}）")
-                    accepted = False
+                text = session.reply_guide(live=True) + prompt
+            accepted = self._send(role, text, "jcc-watch" if request is None else "jcc-look", image=image)
+            with session.lock:
+                session.expire_watch(time.monotonic())
+                if key != self._watch_key() or session.pending_look is not request:
+                    return
+                if request is None and session.mode != "watching":
+                    return
                 if accepted:
                     session.pending_look = None
                     session.last_frame = frame.fingerprint
@@ -213,11 +231,11 @@ class BoardObservation:
                     session.next_watch = time.monotonic() + AUTOMATIC_RETRY_SECONDS
         except MouseBusy:
             with session.lock:
-                if request and self._still_wanted(revision, request):
+                if request and self._still_wanted(key, request):
                     request.status = LookStatus.MOUSE_BUSY
         except CaptureUnavailable as error:
             with session.lock:
-                if self._still_wanted(revision, request):
+                if self._still_wanted(key, request):
                     if request:
                         request.status = error.status
                     else:
@@ -225,11 +243,8 @@ class BoardObservation:
         except Exception as error:
             self.host.logger.warning(f"金铲铲画面处理失败（{type(error).__name__}）")
             with session.lock:
-                if self._still_wanted(revision, request):
+                if self._still_wanted(key, request):
                     if request:
                         request.status = LookStatus.PROCESSING_ERROR
                     else:
                         session.next_watch = time.monotonic() + AUTOMATIC_RETRY_SECONDS
-        finally:
-            with session.lock:
-                session.capturing = False

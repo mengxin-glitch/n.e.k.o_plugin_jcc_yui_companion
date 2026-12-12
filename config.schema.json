@@ -94,7 +94,7 @@
               "title": "静音的事件",
               "items": {
                 "type": "string",
-                "enum": ["match_loss", "health_drop", "star_up", "level_up", "augment_picked", "item_changed", "round_changed", "health_recovered"]
+                "enum": ["match_win", "match_loss", "health_drop", "star_up", "level_up", "augment_picked", "item_changed", "round_changed", "health_recovered"]
               },
               "uniqueItems": true,
               "default": []

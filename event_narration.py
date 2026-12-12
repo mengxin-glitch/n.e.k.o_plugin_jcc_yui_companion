@@ -11,6 +11,7 @@ DEDUP_SECONDS = 30.0
 RETRY_SECONDS = 10.0
 NARRATION_SETTING = "companion.narration"
 NARRATION_EVENT_TYPES = (
+    "match_win",
     "match_loss",
     "health_drop",
     "star_up",
@@ -50,7 +51,7 @@ def narration_priority(event: dict) -> str:
 
     event_type = event.get("type")
     summary = str(event.get("summary") or "")
-    if event_type == "match_loss" or (event_type == "star_up" and "3 星" in summary):
+    if event_type in ("match_win", "match_loss") or (event_type == "star_up" and "3 星" in summary):
         return "critical"
     if event_type in NARRATION_EVENT_TYPES:
         return "critical" if event.get("priority") == "critical" else "normal"
@@ -102,6 +103,7 @@ class EventNarrationArbiter:
         self._token = 0
         self._deferred_for_batch = False
         self._last_decision: NarrationDecision | None = None
+        self._sending: NarrationDecision | None = None
         self._last_submitted_at: float | None = None
         self._last_submission: dict | None = None
         self._last_outcome: dict | None = None
@@ -112,6 +114,7 @@ class EventNarrationArbiter:
 
     def clear(self) -> None:
         self._clear_pending()
+        self._sending = None
         self._seen.clear()
         self._last_decision = None
         self._last_submitted_at = None
@@ -148,9 +151,19 @@ class EventNarrationArbiter:
         elif not self._has_priority("critical") and self._pending_since is not None:
             self._next_flush_at = self._pending_since + self.merge_seconds
 
+    def settle_match(self) -> None:
+        """Retire earlier tactical advice and invalidate replies still awaiting acknowledgement."""
+        self._clear_pending()
+        self._last_decision = None
+        self._sending = None
+        if self._last_outcome and self._last_outcome["status"] == "retry_wait":
+            self._last_outcome = None
+
     def offer(self, events: list[dict], now: float, match_generation: int) -> None:
         if not events:
             return
+        if self._sending and self._sending.match_generation != match_generation:
+            self.clear()
         if self._pending and self._pending_generation != match_generation:
             self._clear_pending()
         self._seen = {
@@ -197,6 +210,10 @@ class EventNarrationArbiter:
         match_needs_confirmation: bool,
         match_generation: int,
     ) -> NarrationDecision:
+        if self._sending:
+            if self._sending.match_generation == match_generation:
+                return self._decision("blocked", None, (), "submitting", now, match_generation)
+            self.clear()
         if self._pending and self._pending_generation != match_generation:
             self._clear_pending()
             return self._decision("blocked", None, (), "match_generation_changed", now, match_generation)
@@ -217,9 +234,18 @@ class EventNarrationArbiter:
             return self._decision("ready", self._priority(), tuple(self._pending), "flush_due", now, match_generation)
         return self._decision("deferred", self._priority(), tuple(self._pending), "merge_window", now, match_generation)
 
+    def begin_submission(self, decision: NarrationDecision) -> bool:
+        """Detach this batch so events arriving during the host call stay pending."""
+        if self._sending or decision.action != "ready" or decision is not self._last_decision:
+            return False
+        self._sending = decision
+        self._clear_pending()
+        return True
+
     def mark_submitted(self, decision: NarrationDecision, submitted: bool, now: float) -> None:
-        if decision.action != "ready" or decision is not self._last_decision:
+        if decision is not self._sending and not self.begin_submission(decision):
             return
+        self._sending = None
         self._last_submission = {
             "token": decision.token,
             "submitted": submitted,
@@ -227,12 +253,20 @@ class EventNarrationArbiter:
             "priority": decision.priority,
             "at": now,
         }
-        self._record_outcome(decision, "submitted" if submitted else "retry_wait", now)
         if submitted:
+            self._record_outcome(decision, "submitted", now)
             self._last_submitted_at = now
-            self._clear_pending()
             return
         self._submission_failures += 1
+        retry = [event for event in decision.events if event["type"] not in self.settings.muted_events]
+        if not retry:
+            self._last_decision = None
+            return
+        self._record_outcome(decision, "retry_wait", now)
+        self._pending = coalesce_event_cues([*retry, *self._pending])
+        self._pending_generation = decision.match_generation
+        self._pending_since = decision.decided_at
+        self._next_flush_at = now
         self._retry_at = now + self.retry_seconds
         self._deferred_for_batch = False
 
@@ -245,11 +279,22 @@ class EventNarrationArbiter:
     def _record_outcome(self, decision: NarrationDecision, status: str, now: float) -> None:
         self._last_outcome = {
             "status": status,
+            "types": [event["type"] for event in decision.events],
             "count": len(decision.events),
             "at": now,
             "summaries": [event["summary"] for event in decision.events],
         }
         self._last_decision = None
+
+    def delivery_status(self, event_type: str) -> str | None:
+        """Report only the batch containing this event, never another event's receipt."""
+        if self._sending and any(event["type"] == event_type for event in self._sending.events):
+            return "pending"
+        if any(event["type"] == event_type for event in self._pending):
+            return "retry_wait" if self._retry_at is not None else "pending"
+        if self._last_outcome and event_type in self._last_outcome["types"]:
+            return self._last_outcome["status"]
+        return None
 
     def view(self, now: float | None = None) -> dict:
         next_flush_at = self._retry_at if self._retry_at is not None else self._next_flush_at

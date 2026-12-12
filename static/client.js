@@ -1,7 +1,7 @@
 import { startupMessages } from "./startup-locales.js";
 
 const companionActions = new Set([
-  "companion_control", "set_launch_invitation", "set_companion_persona",
+  "companion_control", "companion_vision", "set_launch_invitation", "set_companion_persona",
   "set_game_chat_mode", "answer_launch_invitation", "set_event_narration",
 ]);
 
@@ -49,6 +49,7 @@ export function createDesktopClient({
   let disposed = false;
   let endpointChecked = false;
   let refreshing = null;
+  let actionRevision = 0;
   let csrfPromise = null;
 
   async function request(path, options = {}) {
@@ -137,9 +138,20 @@ export function createDesktopClient({
             throw new Error(translate("panel.startPlugin"));
           }
         }
-        const [main, tactics] = await Promise.all(["main", "tactics"].map(id =>
-          request(`hosted-ui/context?id=${id}&locale=${encodeURIComponent(locale)}`),
-        ));
+        // An action can finish while the polling request is still reading the old state.
+        // All waiting callers share the replacement read, including the action button.
+        let main, tactics;
+        let revision;
+        do {
+          revision = actionRevision;
+          try {
+            [main, tactics] = await Promise.all(["main", "tactics"].map(id =>
+              request(`hosted-ui/context?id=${id}&locale=${encodeURIComponent(locale)}`),
+            ));
+          } catch (problem) {
+            if (disposed || revision === actionRevision) throw problem;
+          }
+        } while (!disposed && revision !== actionRevision);
         if (disposed) return;
         if (!Array.isArray(main.actions) || !main.actions.length || !Array.isArray(tactics.actions) || !tactics.actions.length) {
           throw new Error(translate("panel.startPlugin"));
@@ -186,12 +198,14 @@ export function createDesktopClient({
     }
     async function send() {
       const token = await csrfToken();
-      return request(`hosted-ui/action/${encodeURIComponent(actionId)}`, {
+      const response = await request(`hosted-ui/action/${encodeURIComponent(actionId)}`, {
         ...options,
         method: "POST",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": token },
         body: JSON.stringify({ kind: "panel", surface_id: surfaceId, locale, args }),
       });
+      actionRevision++;
+      return response;
     }
     try {
       return (await send()).result;

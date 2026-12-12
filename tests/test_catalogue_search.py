@@ -118,6 +118,7 @@ def test_refresh_catalogue_reports_stale_when_tables_are_missing():
 
     async def check():
         result = await panel.refresh_catalogue()
+        assert {"missionurl", "lineup"} <= set(references.catalogue.tables.await_args.args[0])
         assert result == {"status": "stale", "version": "1.0", "checked_at": "2026-12-09T20:00+08:00"}
         assert panel.state()["catalogue_refresh"] == result
         assert await panel.refresh_catalogue() == {"status": "too_soon"}

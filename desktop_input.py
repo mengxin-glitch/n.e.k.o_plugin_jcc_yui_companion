@@ -225,6 +225,9 @@ class GameMousePassthrough:
                 needs_topmost = saved & WS_EX_TOPMOST and not style & WS_EX_TOPMOST and self.desktop.is_chat(window)
                 if not needs_topmost or self.desktop.restore_chat(window):
                     self.desktop.forget_style(window)
+                elif self.desktop.saved_style(window):
+                    # A live window can reject SetWindowPos without setting a Win32 error.
+                    raise OSError("Failed to restore chat window position")
         self.overlays.discard(window)
 
     def recover(self):

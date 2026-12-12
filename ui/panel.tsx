@@ -42,6 +42,11 @@ type ChatMode = typeof chatModes[number]
 type CatalogueIssue = { resource: string; status: "stale" | "unavailable"; checked_at?: string }
 type DisplayMode = "normal" | "focus" | "fullscreen"
 type CompanionState = {
+  live?: {
+    in_progress: number
+    last_tool_call_seconds_ago: number | null
+    recent: { tool: string; status: string; seconds: number | null }[]
+  }
   dedicated_panel_available?: boolean
   mode?: "idle" | "quiet" | "watching"
   look_pending?: boolean
@@ -49,6 +54,7 @@ type CompanionState = {
   look_failed?: boolean
   look_feedback?: string
   vision_acknowledged?: boolean
+  vision_tokens?: { look: string; watch: string }
   match_needs_confirmation?: boolean
   match_confirmation_round?: string | null
   waiting_for_board?: boolean
@@ -59,12 +65,10 @@ type CompanionState = {
   invite_on_launch?: boolean
   launch_invitation?: string
   game_detected?: boolean
-  game_chat?: { preference: ChatMode; active: boolean; detection_available: boolean }
+  game_chat?: { preference: ChatMode; active: boolean; detection_available: boolean; game?: { name: string } | null }
   board_window_available?: boolean
   game_installation?: {
-    status: "board_available" | "launcher_only" | "not_found" | "unsupported"
-    launcher_path?: string
-    board_path?: string
+    status: "board_available" | "launcher_only" | "not_found" | "configured_missing" | "unsupported"
   }
   match_facts?: { round?: string; health?: number; gold?: number; level?: number }
   match_fact_provenance?: Partial<Record<"round" | "health" | "gold" | "level", FactProvenance>>
@@ -84,6 +88,7 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
   const [error, setError] = useState("")
   const [displayMode, setDisplayMode] = useState<DisplayMode>("normal")
   const control = actions.find((action) => action.id === "companion_control")
+  const vision = actions.find((action) => action.id === "companion_vision")
   const invitation = actions.find((action) => action.id === "set_launch_invitation")
   const answerInvitation = actions.find((action) => action.id === "answer_launch_invitation")
   const changePersona = actions.find((action) => action.id === "set_companion_persona")
@@ -100,7 +105,7 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
   const matchNeedsConfirmation = state?.match_needs_confirmation === true
   const inviteToken = mode === "idle" && !matchNeedsConfirmation && answerInvitation ? state?.launch_invitation : undefined
   const canStartWatching = !matchNeedsConfirmation && (mode === "idle" || mode === "quiet")
-  const watchAction = inviteToken ? answerInvitation : canStartWatching ? control : undefined
+  const watchAction = inviteToken ? answerInvitation : canStartWatching && state?.vision_tokens?.watch ? vision : undefined
   const facts = state?.match_facts ?? {}
   const statusTone = mode === "watching" ? "success" : mode === "quiet" ? "info" : "default"
   const gameWindowStatus = state?.board_window_available
@@ -109,10 +114,10 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
       ? "panel.launcherDetected"
       : "panel.gameNotDetected"
   const gameWindowTone = state?.board_window_available ? "success" : state?.game_detected ? "info" : "default"
-  const installation = state?.game_installation
+  const installation = state?.board_window_available ? undefined : state?.game_installation
   const installationTone = installation?.status === "board_available"
     ? "success"
-    : installation?.status === "launcher_only" ? "warning" : "default"
+    : installation?.status === "launcher_only" || installation?.status === "configured_missing" ? "warning" : "default"
   const dedicatedUrl = !props.desktop && state?.dedicated_panel_available && props.host?.origin
     ? new URL(`/plugin/${encodeURIComponent(props.plugin.id)}/ui/`, props.host.origin)
     : undefined
@@ -134,7 +139,9 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
     if (state.look_failed) statusMessage = t("look.failed", { message: statusMessage })
   } else if (state?.look_pending || state?.look_feedback) {
     statusMessage = state.look_feedback ?? t("panel.waitingForBoard")
-  } else if (mode === "idle" && state?.invite_on_launch) {
+  } else if (installation?.status === "configured_missing") {
+    statusMessage = t("panel.installationHint.configured_missing")
+  } else if (mode === "idle" && state?.invite_on_launch && !state.board_window_available) {
     statusMessage = installation?.status === "launcher_only"
       ? t("panel.installationHint.launcher_only")
       : t(state.game_detected ? "panel.waitingForBoardWindow" : "panel.waitingForGameWindow")
@@ -222,6 +229,7 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
                 {gameChat && (
                   <StatusBadge tone={gameChat.active ? "info" : "default"}>
                     {t(gameChat.active ? "gameChat.activeGame" : "gameChat.activeDaily")}
+                    {gameChat.active && gameChat.game?.name && ` · ${gameChat.game.name}`}
                   </StatusBadge>
                 )}
                 <StatusBadge tone={gameWindowTone}>
@@ -240,16 +248,16 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
                 {!props.desktop && <Button tone={displayMode !== "normal" ? "success" : "default"} onClick={toggleFocusMode}>
                   {t(displayMode === "normal" ? "panel.openFocus" : "panel.exitFocus")}
                 </Button>}
-                <RefreshButton label={t("panel.refresh")} onRefresh={clearError} onError={showError} />
+                {!props.desktop && <RefreshButton label={t("panel.refresh")} onRefresh={clearError} onError={showError} />}
               </Inline>
             </Inline>
 
             <Heading>{t("panel.companionTitle")}</Heading>
             {!props.desktop && control && !dedicatedUrl && <Text>{t("panel.dedicatedUnavailable")}</Text>}
-            <Text>{statusMessage}</Text>
-
-            {matchNeedsConfirmation && (
+            {matchNeedsConfirmation ? (
               <Alert tone="warning" message={statusMessage} />
+            ) : (
+              <Text>{statusMessage}</Text>
             )}
             {state?.watch_expired && mode === "quiet" && (
               <Alert tone="info" message={t("panel.watchExpired")} />
@@ -265,7 +273,8 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
               {watchAction && (
                 <ActionButton
                   action={watchAction}
-                  values={inviteToken ? { token: inviteToken, decision: "watch" } : { action: "watch" }}
+                  values={inviteToken ? { token: inviteToken, decision: "watch" } : { action: "watch", token: state?.vision_tokens?.watch }}
+                  confirm={t("panel.watchConfirm")}
                   tone="primary"
                   onResult={clearError}
                   onError={showError}
@@ -300,9 +309,18 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
               )}
               {control && active && !matchNeedsConfirmation && (
                 <>
-                  <ActionButton action={control} values={{ action: "look" }} tone="primary" onResult={clearError} onError={showError}>
-                    {t("panel.look")}
-                  </ActionButton>
+                  {vision && state?.vision_tokens?.look && (
+                    <ActionButton
+                      action={vision}
+                      values={{ action: "look", token: state.vision_tokens.look }}
+                      confirm={mode === "watching" ? undefined : t("desktop.lookConfirm")}
+                      tone="primary"
+                      onResult={clearError}
+                      onError={showError}
+                    >
+                      {t("panel.look")}
+                    </ActionButton>
+                  )}
                   {mode === "watching" && (
                     <ActionButton action={control} values={{ action: "quiet" }} onResult={clearError} onError={showError}>
                       {t("panel.pauseWatching")}
@@ -387,7 +405,28 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
           </Card>
         )}
 
-        <Columns cols={4} minWidth={120}>
+        {state?.live && (
+          <details className="jcc-call-history">
+            <summary>
+              {t("panel.toolActivity")} · {state.live.in_progress
+                ? t("panel.toolRunning", { count: state.live.in_progress })
+                : state.live.last_tool_call_seconds_ago == null
+                  ? t("panel.toolIdle")
+                  : t("panel.toolLast", { age: state.live.last_tool_call_seconds_ago })}
+            </summary>
+            <Stack gap={6}>
+              {state.live.recent.slice().reverse().map((turn, index) => (
+                <Inline key={`${turn.tool}-${index}`} gap={8} align="center" wrap>
+                  <strong>{t(`panel.tool.${turn.tool}`, { defaultValue: turn.tool })}</strong>
+                  <Text>{turn.status}</Text>
+                  {turn.seconds != null && <Text>{t("panel.toolDuration", { seconds: turn.seconds })}</Text>}
+                </Inline>
+              ))}
+              <Text>{t("panel.toolBoundary")}</Text>
+            </Stack>
+          </details>
+        )}
+        {Object.keys(facts).length > 0 && <Columns cols={4} minWidth={120}>
           {(["round", "health", "gold", "level"] as const).map((key) => (
             <StatCard
               key={key}
@@ -395,7 +434,7 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
               value={facts[key] ?? "—"}
             />
           ))}
-        </Columns>
+        </Columns>}
         {latestFact && (
           <Text>
             {t("panel.factSource", {

@@ -88,11 +88,16 @@ const chatModes = ["auto", "game", "daily"]
 
 
 
+
+
+
+
  function Panel(props) {
   const { state, actions, t } = props
   const [error, setError] = _pluginui.useState.call(void 0, "")
   const [displayMode, setDisplayMode] = _pluginui.useState("normal")
   const control = actions.find((action) => action.id === "companion_control")
+  const vision = actions.find((action) => action.id === "companion_vision")
   const invitation = actions.find((action) => action.id === "set_launch_invitation")
   const answerInvitation = actions.find((action) => action.id === "answer_launch_invitation")
   const changePersona = actions.find((action) => action.id === "set_companion_persona")
@@ -109,56 +114,58 @@ const chatModes = ["auto", "game", "daily"]
   const matchNeedsConfirmation = _optionalChain([state, 'optionalAccess', _8 => _8.match_needs_confirmation]) === true
   const inviteToken = mode === "idle" && !matchNeedsConfirmation && answerInvitation ? _optionalChain([state, 'optionalAccess', _9 => _9.launch_invitation]) : undefined
   const canStartWatching = !matchNeedsConfirmation && (mode === "idle" || mode === "quiet")
-  const watchAction = inviteToken ? answerInvitation : canStartWatching ? control : undefined
-  const facts = _nullishCoalesce(_optionalChain([state, 'optionalAccess', _10 => _10.match_facts]), () => ( {}))
+  const watchAction = inviteToken ? answerInvitation : canStartWatching && _optionalChain([state, 'optionalAccess', _10 => _10.vision_tokens, 'optionalAccess', _11 => _11.watch]) ? vision : undefined
+  const facts = _nullishCoalesce(_optionalChain([state, 'optionalAccess', _12 => _12.match_facts]), () => ( {}))
   const statusTone = mode === "watching" ? "success" : mode === "quiet" ? "info" : "default"
-  const gameWindowStatus = _optionalChain([state, 'optionalAccess', _11 => _11.board_window_available])
+  const gameWindowStatus = _optionalChain([state, 'optionalAccess', _13 => _13.board_window_available])
     ? "panel.boardDetected"
-    : _optionalChain([state, 'optionalAccess', _12 => _12.game_detected])
+    : _optionalChain([state, 'optionalAccess', _14 => _14.game_detected])
       ? "panel.launcherDetected"
       : "panel.gameNotDetected"
-  const gameWindowTone = _optionalChain([state, 'optionalAccess', _13 => _13.board_window_available]) ? "success" : _optionalChain([state, 'optionalAccess', _14 => _14.game_detected]) ? "info" : "default"
-  const installation = _optionalChain([state, 'optionalAccess', _15 => _15.game_installation])
-  const installationTone = _optionalChain([installation, 'optionalAccess', _16 => _16.status]) === "board_available"
+  const gameWindowTone = _optionalChain([state, 'optionalAccess', _15 => _15.board_window_available]) ? "success" : _optionalChain([state, 'optionalAccess', _16 => _16.game_detected]) ? "info" : "default"
+  const installation = _optionalChain([state, 'optionalAccess', _17 => _17.board_window_available]) ? undefined : _optionalChain([state, 'optionalAccess', _18 => _18.game_installation])
+  const installationTone = _optionalChain([installation, 'optionalAccess', _19 => _19.status]) === "board_available"
     ? "success"
-    : _optionalChain([installation, 'optionalAccess', _17 => _17.status]) === "launcher_only" ? "warning" : "default"
-  const dedicatedUrl = !props.desktop && _optionalChain([state, 'optionalAccess', _18 => _18.dedicated_panel_available]) && _optionalChain([props, 'access', _19 => _19.host, 'optionalAccess', _20 => _20.origin])
+    : _optionalChain([installation, 'optionalAccess', _20 => _20.status]) === "launcher_only" || _optionalChain([installation, 'optionalAccess', _21 => _21.status]) === "configured_missing" ? "warning" : "default"
+  const dedicatedUrl = !props.desktop && _optionalChain([state, 'optionalAccess', _22 => _22.dedicated_panel_available]) && _optionalChain([props, 'access', _23 => _23.host, 'optionalAccess', _24 => _24.origin])
     ? new URL(`/plugin/${encodeURIComponent(props.plugin.id)}/ui/`, props.host.origin)
     : undefined
-  _optionalChain([dedicatedUrl, 'optionalAccess', _21 => _21.searchParams, 'access', _22 => _22.set, 'call', _23 => _23("locale", props.locale)])
+  _optionalChain([dedicatedUrl, 'optionalAccess', _25 => _25.searchParams, 'access', _26 => _26.set, 'call', _27 => _27("locale", props.locale)])
 
   let statusMessage = mode ? t(`mode.${mode}.hint`) : t("panel.startPlugin")
   if (matchNeedsConfirmation) {
-    statusMessage = _optionalChain([state, 'optionalAccess', _24 => _24.match_confirmation_round])
+    statusMessage = _optionalChain([state, 'optionalAccess', _28 => _28.match_confirmation_round])
       ? t("panel.confirmEarlierRound", { round: state.match_confirmation_round })
       : t("panel.confirmMatch")
   } else if (inviteToken) {
     statusMessage = t("panel.invite")
-  } else if (_optionalChain([state, 'optionalAccess', _25 => _25.waiting_for_board])) {
+  } else if (_optionalChain([state, 'optionalAccess', _29 => _29.waiting_for_board])) {
     statusMessage = t("panel.waitingForBoard")
-  } else if (_optionalChain([state, 'optionalAccess', _26 => _26.look_status])) {
+  } else if (_optionalChain([state, 'optionalAccess', _30 => _30.look_status])) {
     statusMessage = t(`look.${state.look_status}`, {
       role: _nullishCoalesce(state.role, () => ( "Yui")), defaultValue: t("panel.waitingForBoard"),
     })
     if (state.look_failed) statusMessage = t("look.failed", { message: statusMessage })
-  } else if (_optionalChain([state, 'optionalAccess', _27 => _27.look_pending]) || _optionalChain([state, 'optionalAccess', _28 => _28.look_feedback])) {
+  } else if (_optionalChain([state, 'optionalAccess', _31 => _31.look_pending]) || _optionalChain([state, 'optionalAccess', _32 => _32.look_feedback])) {
     statusMessage = _nullishCoalesce(state.look_feedback, () => ( t("panel.waitingForBoard")))
-  } else if (mode === "idle" && _optionalChain([state, 'optionalAccess', _29 => _29.invite_on_launch])) {
-    statusMessage = _optionalChain([installation, 'optionalAccess', _30 => _30.status]) === "launcher_only"
+  } else if (_optionalChain([installation, 'optionalAccess', _33 => _33.status]) === "configured_missing") {
+    statusMessage = t("panel.installationHint.configured_missing")
+  } else if (mode === "idle" && _optionalChain([state, 'optionalAccess', _34 => _34.invite_on_launch]) && !state.board_window_available) {
+    statusMessage = _optionalChain([installation, 'optionalAccess', _35 => _35.status]) === "launcher_only"
       ? t("panel.installationHint.launcher_only")
       : t(state.game_detected ? "panel.waitingForBoardWindow" : "panel.waitingForGameWindow")
   }
 
   const monitorStatus = mode !== undefined && (
-    mode !== "idle" || _optionalChain([state, 'optionalAccess', _31 => _31.invite_on_launch]) === true || _optionalChain([state, 'optionalAccess', _32 => _32.look_pending]) === true
-    || Boolean(_optionalChain([state, 'optionalAccess', _33 => _33.look_status])) || _optionalChain([equipment, 'optionalAccess', _34 => _34.status]) === "checking" || matchNeedsConfirmation
-    || _optionalChain([gameChat, 'optionalAccess', _35 => _35.preference]) === "auto"
+    mode !== "idle" || _optionalChain([state, 'optionalAccess', _36 => _36.invite_on_launch]) === true || _optionalChain([state, 'optionalAccess', _37 => _37.look_pending]) === true
+    || Boolean(_optionalChain([state, 'optionalAccess', _38 => _38.look_status])) || _optionalChain([equipment, 'optionalAccess', _39 => _39.status]) === "checking" || matchNeedsConfirmation
+    || _optionalChain([gameChat, 'optionalAccess', _40 => _40.preference]) === "auto"
   )
   const showError = (problem) => setError(problem.message || t("panel.actionFailed"))
   const clearError = () => setError("")
   const personaLabel = (persona) => t(`persona.${persona.id}.label`, { defaultValue: persona.label })
   const sourceLabel = (source) => t(`panel.source.${source}`, { defaultValue: source })
-  const latestFact = Object.values(_nullishCoalesce(_optionalChain([state, 'optionalAccess', _36 => _36.match_fact_provenance]), () => ( {})))
+  const latestFact = Object.values(_nullishCoalesce(_optionalChain([state, 'optionalAccess', _41 => _41.match_fact_provenance]), () => ( {})))
     .sort((left, right) => left.age_seconds - right.age_seconds)[0]
   // Show check times in the plugin language rather than the browser default.
   const formatTime = (value) => {
@@ -231,6 +238,7 @@ const chatModes = ["auto", "game", "daily"]
                 , gameChat && (
                   h(_pluginui.StatusBadge, { tone: gameChat.active ? "info" : "default",}
                     , t(gameChat.active ? "gameChat.activeGame" : "gameChat.activeDaily")
+                    , gameChat.active && _optionalChain([gameChat, 'access', _42 => _42.game, 'optionalAccess', _43 => _43.name]) && ` · ${gameChat.game.name}`
                   )
                 )
                 , h(_pluginui.StatusBadge, { tone: gameWindowTone,}
@@ -241,32 +249,32 @@ const chatModes = ["auto", "game", "daily"]
                     , t(`panel.installation.${installation.status}`)
                   )
                 )
-                , _optionalChain([state, 'optionalAccess', _37 => _37.mouse_passthrough]) && h(_pluginui.StatusBadge, { tone: "success",}, t("panel.mouseReady"))
-                , _optionalChain([state, 'optionalAccess', _38 => _38.role]) && h(_pluginui.Text, null, t("panel.role", { role: state.role }))
+                , _optionalChain([state, 'optionalAccess', _44 => _44.mouse_passthrough]) && h(_pluginui.StatusBadge, { tone: "success",}, t("panel.mouseReady"))
+                , _optionalChain([state, 'optionalAccess', _45 => _45.role]) && h(_pluginui.Text, null, t("panel.role", { role: state.role }))
               )
               , h(_pluginui.Inline, { gap: 8, wrap: true,}
                 , dedicatedUrl && h(_pluginui.FileDownload, { href: dedicatedUrl.href, label: t("panel.openTacticsBrowser"), tone: "default",} )
                 , !props.desktop && h(_pluginui.Button, { tone: displayMode !== "normal" ? "success" : "default", onClick: toggleFocusMode,}
                   , t(displayMode === "normal" ? "panel.openFocus" : "panel.exitFocus")
                 )
-                , h(_pluginui.RefreshButton, { label: t("panel.refresh"), onRefresh: clearError, onError: showError,} )
+                , !props.desktop && h(_pluginui.RefreshButton, { label: t("panel.refresh"), onRefresh: clearError, onError: showError,} )
               )
             )
 
             , h(_pluginui.Heading, null, t("panel.companionTitle"))
             , !props.desktop && control && !dedicatedUrl && h(_pluginui.Text, null, t("panel.dedicatedUnavailable"))
-            , h(_pluginui.Text, null, statusMessage)
-
-            , matchNeedsConfirmation && (
+            , matchNeedsConfirmation ? (
               h(_pluginui.Alert, { tone: "warning", message: statusMessage,} )
+            ) : (
+              h(_pluginui.Text, null, statusMessage)
             )
-            , _optionalChain([state, 'optionalAccess', _39 => _39.watch_expired]) && mode === "quiet" && (
+            , _optionalChain([state, 'optionalAccess', _46 => _46.watch_expired]) && mode === "quiet" && (
               h(_pluginui.Alert, { tone: "info", message: t("panel.watchExpired"),} )
             )
-            , _optionalChain([state, 'optionalAccess', _40 => _40.mouse_passthrough_issue]) && (
+            , _optionalChain([state, 'optionalAccess', _47 => _47.mouse_passthrough_issue]) && (
               h(_pluginui.Alert, { tone: "warning", message: t(`mouse.${state.mouse_passthrough_issue}`),} )
             )
-            , (watchAction || active) && !_optionalChain([state, 'optionalAccess', _41 => _41.vision_acknowledged]) && (
+            , (watchAction || active) && !_optionalChain([state, 'optionalAccess', _48 => _48.vision_acknowledged]) && (
               h(_pluginui.Alert, { tone: "info", message: t("panel.visionNotice"),} )
             )
 
@@ -274,7 +282,8 @@ const chatModes = ["auto", "game", "daily"]
               , watchAction && (
                 h(_pluginui.ActionButton, {
                   action: watchAction,
-                  values: inviteToken ? { token: inviteToken, decision: "watch" } : { action: "watch" },
+                  values: inviteToken ? { token: inviteToken, decision: "watch" } : { action: "watch", token: _optionalChain([state, 'optionalAccess', _49 => _49.vision_tokens, 'optionalAccess', _50 => _50.watch]) },
+                  confirm: t("panel.watchConfirm"),
                   tone: "primary",
                   onResult: clearError,
                   onError: showError,}
@@ -309,8 +318,17 @@ const chatModes = ["auto", "game", "daily"]
               )
               , control && active && !matchNeedsConfirmation && (
                 h(Fragment, null
-                  , h(_pluginui.ActionButton, { action: control, values: { action: "look" }, tone: "primary", onResult: clearError, onError: showError,}
-                    , t("panel.look")
+                  , vision && _optionalChain([state, 'optionalAccess', _51 => _51.vision_tokens, 'optionalAccess', _52 => _52.look]) && (
+                    h(_pluginui.ActionButton, {
+                      action: vision,
+                      values: { action: "look", token: state.vision_tokens.look },
+                      confirm: mode === "watching" ? undefined : t("desktop.lookConfirm"),
+                      tone: "primary",
+                      onResult: clearError,
+                      onError: showError,}
+
+                      , t("panel.look")
+                    )
                   )
                   , mode === "watching" && (
                     h(_pluginui.ActionButton, { action: control, values: { action: "quiet" }, onResult: clearError, onError: showError,}
@@ -396,7 +414,28 @@ const chatModes = ["auto", "game", "daily"]
           )
         )
 
-        , h(_pluginui.Columns, { cols: 4, minWidth: 120,}
+        , _optionalChain([state, 'optionalAccess', _53 => _53.live]) && (
+          h('details', { className: "jcc-call-history",}
+            , h('summary', null
+              , t("panel.toolActivity"), " · "  , state.live.in_progress
+                ? t("panel.toolRunning", { count: state.live.in_progress })
+                : state.live.last_tool_call_seconds_ago == null
+                  ? t("panel.toolIdle")
+                  : t("panel.toolLast", { age: state.live.last_tool_call_seconds_ago })
+            )
+            , h(_pluginui.Stack, { gap: 6,}
+              , state.live.recent.slice().reverse().map((turn, index) => (
+                h(_pluginui.Inline, { key: `${turn.tool}-${index}`, gap: 8, align: "center", wrap: true,}
+                  , h('strong', null, t(`panel.tool.${turn.tool}`, { defaultValue: turn.tool }))
+                  , h(_pluginui.Text, null, turn.status)
+                  , turn.seconds != null && h(_pluginui.Text, null, t("panel.toolDuration", { seconds: turn.seconds }))
+                )
+              ))
+              , h(_pluginui.Text, null, t("panel.toolBoundary"))
+            )
+          )
+        )
+        , Object.keys(facts).length > 0 && h(_pluginui.Columns, { cols: 4, minWidth: 120,}
           , (["round", "health", "gold", "level"] ).map((key) => (
             h(_pluginui.StatCard, {
               key: key,
@@ -414,7 +453,7 @@ const chatModes = ["auto", "game", "daily"]
           )
         )
 
-        , _optionalChain([state, 'optionalAccess', _42 => _42.recent_events]) && state.recent_events.length > 0 && (
+        , _optionalChain([state, 'optionalAccess', _54 => _54.recent_events]) && state.recent_events.length > 0 && (
           h(_pluginui.Card, null
             , h(_pluginui.Stack, { gap: 8,}
               , h(_pluginui.Inline, { gap: 8, align: "center", justify: "space-between", wrap: true,}
@@ -442,7 +481,7 @@ const chatModes = ["auto", "game", "daily"]
                 , h(_pluginui.Heading, null, t("panel.eventNarration"))
                 , h(_pluginui.StatusBadge, { tone: narration.pending_count ? "info" : "default",}
                   , t(
-                    `panel.eventNarration.${_nullishCoalesce(_optionalChain([narration, 'access', _43 => _43.last_decision, 'optionalAccess', _44 => _44.action]), () => ( "idle"))}`,
+                    `panel.eventNarration.${_nullishCoalesce(_optionalChain([narration, 'access', _55 => _55.last_decision, 'optionalAccess', _56 => _56.action]), () => ( "idle"))}`,
                     { defaultValue: t("panel.eventNarration.idle") },
                   )
                 )
@@ -475,7 +514,7 @@ const chatModes = ["auto", "game", "daily"]
                     , h(_pluginui.Text, null, t("panel.narrationPreviewHint"))
                   )
                   , h(_pluginui.Inline, { gap: 8, wrap: true,}
-                    , _optionalChain([narration, 'access', _45 => _45.event_types, 'optionalAccess', _46 => _46.map, 'call', _47 => _47((event) => {
+                    , _optionalChain([narration, 'access', _57 => _57.event_types, 'optionalAccess', _58 => _58.map, 'call', _59 => _59((event) => {
                       const enabled = !narrationSettings.muted_events.includes(event)
                       return (
                         h(_pluginui.ActionButton, {
@@ -499,7 +538,7 @@ const chatModes = ["auto", "game", "daily"]
           )
         )
 
-        , invitation && typeof _optionalChain([state, 'optionalAccess', _48 => _48.invite_on_launch]) === "boolean" && (
+        , invitation && typeof _optionalChain([state, 'optionalAccess', _60 => _60.invite_on_launch]) === "boolean" && (
           h(_pluginui.Card, null
             , h(_pluginui.Inline, { gap: 12, wrap: true, align: "center", justify: "space-between",}
               , h(_pluginui.Stack, { gap: 4,}
@@ -549,7 +588,7 @@ const chatModes = ["auto", "game", "daily"]
         , h(_pluginui.Card, null
           , h(_pluginui.Stack, { gap: 8,}
             , h(_pluginui.Heading, null, t("panel.dataTitle"))
-            , _optionalChain([state, 'optionalAccess', _49 => _49.catalogue])
+            , _optionalChain([state, 'optionalAccess', _61 => _61.catalogue])
               ? h(_pluginui.Text, null, t(state.catalogue.stale ? "panel.catalogueStale" : "panel.catalogueVersion", {
                   season: state.catalogue.season,
                   version: state.catalogue.version,
@@ -560,7 +599,7 @@ const chatModes = ["auto", "game", "daily"]
               version: _nullishCoalesce(equipment.version, () => ( "")),
               time: formatTime(equipment.checked_at),
             }))
-            , control && _optionalChain([state, 'optionalAccess', _50 => _50.catalogue, 'optionalAccess', _51 => _51.issues, 'optionalAccess', _52 => _52.filter, 'call', _53 => _53(({ resource }) => resource !== "equipurl"), 'access', _54 => _54.map, 'call', _55 => _55((issue) => (
+            , control && _optionalChain([state, 'optionalAccess', _62 => _62.catalogue, 'optionalAccess', _63 => _63.issues, 'optionalAccess', _64 => _64.filter, 'call', _65 => _65(({ resource }) => resource !== "equipurl"), 'access', _66 => _66.map, 'call', _67 => _67((issue) => (
               h(_pluginui.Text, { key: issue.resource,}, t(
                 issue.status === "stale" && issue.checked_at ? "panel.catalogueTableStale" : "panel.catalogueTableUnavailable",
                 {
@@ -596,6 +635,22 @@ const searchCategories = ["auto", "hero", "trait", "equipment", "augment"]
 
 
 const sections = ["match", "lineup", "equipment", "matchup", "videos", "library"]
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 
@@ -964,7 +1019,7 @@ function EquipmentCard({ action, result, t, onResult, onError }
 }
 
 const fieldStyle = {
-  display: "block", width: "100%", padding: "6px 8px", borderRadius: 6,
+  display: "block", width: "100%", padding: "6px 8px", borderRadius: "6px",
   border: "1px solid currentColor", background: "transparent", color: "inherit",
 }
 
@@ -1074,7 +1129,7 @@ function CatalogueCard({ action, status, refresh, t, onResult, onError }
           : h(_pluginui.Text, null, t("tactics.catalogueChecking"))
         , _optionalChain([status, 'optionalAccess', _30 => _30.stale]) && h(_pluginui.Alert, { tone: "warning", message: t("tactics.catalogueStale"),} )
         , !!_optionalChain([status, 'optionalAccess', _31 => _31.issues, 'optionalAccess', _32 => _32.length]) && (
-          h(_pluginui.Text, null, t("tactics.catalogueIssues", { resources: status.issues.map(({ resource }) => resource).join(" · ") }))
+          h(_pluginui.Text, null, t("tactics.catalogueIssues", { resources: status.issues.map(({ resource }) => t(`catalogue.${resource}`, { defaultValue: resource })).join(" · ") }))
         )
         , refresh && h(_pluginui.Text, null, t(`tactics.catalogueRefresh.${refresh.status}`))
       )
@@ -1083,9 +1138,9 @@ function CatalogueCard({ action, status, refresh, t, onResult, onError }
 }
 
 const theme = {
-  accent: "linear-gradient(135deg, #8b5cf6 0%, #ec4899 100%)",
-  accentSoft: "linear-gradient(135deg, rgba(139,92,246,0.16) 0%, rgba(236,72,153,0.12) 100%)",
-  gold: "linear-gradient(135deg, #fbbf24 0%, #f59e0b 100%)",
+  accent: "#28746c",
+  accentSoft: "rgba(54,165,145,0.14)",
+  gold: "#ad741c",
   line: "rgba(127,127,127,0.22)",
   muted: "rgba(127,127,127,0.12)",
   good: "#22c55e",
@@ -1103,33 +1158,33 @@ function scoreColor(value) {
 
 function Pane({ icon, title, extra, children }) {
   return (
-    h('div', { style: {
-      border: `1px solid ${theme.line}`, borderRadius: 14, padding: 14,
+    h('div', { className: "jcc-pane", style: {
+      border: `1px solid ${theme.line}`, borderRadius: "14px", padding: "14px",
       background: "rgba(127,127,127,0.04)", boxShadow: "0 1px 2px rgba(0,0,0,0.06)",
     },}
-      , h('div', { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap", marginBottom: 10 },}
-        , h('div', { style: { display: "flex", alignItems: "center", gap: 8, fontWeight: 700, fontSize: 15 },}
-          , h('span', { style: {
-            width: 28, height: 28, borderRadius: 8, display: "inline-flex", alignItems: "center", justifyContent: "center",
-            background: theme.accentSoft, fontSize: 15,
+      , h('div', { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap", marginBottom: "10px" },}
+        , h('div', { style: { display: "flex", alignItems: "center", gap: "8px", fontWeight: 700, fontSize: "15px" },}
+          , h('span', { className: "jcc-pane-symbol", 'aria-hidden': "true", style: {
+            width: "28px", height: "28px", borderRadius: "8px", display: "inline-flex", alignItems: "center", justifyContent: "center",
+            background: theme.accentSoft, fontSize: "15px",
           },}, icon)
           , title
         )
         , extra
       )
-      , h('div', { style: { display: "flex", flexDirection: "column", gap: 8 },}, children)
+      , h('div', { style: { display: "flex", flexDirection: "column", gap: "8px" },}, children)
     )
   )
 }
 
 function TileGrid({ children }) {
-  return h('div', { style: { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(230px, 1fr))", gap: 10 },}, children)
+  return h('div', { style: { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(230px, 1fr))", gap: "10px" },}, children)
 }
 
 function Tile({ children, highlight }) {
   return (
     h('div', { style: {
-      borderRadius: 12, padding: 10, display: "flex", flexDirection: "column", gap: 6,
+      borderRadius: "12px", padding: "10px", display: "flex", flexDirection: "column", gap: "6px",
       border: highlight ? "1px solid rgba(236,72,153,0.55)" : `1px solid ${theme.line}`,
       background: highlight ? theme.accentSoft : "transparent",
     },}, children)
@@ -1143,7 +1198,7 @@ function Chip({ children, tone }) {
   const solid = tone && tone !== "plain"
   return (
     h('span', { style: {
-      display: "inline-flex", alignItems: "center", gap: 4, padding: "2px 9px", borderRadius: 999, fontSize: 12,
+      display: "inline-flex", alignItems: "center", gap: "4px", padding: "2px 9px", borderRadius: "999px", fontSize: "12px",
       fontWeight: 600, background: backgrounds[_nullishCoalesce(tone, () => ( "plain"))], color: solid ? "#fff" : "inherit", whiteSpace: "nowrap",
     },}, children)
   )
@@ -1152,12 +1207,12 @@ function Chip({ children, tone }) {
 function ScoreBar({ label, value }) {
   if (value == null) return null
   return (
-    h('div', { style: { display: "flex", alignItems: "center", gap: 8 },}
-      , h('span', { style: { minWidth: 56, fontSize: 12, opacity: 0.8 },}, label)
-      , h('div', { style: { flex: 1, height: 7, borderRadius: 999, background: theme.muted, overflow: "hidden" },}
-        , h('div', { style: { width: `${value}%`, height: "100%", borderRadius: 999, background: scoreColor(value), transition: "width .3s" },} )
+    h('div', { style: { display: "flex", alignItems: "center", gap: "8px" },}
+      , h('span', { style: { minWidth: "56px", fontSize: "12px", opacity: 0.8 },}, label)
+      , h('div', { style: { flex: 1, height: "7px", borderRadius: "999px", background: theme.muted, overflow: "hidden" },}
+        , h('div', { style: { width: `${value}%`, height: "100%", borderRadius: "999px", background: scoreColor(value), transition: "width .3s" },} )
       )
-      , h('span', { style: { minWidth: 26, fontSize: 12, fontWeight: 700, textAlign: "right", color: scoreColor(value) },}, value)
+      , h('span', { style: { minWidth: "26px", fontSize: "12px", fontWeight: 700, textAlign: "right", color: scoreColor(value) },}, value)
     )
   )
 }
@@ -1169,7 +1224,7 @@ function TabBar({ options, current, t, onSelect }
 
 ) {
   return (
-    h('div', { style: { display: "flex", gap: 6, flexWrap: "wrap", padding: 4, borderRadius: 14, background: theme.muted },}
+    h('div', { style: { display: "flex", gap: "6px", flexWrap: "wrap", padding: "4px", borderRadius: "14px", background: theme.muted },}
       , options.map((option) => {
         const active = option === current
         return (
@@ -1178,7 +1233,7 @@ function TabBar({ options, current, t, onSelect }
             type: "button",
             onClick: () => onSelect(option),
             style: {
-              border: "none", cursor: "pointer", borderRadius: 10, padding: "7px 13px", fontSize: 13, fontWeight: 600,
+              border: "none", cursor: "pointer", borderRadius: "10px", padding: "7px 13px", fontSize: "13px", fontWeight: 600,
               background: active ? theme.accent : "transparent", color: active ? "#fff" : "inherit",
               boxShadow: active ? "0 2px 8px rgba(236,72,153,0.35)" : "none",
             },}
@@ -1200,31 +1255,46 @@ function HeroHeader({ state, role, t, extra }) {
     : lossStreak > 0 ? { kind: "loss", count: lossStreak } : null
   const target = _optionalChain([state, 'optionalAccess', _34 => _34.target_lineup])
   const checking = _optionalChain([state, 'optionalAccess', _35 => _35.match_needs_confirmation]) === true
+  const ended = !checking && _optionalChain([state, 'optionalAccess', _36 => _36.match_outcome])
+  const showMetrics = !checking && metrics.some(key => facts[key] != null)
+  let heading = target ? t("tactics.heroTarget", { name: target.lineup.name }) : t("tactics.heroNoTarget")
+  if (ended) heading = t(ended === "match_win" ? "tactics.outcome.match_win" : "tactics.matchEnded")
+  else if (checking) heading = t("tactics.confirmMatch")
+  else if (!showMetrics && !target) heading = t("tactics.preMatch")
   return (
-    h('div', { className: "jcc-match-hero", style: { borderRadius: 18, padding: 16, background: theme.accent, color: "#fff", boxShadow: "0 6px 20px rgba(139,92,246,0.3)" },}
-      , h('div', { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" },}
+    h('div', { className: "jcc-match-hero", 'data-stage': ended ? "ended" : showMetrics ? "live" : "ready", style: { borderRadius: "8px", padding: "16px", background: "#253039", color: "#fff" },}
+      , h('div', { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", flexWrap: "wrap" },}
         , h('div', null
-          , h('div', { style: { fontSize: 12, opacity: 0.85 },}, t("tactics.heroCompanion", { role }))
-          , h('div', { style: { fontSize: 18, fontWeight: 800 },}
-            , target ? t("tactics.heroTarget", { name: target.lineup.name }) : t("tactics.heroNoTarget")
-          )
+          , h('div', { style: { fontSize: "12px", opacity: 0.85 },}, t("tactics.heroCompanion", { role }))
+          , h('div', { className: "jcc-match-title", style: { fontSize: "18px", fontWeight: 700 },}, heading)
+          , !checking && !ended && !showMetrics && !target && h('p', { className: "jcc-opening-line",}, t("tactics.noFacts"))
         )
-        , h('div', { style: { display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" },}
-          , streak && (
-            h('span', { style: { padding: "3px 10px", borderRadius: 999, fontSize: 12, fontWeight: 700, background: "rgba(255,255,255,0.22)" },}
+        , h('div', { style: { display: "flex", gap: "6px", flexWrap: "wrap", alignItems: "center" },}
+          , streak && !checking && !ended && (
+            h('span', { style: { padding: "3px 10px", borderRadius: "999px", fontSize: "12px", fontWeight: 700, background: "rgba(255,255,255,0.22)" },}
               , t(`tactics.streak.${streak.kind}`, { count: streak.count })
             )
           )
           , extra
         )
       )
-      , h('div', { style: { display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 8, marginTop: 12 },}
-        , metrics.map((key) => (
-          h('div', { key: key, style: { borderRadius: 12, padding: "8px 10px", background: "rgba(255,255,255,0.16)" },}
-            , h('div', { style: { fontSize: 11, opacity: 0.85 },}, t(`tactics.metricLabel.${key}`))
-            , h('div', { style: { fontSize: 20, fontWeight: 800 },}, !checking && facts[key] != null ? String(facts[key]) : "—")
-          )
-        ))
+      , showMetrics && (
+        h('div', { className: "jcc-metrics", style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(112px, 100%), 1fr))", gap: "8px", marginTop: "12px" },}
+          , metrics.map(key => {
+            const origin = _optionalChain([state, 'optionalAccess', _37 => _37.match_fact_provenance, 'optionalAccess', _38 => _38[key]])
+            return (
+              h('div', { key: key, className: "jcc-metric", 'data-metric': key, style: { padding: "8px 10px" },}
+                , h('div', { style: { fontSize: "12px", opacity: 0.85 },}, t(`tactics.metricLabel.${key}`))
+                , h('strong', { style: { fontSize: "23px" },}, facts[key] == null ? "—" : String(facts[key]))
+                , origin && facts[key] != null && (
+                  h('small', { style: { display: "block" },}, t("tactics.metricAge", {
+                    source: t(`panel.source.${origin.source}`, { defaultValue: origin.source }), age: origin.age_seconds,
+                  }))
+                )
+              )
+            )
+          })
+        )
       )
     )
   )
@@ -1250,16 +1320,16 @@ function NeedsPane({ result, action, checkingMatch, t, onResult, onError }
 
       , !result && !checkingMatch && h(_pluginui.Text, null, t("tactics.analysisNotRun"))
       , !result && checkingMatch && h(_pluginui.Alert, { tone: "info", message: t("tactics.confirmMatch"),} )
-      , _optionalChain([result, 'optionalAccess', _36 => _36.message]) && h(_pluginui.Text, null, result.message)
-      , _optionalChain([result, 'optionalAccess', _37 => _37.question]) && h(_pluginui.Text, null, result.question)
-      , _optionalChain([result, 'optionalAccess', _38 => _38.next]) && h('div', { style: { borderLeft: "3px solid #7252d8", padding: "8px 10px", background: "rgba(114,82,216,0.06)" },}, result.next)
-      , _optionalChain([result, 'optionalAccess', _39 => _39.needs, 'optionalAccess', _40 => _40.map, 'call', _41 => _41((need, index) => (
-        h('div', { key: `${need.need}-${index}`, style: { display: "flex", gap: 7, alignItems: "flex-start" },}
+      , _optionalChain([result, 'optionalAccess', _39 => _39.message]) && h(_pluginui.Text, null, result.message)
+      , _optionalChain([result, 'optionalAccess', _40 => _40.question]) && h(_pluginui.Text, null, result.question)
+      , _optionalChain([result, 'optionalAccess', _41 => _41.next]) && h('div', { style: { borderLeft: "3px solid #7252d8", padding: "8px 10px", background: "rgba(114,82,216,0.06)" },}, result.next)
+      , _optionalChain([result, 'optionalAccess', _42 => _42.needs, 'optionalAccess', _43 => _43.map, 'call', _44 => _44((need, index) => (
+        h('div', { key: `${need.need}-${index}`, style: { display: "flex", gap: "7px", alignItems: "flex-start" },}
           , h('span', null, _nullishCoalesce(needIcons[need.need], () => ( "•")))
-          , h('div', { style: { display: "flex", flexDirection: "column", gap: 3 },}
+          , h('div', { style: { display: "flex", flexDirection: "column", gap: "3px" },}
             , h('span', { style: { fontWeight: 600 },}, need.need)
-            , h('span', { style: { fontSize: 12, opacity: 0.8 },}, need.detail)
-            , !!_optionalChain([need, 'access', _42 => _42.candidates, 'optionalAccess', _43 => _43.length]) && (
+            , h('span', { style: { fontSize: "12px", opacity: 0.8 },}, need.detail)
+            , !!_optionalChain([need, 'access', _45 => _45.candidates, 'optionalAccess', _46 => _46.length]) && (
               h(_pluginui.Inline, { gap: 5, wrap: true,}
                 , h(_pluginui.Text, null, t("tactics.traitCandidates"))
                 , need.candidates.map((candidate) => h(Chip, { key: candidate,}, candidate))
@@ -1268,13 +1338,13 @@ function NeedsPane({ result, action, checkingMatch, t, onResult, onError }
           )
         )
       ))])
-      , !!_optionalChain([result, 'optionalAccess', _44 => _44.wanted_components, 'optionalAccess', _45 => _45.length]) && (
+      , !!_optionalChain([result, 'optionalAccess', _47 => _47.wanted_components, 'optionalAccess', _48 => _48.length]) && (
         h(_pluginui.Inline, { gap: 6, wrap: true,}
           , h(_pluginui.Text, null, t("tactics.wantedComponents"))
           , result.wanted_components.map((item) => h(Chip, { key: item,}, item))
         )
       )
-      , _optionalChain([result, 'optionalAccess', _46 => _46.stale]) && h(_pluginui.Alert, { tone: "warning", message: t("tactics.searchCache"),} )
+      , _optionalChain([result, 'optionalAccess', _49 => _49.stale]) && h(_pluginui.Alert, { tone: "warning", message: t("tactics.searchCache"),} )
     )
   )
 }
@@ -1299,27 +1369,27 @@ function CarouselPane({ result, action, checkingMatch, t, onResult, onError }
 
       , !result && !checkingMatch && h(_pluginui.Text, null, t("tactics.analysisNotRun"))
       , !result && checkingMatch && h(_pluginui.Alert, { tone: "info", message: t("tactics.confirmMatch"),} )
-      , _optionalChain([result, 'optionalAccess', _47 => _47.message]) && h(_pluginui.Text, null, result.message)
-      , _optionalChain([result, 'optionalAccess', _48 => _48.question]) && h(_pluginui.Text, null, result.question)
-      , _optionalChain([result, 'optionalAccess', _49 => _49.next]) && h('div', { style: { borderLeft: "3px solid #7252d8", padding: "8px 10px", background: "rgba(114,82,216,0.06)" },}, result.next)
-      , _optionalChain([result, 'optionalAccess', _50 => _50.slots, 'optionalAccess', _51 => _51.map, 'call', _52 => _52((pick, index) => (
+      , _optionalChain([result, 'optionalAccess', _50 => _50.message]) && h(_pluginui.Text, null, result.message)
+      , _optionalChain([result, 'optionalAccess', _51 => _51.question]) && h(_pluginui.Text, null, result.question)
+      , _optionalChain([result, 'optionalAccess', _52 => _52.next]) && h('div', { style: { borderLeft: "3px solid #7252d8", padding: "8px 10px", background: "rgba(114,82,216,0.06)" },}, result.next)
+      , _optionalChain([result, 'optionalAccess', _53 => _53.slots, 'optionalAccess', _54 => _54.map, 'call', _55 => _55((pick, index) => (
         h(Tile, { key: `${pick.champion}-${pick.item}-${index}`, highlight: index === 0,}
-          , h('div', { style: { display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" },}
+          , h('div', { style: { display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" },}
             , index === 0 && h(Chip, { tone: "accent",}, t("tactics.carouselBest"))
             , h('span', { style: { fontWeight: 700 },}, pick.champion)
             , pick.item && h(Chip, null, pick.item)
           )
           , h(ScoreBar, { label: t("tactics.scoreValue"), value: pick.score,} )
-          , !!_optionalChain([pick, 'access', _53 => _53.reasons, 'optionalAccess', _54 => _54.length]) && h('span', { style: { fontSize: 12, opacity: 0.8 },}, pick.reasons.join(" · "))
+          , !!_optionalChain([pick, 'access', _56 => _56.reasons, 'optionalAccess', _57 => _57.length]) && h('span', { style: { fontSize: "12px", opacity: 0.8 },}, pick.reasons.join(" · "))
         )
       ))])
-      , !!_optionalChain([result, 'optionalAccess', _55 => _55.wanted_components, 'optionalAccess', _56 => _56.length]) && (
+      , !!_optionalChain([result, 'optionalAccess', _58 => _58.wanted_components, 'optionalAccess', _59 => _59.length]) && (
         h(_pluginui.Inline, { gap: 6, wrap: true,}
           , h(_pluginui.Text, null, t("tactics.wantedComponents"))
           , result.wanted_components.map((item) => h(Chip, { key: item,}, item))
         )
       )
-      , _optionalChain([result, 'optionalAccess', _57 => _57.stale]) && h(_pluginui.Alert, { tone: "warning", message: t("tactics.searchCache"),} )
+      , _optionalChain([result, 'optionalAccess', _60 => _60.stale]) && h(_pluginui.Alert, { tone: "warning", message: t("tactics.searchCache"),} )
     )
   )
 }
@@ -1333,17 +1403,20 @@ function BoardGrid({ units, t }) {
   const cell = (row, col) => units.find((unit) => unit.row === row && unit.col === col)
   const hex = "polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%)"
   return (
-    h('div', { style: { display: "flex", flexDirection: "column", gap: 8 },}
-      , h('div', { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" },}
-        , h('span', { style: { fontSize: 12, opacity: 0.75 },}, t("tactics.boardHint"))
+    h('div', { style: { display: "flex", flexDirection: "column", gap: "8px" },}
+      , h('div', { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" },}
+        , h('span', { style: { fontSize: "12px", opacity: 0.75 },}, t("tactics.boardHint"))
         , h(_pluginui.Button, { onClick: () => { setFlipped(!flipped) },}, t("tactics.boardFlip"))
       )
-      , h('div', { style: {
-        display: "flex", flexDirection: "column", alignItems: "center", padding: "10px 6px", borderRadius: 12,
-        background: "linear-gradient(180deg, rgba(139,92,246,0.10), rgba(236,72,153,0.06))",
+      , h('div', { className: "jcc-board", style: {
+        display: "flex", flexDirection: "column", alignItems: "center", padding: "12px 4px", borderRadius: "8px",
+        background: "rgba(80,155,147,0.08)", width: "100%", minWidth: 0, boxSizing: "border-box",
       },}
         , rows.map((row, index) => (
-          h('div', { key: row, style: { display: "flex", gap: 4, marginTop: index ? -9 : 0, transform: row % 2 ? "translateX(30px)" : "none" },}
+          h('div', { key: row, className: "jcc-board-row", style: {
+            display: "grid", gridTemplateColumns: "repeat(7, minmax(0, 1fr))", width: "92%", maxWidth: "504px",
+            gap: "0.7%", marginTop: index ? "max(-10px, -1.3%)" : 0, transform: `translateX(${row % 2 ? 3.6 : -3.6}%)`,
+          },}
             , boardColumns.map((col) => {
               const unit = cell(row, col)
               return (
@@ -1351,37 +1424,37 @@ function BoardGrid({ units, t }) {
                   key: col,
                   title: unit ? [unit.hero, ...unit.items].join(" · ") : "",
                   style: {
-                    width: 56, height: 62, position: "relative", overflow: "hidden", clipPath: hex,
+                    minWidth: 0, width: "100%", aspectRatio: "10 / 11", position: "relative", overflow: "hidden", clipPath: hex,
                     display: "flex", alignItems: "center", justifyContent: "center",
-                    background: _optionalChain([unit, 'optionalAccess', _58 => _58.carry]) ? theme.gold : unit ? theme.accent : "rgba(127,127,127,0.18)",
+                    background: _optionalChain([unit, 'optionalAccess', _61 => _61.carry]) ? theme.gold : unit ? theme.accent : "rgba(127,127,127,0.18)",
                     color: unit ? "#fff" : "inherit",
                   },}
 
-                  , _optionalChain([unit, 'optionalAccess', _59 => _59.portrait_url])
+                  , _optionalChain([unit, 'optionalAccess', _62 => _62.portrait_url])
                     ? h('img', {
                         src: unit.portrait_url,
                         alt: unit.hero,
                         title: unit.hero,
                         onError: (event) => { event.currentTarget.style.display = "none" },
-                        style: { width: 36, height: 36, objectFit: "cover", borderRadius: "50%", border: "2px solid rgba(255,255,255,0.75)" },}
+                        style: { width: "84%", height: "84%", objectFit: "cover", borderRadius: "50%", border: "1px solid rgba(255,255,255,0.75)" },}
                       )
                     : h('span', { style: {
-                        fontSize: 10, lineHeight: "12px", fontWeight: 700, textAlign: "center", padding: "0 4px",
-                        overflow: "hidden", maxHeight: 36, textShadow: unit ? "0 1px 2px rgba(0,0,0,0.35)" : "none",
+                        fontSize: "10px", lineHeight: "12px", fontWeight: 700, textAlign: "center", padding: "0 4px",
+                        overflow: "hidden", maxHeight: "36px", textShadow: unit ? "0 1px 2px rgba(0,0,0,0.35)" : "none",
                       },}
-                        , _nullishCoalesce(_optionalChain([unit, 'optionalAccess', _60 => _60.hero]), () => ( ""))
+                        , _nullishCoalesce(_optionalChain([unit, 'optionalAccess', _63 => _63.hero]), () => ( ""))
                       )
-                  , _optionalChain([unit, 'optionalAccess', _61 => _61.portrait_url]) && (
+                  , _optionalChain([unit, 'optionalAccess', _64 => _64.portrait_url]) && (
                     h('span', { style: {
-                      position: "absolute", left: 2, right: 2, bottom: _optionalChain([unit, 'access', _62 => _62.item_icons, 'optionalAccess', _63 => _63.length]) ? 18 : 6, overflow: "hidden",
-                      borderRadius: 4, padding: "1px 2px", background: "rgba(0,0,0,0.68)",
-                      color: "#fff", fontSize: 8, lineHeight: "10px", textAlign: "center", whiteSpace: "nowrap",
+                      position: "absolute", left: "2px", right: "2px", bottom: _optionalChain([unit, 'access', _65 => _65.item_icons, 'optionalAccess', _66 => _66.length]) ? "33%" : "20%", overflow: "hidden",
+                      borderRadius: "4px", padding: "1px 2px", background: "rgba(0,0,0,0.76)",
+                      color: "#fff", fontSize: "10px", lineHeight: "12px", textAlign: "center", whiteSpace: "nowrap", textOverflow: "ellipsis",
                     },}
                       , unit.hero
                     )
                   )
-                  , !!_optionalChain([unit, 'optionalAccess', _64 => _64.item_icons, 'optionalAccess', _65 => _65.length]) && (
-                    h('span', { style: { position: "absolute", bottom: 2, left: 0, right: 0, display: "flex", justifyContent: "center", gap: 1 },}
+                  , !!_optionalChain([unit, 'optionalAccess', _67 => _67.item_icons, 'optionalAccess', _68 => _68.length]) && (
+                    h('span', { style: { position: "absolute", bottom: "14%", left: 0, right: 0, display: "flex", justifyContent: "center", gap: "1px" },}
                       , unit.item_icons.slice(0, 3).map((item, itemIndex) => (
                         h('img', {
                           key: `${unit.hero}-${item.name}-${itemIndex}`,
@@ -1389,7 +1462,7 @@ function BoardGrid({ units, t }) {
                           alt: item.name,
                           title: item.name,
                           onError: (event) => { event.currentTarget.style.display = "none" },
-                          style: { width: 13, height: 13, objectFit: "cover", borderRadius: 3, border: "1px solid rgba(255,255,255,0.8)" },}
+                          style: { width: "19%", aspectRatio: "1", objectFit: "cover", borderRadius: "2px", border: "1px solid rgba(255,255,255,0.8)" },}
                         )
                       ))
                     )
@@ -1400,32 +1473,32 @@ function BoardGrid({ units, t }) {
           )
         ))
       )
-      , h('div', { style: { display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 7 },}
+      , h('div', { style: { display: "flex", flexDirection: "column", alignItems: "flex-start", gap: "7px" },}
         , h(Chip, { tone: "gold",}, t("tactics.boardCarry"))
         , units.filter((unit) => unit.items.length).map((unit, index) => (
-          h('div', { key: `${unit.hero}-${index}`, style: { display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" },}
+          h('div', { key: `${unit.hero}-${index}`, style: { display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" },}
             , unit.portrait_url && (
               h('img', {
                 src: unit.portrait_url,
                 alt: unit.hero,
                 title: unit.hero,
                 onError: (event) => { event.currentTarget.style.display = "none" },
-                style: { width: 26, height: 26, objectFit: "cover", borderRadius: "50%" },}
+                style: { width: "26px", height: "26px", objectFit: "cover", borderRadius: "50%" },}
               )
             )
             , h('strong', null, unit.hero)
             , unit.carry && h(Chip, { tone: "gold",}, t("tactics.boardCarryUnit"))
-            , unit.items.map((name) => {
-              const icon = _optionalChain([unit, 'access', _66 => _66.item_icons, 'optionalAccess', _67 => _67.find, 'call', _68 => _68((item) => item.name === name)])
+            , unit.items.map((name, itemIndex) => {
+              const icon = _optionalChain([unit, 'access', _69 => _69.item_icons, 'optionalAccess', _70 => _70.find, 'call', _71 => _71((item) => item.name === name)])
               return (
-                h('span', { key: `${unit.hero}-${name}`, style: { display: "inline-flex", gap: 4, alignItems: "center", fontSize: 12 },}
+                h('span', { key: `${unit.hero}-${name}-${itemIndex}`, style: { display: "inline-flex", gap: "4px", alignItems: "center", fontSize: "12px" },}
                   , icon && (
                     h('img', {
                       src: icon.url,
                       alt: name,
                       title: name,
                       onError: (event) => { event.currentTarget.style.display = "none" },
-                      style: { width: 22, height: 22, objectFit: "cover", borderRadius: 4 },}
+                      style: { width: "22px", height: "22px", objectFit: "cover", borderRadius: "4px" },}
                     )
                   )
                   , name
@@ -1445,6 +1518,90 @@ function BoardGrid({ units, t }) {
 
 
 
+function SeasonPicks({ entries, pick, t, onResult, onError }
+
+
+
+
+
+) {
+  return (
+    h('section', { className: "jcc-season-picks",}
+      , h('h2', { style: { fontSize: "16px", margin: "0 0 12px" },}, t("tactics.seasonPicks"))
+      , h('div', { className: "jcc-guide-grid", style: { display: "grid", gap: "12px", gridTemplateColumns: "repeat(auto-fit, minmax(min(245px, 100%), 1fr))" },}
+        , entries.map(lineup => {
+          const carry = lineup.carries[0]
+          const units = _nullishCoalesce(lineup.board, () => ( []))
+          const main = units.find(unit => unit.carry)
+          const name = _nullishCoalesce(_optionalChain([main, 'optionalAccess', _72 => _72.hero]), () => ( [_optionalChain([carry, 'optionalAccess', _73 => _73.form]), _optionalChain([carry, 'optionalAccess', _74 => _74.hero])].filter(Boolean).join(" ")))
+          const items = _optionalChain([main, 'optionalAccess', _75 => _75.items, 'optionalAccess', _76 => _76.length]) ? main.items : _nullishCoalesce(_optionalChain([carry, 'optionalAccess', _77 => _77.items]), () => ( []))
+          return (
+            h('article', { key: lineup.lineup_id, className: "jcc-guide", style: { minWidth: 0, display: "grid", gap: "10px", padding: "14px", border: `1px solid ${theme.line}`, borderRadius: "8px" },}
+              , h('div', { className: "jcc-guide-head", style: { display: "flex", alignItems: "center", gap: "12px" },}
+                , _optionalChain([main, 'optionalAccess', _78 => _78.portrait_url]) && h('img', { src: main.portrait_url, alt: name, width: 54, height: 54,
+                  onError: event => { event.currentTarget.style.display = "none" },} )
+                , h('div', null
+                  , h('strong', null, lineup.name)
+                  , name && h('small', { style: { display: "block", marginTop: "4px" },}, t("tactics.carry", { hero: name }))
+                )
+              )
+              , h('div', { className: "jcc-roster", style: { display: "flex", gap: "4px", flexWrap: "wrap" },}
+                , lineup.units.map(hero => {
+                  const portrait = _optionalChain([units, 'access', _79 => _79.find, 'call', _80 => _80(unit => unit.hero === hero), 'optionalAccess', _81 => _81.portrait_url])
+                  return (
+                    h('span', { className: "jcc-roster-unit", key: hero, title: hero,}
+                      , portrait && h('img', { src: portrait, alt: hero, width: 30, height: 30,
+                        onError: event => { event.currentTarget.style.display = "none" },} )
+                      , h('span', null, hero)
+                    )
+                  )
+                })
+              )
+              , items.length > 0 && (
+                h('div', { className: "jcc-guide-items",}
+                  , items.map((item, index) => {
+                    const icon = _optionalChain([main, 'optionalAccess', _82 => _82.item_icons, 'optionalAccess', _83 => _83.find, 'call', _84 => _84(entry => entry.name === item), 'optionalAccess', _85 => _85.url])
+                    return (
+                      h('span', { key: `${index}-${item}`, title: item,}
+                        , icon && h('img', { src: icon, width: 22, height: 22, alt: "", onError: event => { event.currentTarget.style.display = "none" },} )
+                        , item
+                      )
+                    )
+                  })
+                )
+              )
+              , h(_pluginui.ActionButton, { action: pick, values: { lineup_id: lineup.lineup_id }, tone: "default", onResult: onResult, onError: onError,}
+                , t("tactics.pickLineup")
+              )
+            )
+          )
+        })
+      )
+    )
+  )
+}
+
+function MatchRecap({ rows, t, role }) {
+  return (
+    h('section', { className: "jcc-recap",}
+      , h('h2', { style: { fontSize: "16px", margin: "0 0 12px" },}, t("tactics.recapTitle"))
+      , rows.map(row => (
+        h('details', { key: row.round, className: "jcc-recap-row",}
+          , h('summary', null
+            , h('strong', null, row.round)
+            , row.action || row.picked.join(" · ") || row.outcome || row.advice[row.advice.length - 1] || t("tactics.recapTitle")
+          )
+          , row.action && h('p', null, t("tactics.recapAction", { action: row.action }))
+          , row.spent != null && h('p', null, t("tactics.recapSpent", { gold: row.spent }))
+          , !!row.picked.length && h('p', null, t("tactics.recapAugments", { names: row.picked.join(" · ") }))
+          , row.advice.map((text, index) => h('p', { key: index,}, t("tactics.recapAdvice", { role, text })))
+          , row.outcome && h('p', null, t("tactics.recapResult", { result: row.outcome }))
+        )
+      ))
+    )
+  )
+}
+
 function LineupCard({ lineup, t, actions, targeted, onResult, onError, onVideos }
 
 
@@ -1456,25 +1613,25 @@ function LineupCard({ lineup, t, actions, targeted, onResult, onError, onVideos 
 
 ) {
   const fit = lineup.fit
-  const matchedCarry = [_optionalChain([fit, 'optionalAccess', _69 => _69.carry_form]), _optionalChain([fit, 'optionalAccess', _70 => _70.carry])].filter(Boolean).join(" ")
+  const matchedCarry = [_optionalChain([fit, 'optionalAccess', _86 => _86.carry_form]), _optionalChain([fit, 'optionalAccess', _87 => _87.carry])].filter(Boolean).join(" ")
   return (
     h(Pane, { icon: targeted ? "⭐" : "🧩", title: lineup.name, extra: targeted ? h(Chip, { tone: "accent",}, t("tactics.targeted")) : undefined,}
       , h(_pluginui.Stack, { gap: 8,}
-        , _optionalChain([lineup, 'access', _71 => _71.board, 'optionalAccess', _72 => _72.length]) ? h(BoardGrid, { units: lineup.board, t: t,} ) : null
+        , _optionalChain([lineup, 'access', _88 => _88.board, 'optionalAccess', _89 => _89.length]) ? h(BoardGrid, { units: lineup.board, t: t,} ) : null
         , lineup.units.length > 0 && h(_pluginui.Text, null, t("tactics.roster", { units: lineup.units.join(" · ") }))
         , fit && fit.matching_units.length > 0 && (
           h(_pluginui.Text, null, t("tactics.inHand", { units: fit.matching_units.join(" · ") }))
         )
-        , _optionalChain([fit, 'optionalAccess', _73 => _73.missing_units]) && fit.missing_units.length > 0 && (
+        , _optionalChain([fit, 'optionalAccess', _90 => _90.missing_units]) && fit.missing_units.length > 0 && (
           h(_pluginui.Text, null, t("tactics.missingUnits", { units: fit.missing_units.join(" · ") }))
         )
-        , _optionalChain([fit, 'optionalAccess', _74 => _74.equipped_items]) && fit.equipped_items.length > 0 && (
+        , _optionalChain([fit, 'optionalAccess', _91 => _91.equipped_items]) && fit.equipped_items.length > 0 && (
           h(_pluginui.Text, null, t("tactics.lineupEquipped", { hero: matchedCarry, items: fit.equipped_items.join(" · ") }))
         )
-        , _optionalChain([fit, 'optionalAccess', _75 => _75.ready_items]) && fit.ready_items.length > 0 && (
+        , _optionalChain([fit, 'optionalAccess', _92 => _92.ready_items]) && fit.ready_items.length > 0 && (
           h(_pluginui.Text, null, t("tactics.haveItems", { items: fit.ready_items.join(" · ") }))
         )
-        , _optionalChain([fit, 'optionalAccess', _76 => _76.craftable_items]) && fit.craftable_items.length > 0 && (
+        , _optionalChain([fit, 'optionalAccess', _93 => _93.craftable_items]) && fit.craftable_items.length > 0 && (
           h(_pluginui.Text, null, t("tactics.craftItems", { items: fit.craftable_items.map(({ item }) => item).join(" · ") }))
         )
         , lineup.carries.map((carry) => {
@@ -1541,6 +1698,7 @@ function TargetLineupCard({ target, question, actions, role, t, onResult, onErro
       ),}
 
       , h(_pluginui.Stack, { gap: 8,}
+        , _optionalChain([lineup, 'access', _94 => _94.board, 'optionalAccess', _95 => _95.length]) ? h(BoardGrid, { units: lineup.board, t: t,} ) : null
         , progress ? (
           h(Fragment, null
             , h(ScoreBar, { label: t("tactics.targetProgress", { have: progress.have.length, total }), value: total ? Math.round(100 * progress.have.length / total) : 0,} )
@@ -1549,7 +1707,7 @@ function TargetLineupCard({ target, question, actions, role, t, onResult, onErro
         ) : h(_pluginui.Text, null, t("tactics.targetNoBoard"))
         , actions.ask && (
           h(_pluginui.Inline, { gap: 8, wrap: true, align: "end",}
-            , h('label', { style: { flex: 1, minWidth: 180 },}
+            , h('label', { style: { flex: 1, minWidth: "180px" },}
               , t("tactics.askLineupLabel", { role })
               , h('input', {
                 value: text,
@@ -1588,30 +1746,30 @@ function LineupSection({ state, find, actions, role, t, onResult, onError, onVid
 
 
 ) {
-  const lineups = _optionalChain([state, 'optionalAccess', _77 => _77.lineups])
-  const checkingMatch = _optionalChain([state, 'optionalAccess', _78 => _78.match_needs_confirmation]) === true
-  const [path, setPath] = _pluginui.useState(_nullishCoalesce(_optionalChain([lineups, 'optionalAccess', _79 => _79.mode]), () => ( null)))
-  const [query, setQuery] = _pluginui.useState.call(void 0, _nullishCoalesce(_optionalChain([lineups, 'optionalAccess', _80 => _80.query]), () => ( "")))
-  const target = _optionalChain([state, 'optionalAccess', _81 => _81.target_lineup])
+  const lineups = _optionalChain([state, 'optionalAccess', _96 => _96.lineups])
+  const checkingMatch = _optionalChain([state, 'optionalAccess', _97 => _97.match_needs_confirmation]) === true
+  const [path, setPath] = _pluginui.useState(_nullishCoalesce(_optionalChain([lineups, 'optionalAccess', _98 => _98.mode]), () => ( (_optionalChain([state, 'optionalAccess', _99 => _99.has_lineup_facts]) && !checkingMatch ? "fit" : "browse"))))
+  const visiblePath = checkingMatch && path === "fit" ? "browse" : path
+  const [query, setQuery] = _pluginui.useState.call(void 0, _nullishCoalesce(_optionalChain([lineups, 'optionalAccess', _100 => _100.query]), () => ( "")))
+  const target = _optionalChain([state, 'optionalAccess', _101 => _101.target_lineup])
   const paths = checkingMatch ? ["search", "browse"] : ["fit", "search", "browse"]
   return (
     h(_pluginui.Stack, { gap: 12,}
       , target && (
-        h(TargetLineupCard, { target: target, question: _optionalChain([state, 'optionalAccess', _82 => _82.lineup_question]), actions: actions, role: role, t: t, onResult: onResult, onError: onError,} )
+        h(TargetLineupCard, { target: target, question: _optionalChain([state, 'optionalAccess', _102 => _102.lineup_question]), actions: actions, role: role, t: t, onResult: onResult, onError: onError,} )
       )
       , h(Pane, { icon: "💬", title: t("tactics.consultTitle"),}
         , h(_pluginui.Stack, { gap: 10,}
-          , h(_pluginui.Text, null, t("tactics.consultStep1"))
           , h(_pluginui.Inline, { gap: 8, wrap: true,}
             , paths.map((option) => (
-              h(_pluginui.Button, { key: option, tone: path === option ? "success" : "default", onClick: () => { setPath(option) },}
+              h(_pluginui.Button, { key: option, tone: visiblePath === option ? "success" : "default", onClick: () => { setPath(option) },}
                 , t(`tactics.consultPath.${option}`)
               )
             ))
           )
-          , path === "fit" && (
+          , visiblePath === "fit" && (
             h(_pluginui.Stack, { gap: 6,}
-              , h(_pluginui.Text, null, _optionalChain([state, 'optionalAccess', _83 => _83.has_lineup_facts]) ? t("tactics.fitBasis") : t("tactics.lineupStatus.needs_board"))
+              , h(_pluginui.Text, null, _optionalChain([state, 'optionalAccess', _103 => _103.has_lineup_facts]) ? t("tactics.fitBasis") : t("tactics.lineupStatus.needs_board"))
               , h(_pluginui.Inline, { gap: 8,}
                 , h(_pluginui.ActionButton, { action: find, values: { mode: "fit" }, tone: "primary", onResult: onResult, onError: onError,}
                   , t("tactics.fit")
@@ -1619,9 +1777,9 @@ function LineupSection({ state, find, actions, role, t, onResult, onError, onVid
               )
             )
           )
-          , path === "search" && (
+          , visiblePath === "search" && (
             h(_pluginui.Inline, { gap: 8, wrap: true, align: "end",}
-              , h('label', { style: { flex: 1, minWidth: 180 },}
+              , h('label', { style: { flex: 1, minWidth: "180px" },}
                 , t("tactics.consultQuery")
                 , h('input', { value: query, onChange: (event) => setQuery(event.currentTarget.value), maxLength: 30, style: fieldStyle,} )
               )
@@ -1630,7 +1788,7 @@ function LineupSection({ state, find, actions, role, t, onResult, onError, onVid
               )
             )
           )
-          , path === "browse" && (
+          , visiblePath === "browse" && (
             h(_pluginui.Inline, { gap: 8,}
               , h(_pluginui.ActionButton, { action: find, values: { mode: "browse" }, tone: "primary", onResult: onResult, onError: onError,}
                 , t("tactics.browse")
@@ -1639,9 +1797,8 @@ function LineupSection({ state, find, actions, role, t, onResult, onError, onVid
           )
         )
       )
-      , _optionalChain([lineups, 'optionalAccess', _84 => _84.status]) === "ok" ? (
+      , _optionalChain([lineups, 'optionalAccess', _104 => _104.status]) === "ok" ? (
         h(Fragment, null
-          , h(_pluginui.Text, null, t("tactics.consultStep2"))
           , lineups.season && h(_pluginui.Text, null, t("tactics.guideVersion", { season: lineups.season, version: lineups.version }))
           , lineups.stale && h(_pluginui.Alert, { tone: "warning", message: t("tactics.cache"),} )
           , lineups.entries.map((lineup) => (
@@ -1650,7 +1807,7 @@ function LineupSection({ state, find, actions, role, t, onResult, onError, onVid
               lineup: lineup,
               t: t,
               actions: actions,
-              targeted: _optionalChain([target, 'optionalAccess', _85 => _85.lineup, 'access', _86 => _86.lineup_id]) === lineup.lineup_id,
+              targeted: _optionalChain([target, 'optionalAccess', _105 => _105.lineup, 'access', _106 => _106.lineup_id]) === lineup.lineup_id,
               onResult: onResult,
               onError: onError,
               onVideos: onVideos,}
@@ -1683,7 +1840,7 @@ function MatchupSection({ result, action, checkingMatch, t, onResult, onError }
     h(_pluginui.Stack, { gap: 12,}
       , h(Pane, { icon: "⚔️", title: t("tactics.matchup"),}
         , h(_pluginui.Text, null, t("tactics.matchupHint"))
-        , h('label', { style: { display: "flex", flexDirection: "column", gap: 5 },}
+        , h('label', { style: { display: "flex", flexDirection: "column", gap: "5px" },}
           , t("tactics.matchupInput")
           , h('textarea', {
             value: opponentText,
@@ -1707,40 +1864,40 @@ function MatchupSection({ result, action, checkingMatch, t, onResult, onError }
           )
         )
         , checkingMatch && h(_pluginui.Alert, { tone: "info", message: t("tactics.confirmMatch"),} )
-        , _optionalChain([result, 'optionalAccess', _87 => _87.message]) && h(_pluginui.Text, null, result.message)
-        , _optionalChain([result, 'optionalAccess', _88 => _88.question]) && h(_pluginui.Text, null, result.question)
-        , _optionalChain([result, 'optionalAccess', _89 => _89.next]) && h('div', { style: { borderLeft: "3px solid #7252d8", padding: "8px 10px", background: "rgba(114,82,216,0.06)" },}, result.next)
-        , _optionalChain([result, 'optionalAccess', _90 => _90.version]) && (
+        , _optionalChain([result, 'optionalAccess', _107 => _107.message]) && h(_pluginui.Text, null, result.message)
+        , _optionalChain([result, 'optionalAccess', _108 => _108.question]) && h(_pluginui.Text, null, result.question)
+        , _optionalChain([result, 'optionalAccess', _109 => _109.next]) && h('div', { style: { borderLeft: "3px solid #7252d8", padding: "8px 10px", background: "rgba(114,82,216,0.06)" },}, result.next)
+        , _optionalChain([result, 'optionalAccess', _110 => _110.version]) && (
           h(_pluginui.Text, null, t("tactics.analysisSource", {
             season: _nullishCoalesce(result.season, () => ( "")),
             version: result.version,
             checked: _nullishCoalesce(result.version_checked_at, () => ( "")),
           }))
         )
-        , _optionalChain([result, 'optionalAccess', _91 => _91.stale]) && h(_pluginui.Alert, { tone: "warning", message: t("tactics.searchCache"),} )
-        , _optionalChain([result, 'optionalAccess', _92 => _92.basis]) && h(_pluginui.Text, null, result.basis)
+        , _optionalChain([result, 'optionalAccess', _111 => _111.stale]) && h(_pluginui.Alert, { tone: "warning", message: t("tactics.searchCache"),} )
+        , _optionalChain([result, 'optionalAccess', _112 => _112.basis]) && h(_pluginui.Text, null, result.basis)
       )
-      , !!_optionalChain([result, 'optionalAccess', _93 => _93.opponent_units, 'optionalAccess', _94 => _94.length]) && (
+      , !!_optionalChain([result, 'optionalAccess', _113 => _113.opponent_units, 'optionalAccess', _114 => _114.length]) && (
         h(Pane, { icon: "👁️", title: t("tactics.matchupOpponents"),}
           , h(_pluginui.Inline, { gap: 6, wrap: true,}, result.opponent_units.map((name) => h(Chip, { key: name,}, name)))
-          , !!_optionalChain([result, 'access', _95 => _95.threats, 'optionalAccess', _96 => _96.length]) && (
+          , !!_optionalChain([result, 'access', _115 => _115.threats, 'optionalAccess', _116 => _116.length]) && (
             h(TileGrid, null
               , result.threats.map((threat) => (
                 h(Tile, { key: `${threat.champion}-${_nullishCoalesce(threat.stars, () => ( 0))}`,}
-                  , h('div', { style: { display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" },}
+                  , h('div', { style: { display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" },}
                     , h('strong', null, threat.champion)
                     , threat.stars && h(Chip, null, t("tactics.stars", { count: threat.stars }))
                     , threat.role && h(Chip, null, threat.role)
                     , threat.damage && h(Chip, null, threat.damage)
                   )
-                  , !!_optionalChain([threat, 'access', _97 => _97.equipment, 'optionalAccess', _98 => _98.length]) && (
+                  , !!_optionalChain([threat, 'access', _117 => _117.equipment, 'optionalAccess', _118 => _118.length]) && (
                     h(_pluginui.Inline, { gap: 5, wrap: true,}, threat.equipment.map((item) => h(Chip, { key: item,}, item)))
                   )
                 )
               ))
             )
           )
-          , !!_optionalChain([result, 'access', _99 => _99.active_traits, 'optionalAccess', _100 => _100.length]) && (
+          , !!_optionalChain([result, 'access', _119 => _119.active_traits, 'optionalAccess', _120 => _120.length]) && (
             h(_pluginui.Inline, { gap: 6, wrap: true,}
               , result.active_traits.map((trait) => (
                 h(Chip, { key: trait.name,}
@@ -1751,17 +1908,17 @@ function MatchupSection({ result, action, checkingMatch, t, onResult, onError }
           )
         )
       )
-      , !!_optionalChain([result, 'optionalAccess', _101 => _101.counter_items, 'optionalAccess', _102 => _102.length]) && (
+      , !!_optionalChain([result, 'optionalAccess', _121 => _121.counter_items, 'optionalAccess', _122 => _122.length]) && (
         h(Pane, { icon: "🛡️", title: t("tactics.matchupItems"),}
           , result.counter_items.map((need) => (
-            h('div', { key: need.need, style: { display: "flex", flexDirection: "column", gap: 7 },}
+            h('div', { key: need.need, style: { display: "flex", flexDirection: "column", gap: "7px" },}
               , h('strong', null, need.need)
               , h(_pluginui.Text, null, need.reason)
               , !!need.items.length && (
                 h(TileGrid, null
                   , need.items.map((item) => (
                     h(Tile, { key: item.item,}
-                      , h('div', { style: { display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" },}
+                      , h('div', { style: { display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" },}
                         , h('strong', null, item.item)
                         , item.ready && h(Chip, { tone: "good",}, t("tactics.itemReady"))
                         , !item.ready && item.craftable_now && h(Chip, { tone: "accent",}, t("tactics.itemCraftable"))
@@ -1779,11 +1936,11 @@ function MatchupSection({ result, action, checkingMatch, t, onResult, onError }
           ))
         )
       )
-      , !!_optionalChain([result, 'optionalAccess', _103 => _103.contested, 'optionalAccess', _104 => _104.length]) && (
+      , !!_optionalChain([result, 'optionalAccess', _123 => _123.contested, 'optionalAccess', _124 => _124.length]) && (
         h(_pluginui.Alert, { tone: "warning", message: t("tactics.contestedUnits", { units: result.contested.join(" · ") }),} )
       )
-      , _optionalChain([result, 'optionalAccess', _105 => _105.contested_note]) && h(_pluginui.Text, null, result.contested_note)
-      , !!_optionalChain([result, 'optionalAccess', _106 => _106.unmatched_opponents, 'optionalAccess', _107 => _107.length]) && (
+      , _optionalChain([result, 'optionalAccess', _125 => _125.contested_note]) && h(_pluginui.Text, null, result.contested_note)
+      , !!_optionalChain([result, 'optionalAccess', _126 => _126.unmatched_opponents, 'optionalAccess', _127 => _127.length]) && (
         h(_pluginui.Alert, { tone: "warning", message: t("tactics.unmatchedOpponents", { units: result.unmatched_opponents.join(" · ") }),} )
       )
     )
@@ -1796,7 +1953,7 @@ const advisorTopics = ["craft", "loadout", "strength", "augments", "emblems", "s
 function AdvisorResultCard({ topic, result, t }) {
   if (!result) return null
   const rows = topic === "craft"
-    ? (_optionalChain([result, 'access', _108 => _108.plan, 'optionalAccess', _109 => _109.length]) ? result.plan : _nullishCoalesce(result.craftable, () => ( [])))
+    ? (_optionalChain([result, 'access', _128 => _128.plan, 'optionalAccess', _129 => _129.length]) ? result.plan : _nullishCoalesce(result.craftable, () => ( [])))
     : topic === "loadout"
       ? _nullishCoalesce(result.champions , () => ( []))
       : topic === "strength"
@@ -1807,7 +1964,7 @@ function AdvisorResultCard({ topic, result, t }) {
             ? _nullishCoalesce(result.options , () => ( []))
             : _nullishCoalesce(result.levels , () => ( []))
   const craftAlternatives = topic === "craft"
-    ? (_nullishCoalesce(result.craftable, () => ( []))).filter((entry) => !_optionalChain([result, 'access', _110 => _110.plan, 'optionalAccess', _111 => _111.some, 'call', _112 => _112((planned) => planned.item === entry.item)])).slice(0, 6)
+    ? (_nullishCoalesce(result.craftable, () => ( []))).filter((entry) => !_optionalChain([result, 'access', _130 => _130.plan, 'optionalAccess', _131 => _131.some, 'call', _132 => _132((planned) => planned.item === entry.item)])).slice(0, 6)
     : []
   return (
     h(_pluginui.Card, null
@@ -1828,16 +1985,16 @@ function AdvisorResultCard({ topic, result, t }) {
         , topic === "stars" && result.champion && (
           h(_pluginui.Text, null, result.ability ? `${result.champion} · ${result.ability}` : result.champion)
         )
-        , topic === "augments" && !!_optionalChain([result, 'access', _113 => _113.picked, 'optionalAccess', _114 => _114.length]) && (
+        , topic === "augments" && !!_optionalChain([result, 'access', _133 => _133.picked, 'optionalAccess', _134 => _134.length]) && (
           h(_pluginui.Inline, { gap: 6, wrap: true,}
             , h(_pluginui.Text, null, t("tactics.pickedAugments"))
             , result.picked.map((pick) => h(Chip, { key: pick.name,}, pick.name))
           )
         )
-        , topic === "augments" && !!_optionalChain([result, 'access', _115 => _115.notes, 'optionalAccess', _116 => _116.length]) && (
+        , topic === "augments" && !!_optionalChain([result, 'access', _135 => _135.notes, 'optionalAccess', _136 => _136.length]) && (
           h(_pluginui.Stack, { gap: 4,}, result.notes.map((note, index) => h(_pluginui.Text, { key: index,}, note)))
         )
-        , topic === "augments" && !!_optionalChain([result, 'access', _117 => _117.lineup_augments, 'optionalAccess', _118 => _118.length]) && (
+        , topic === "augments" && !!_optionalChain([result, 'access', _137 => _137.lineup_augments, 'optionalAccess', _138 => _138.length]) && (
           h(_pluginui.Stack, { gap: 4,}
             , h(_pluginui.Text, null, t("tactics.guideAugments"))
             , result.lineup_augments.map((guide) => (
@@ -1847,27 +2004,27 @@ function AdvisorResultCard({ topic, result, t }) {
             ))
           )
         )
-        , topic === "craft" && !!_optionalChain([result, 'access', _119 => _119.leftover_components, 'optionalAccess', _120 => _120.length]) && (
+        , topic === "craft" && !!_optionalChain([result, 'access', _139 => _139.leftover_components, 'optionalAccess', _140 => _140.length]) && (
           h(_pluginui.Text, null, t("tactics.remainingComponents", { items: result.leftover_components.join(" · ") }))
         )
-        , topic === "craft" && !!_optionalChain([result, 'access', _121 => _121.components, 'optionalAccess', _122 => _122.length]) && (
+        , topic === "craft" && !!_optionalChain([result, 'access', _141 => _141.components, 'optionalAccess', _142 => _142.length]) && (
           h(_pluginui.Inline, { gap: 6, wrap: true,}
             , h(_pluginui.Text, null, t("tactics.componentsAvailable"))
             , result.components.map((item, index) => h(Chip, { key: `${item}-${index}`,}, item))
           )
         )
-        , topic === "craft" && !!_optionalChain([result, 'access', _123 => _123.ready_items, 'optionalAccess', _124 => _124.length]) && (
+        , topic === "craft" && !!_optionalChain([result, 'access', _143 => _143.ready_items, 'optionalAccess', _144 => _144.length]) && (
           h(_pluginui.Inline, { gap: 6, wrap: true,}
             , h(_pluginui.Text, null, t("tactics.readyItems"))
             , result.ready_items.map((item, index) => h(Chip, { key: `${item}-${index}`,}, item))
           )
         )
-        , topic === "craft" && !!_optionalChain([result, 'access', _125 => _125.one_away, 'optionalAccess', _126 => _126.length]) && (
+        , topic === "craft" && !!_optionalChain([result, 'access', _145 => _145.one_away, 'optionalAccess', _146 => _146.length]) && (
           h(_pluginui.Text, null, t("tactics.oneAway", { items: result.one_away.map((entry) => t("tactics.oneAwayItem", {
             item: entry.item, missing: entry.missing,
           })).join(" · ") }))
         )
-        , topic === "loadout" && !!_optionalChain([result, 'access', _127 => _127.swaps, 'optionalAccess', _128 => _128.length]) && (
+        , topic === "loadout" && !!_optionalChain([result, 'access', _147 => _147.swaps, 'optionalAccess', _148 => _148.length]) && (
           h(_pluginui.Stack, { gap: 4,}
             , h(_pluginui.Text, null, t("tactics.loadoutSwapHint"))
             , result.swaps.map((swap) => (
@@ -1886,12 +2043,12 @@ function AdvisorResultCard({ topic, result, t }) {
               .join(" · "),
           }))
         )
-        , !!_optionalChain([(_nullishCoalesce(result.unmatched, () => ( result.unmatched_champions))), 'optionalAccess', _129 => _129.length]) && (
+        , !!_optionalChain([(_nullishCoalesce(result.unmatched, () => ( result.unmatched_champions))), 'optionalAccess', _149 => _149.length]) && (
           h(_pluginui.Alert, { tone: "warning", message: t("tactics.unmatchedChampions", {
             units: (_nullishCoalesce(_nullishCoalesce(result.unmatched, () => ( result.unmatched_champions)), () => ( []))).join(" · "),
           }),} )
         )
-        , !!_optionalChain([result, 'access', _130 => _130.unresolved, 'optionalAccess', _131 => _131.length]) && (
+        , !!_optionalChain([result, 'access', _150 => _150.unresolved, 'optionalAccess', _151 => _151.length]) && (
           h(_pluginui.Alert, { tone: "info", message: t("tactics.unresolvedAugments", {
             names: result.unresolved.map((entry) => entry.name).join(" · "),
           }),} )
@@ -1924,7 +2081,7 @@ function AdvisorResultCard({ topic, result, t }) {
           const holders = Array.isArray(row.holders) ? row.holders.filter((holder) => holder.champion) : []
           return (
             h(Tile, { key: `${String(title)}-${index}`,}
-              , h('div', { style: { display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" },}
+              , h('div', { style: { display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" },}
                 , h('strong', null, String(title))
                 , tags.map((tag) => h(Chip, { key: tag,}, tag))
                 , score != null || pairing != null ? (
@@ -1950,7 +2107,7 @@ function AdvisorResultCard({ topic, result, t }) {
               , topic === "loadout" && row.free_slots != null && (
                 h(_pluginui.Text, null, t("tactics.freeSlots", { count: row.free_slots }))
               )
-              , topic === "loadout" && !!_optionalChain([row, 'access', _132 => _132.guide_items_missing, 'optionalAccess', _133 => _133.length]) && (
+              , topic === "loadout" && !!_optionalChain([row, 'access', _152 => _152.guide_items_missing, 'optionalAccess', _153 => _153.length]) && (
                 h(_pluginui.Text, null, t("tactics.guideItemsMissing", { items: row.guide_items_missing.join(" · ") }))
               )
               , topic === "emblems" && row.emblems_needed != null && (
@@ -1966,25 +2123,25 @@ function AdvisorResultCard({ topic, result, t }) {
               , topic === "emblems" && row.ready && h(Chip, { tone: "good",}, t("tactics.itemReady"))
               , topic === "emblems" && !row.ready && row.craftable_now && h(Chip, { tone: "accent",}, t("tactics.itemCraftable"))
               , topic === "augments" && row.status === "unresolved" && (
-                h(_pluginui.Text, null, t("tactics.unresolvedAugment", { variants: _nullishCoalesce(_optionalChain([row, 'access', _134 => _134.variants, 'optionalAccess', _135 => _135.join, 'call', _136 => _136(" · ")]), () => ( "")) }))
+                h(_pluginui.Text, null, t("tactics.unresolvedAugment", { variants: _nullishCoalesce(_optionalChain([row, 'access', _154 => _154.variants, 'optionalAccess', _155 => _155.join, 'call', _156 => _156(" · ")]), () => ( "")) }))
               )
-              , topic === "augments" && !!_optionalChain([row, 'access', _137 => _137.pairs_well, 'optionalAccess', _138 => _138.length]) && (
+              , topic === "augments" && !!_optionalChain([row, 'access', _157 => _157.pairs_well, 'optionalAccess', _158 => _158.length]) && (
                 h(_pluginui.Text, null, t("tactics.augmentPairsWell", { reasons: row.pairs_well.join(" · ") }))
               )
-              , topic === "augments" && !!_optionalChain([row, 'access', _139 => _139.conflicts, 'optionalAccess', _140 => _140.length]) && (
+              , topic === "augments" && !!_optionalChain([row, 'access', _159 => _159.conflicts, 'optionalAccess', _160 => _160.length]) && (
                 h(_pluginui.Text, null, t("tactics.augmentConflicts", { reasons: row.conflicts.join(" · ") }))
               )
               , topic === "craft" && row.stats && h(_pluginui.Text, null, row.stats)
-              , topic === "loadout" && !!_optionalChain([row, 'access', _141 => _141.items, 'optionalAccess', _142 => _142.length]) && (
+              , topic === "loadout" && !!_optionalChain([row, 'access', _161 => _161.items, 'optionalAccess', _162 => _162.length]) && (
                 h(_pluginui.Stack, { gap: 5,}
                   , row.items.map((item, itemIndex) => (
-                    h('div', { key: `${item.item}-${itemIndex}`, style: { paddingLeft: 8, borderLeft: `2px solid ${theme.line}` },}
+                    h('div', { key: `${item.item}-${itemIndex}`, style: { paddingLeft: "8px", borderLeft: `2px solid ${theme.line}` },}
                       , h(_pluginui.Inline, { gap: 6, wrap: true, align: "center",}
                         , h('strong', null, item.item)
                         , h(Chip, { tone: "accent",}, t("tactics.scoreFit"), " " , item.fit)
                         , item.fit_grade && h(Chip, null, item.fit_grade)
                       )
-                      , !!_optionalChain([item, 'access', _143 => _143.reasons, 'optionalAccess', _144 => _144.length]) && h(_pluginui.Text, null, item.reasons.join(" · "))
+                      , !!_optionalChain([item, 'access', _163 => _163.reasons, 'optionalAccess', _164 => _164.length]) && h(_pluginui.Text, null, item.reasons.join(" · "))
                     )
                   ))
                 )
@@ -2016,10 +2173,10 @@ function AdvisorResultCard({ topic, result, t }) {
                 , entry.champion && h(_pluginui.Text, null, t("tactics.itemTarget", { hero: entry.champion }))
                 , entry.fit != null && h(Chip, { tone: "accent",}, t("tactics.scoreFit"), " " , entry.fit)
                 , entry.timing && h(_pluginui.Text, null, entry.timing)
-                , !!_optionalChain([entry, 'access', _145 => _145.recipe, 'optionalAccess', _146 => _146.length]) && entry.recipe.map((item, index) => (
+                , !!_optionalChain([entry, 'access', _165 => _165.recipe, 'optionalAccess', _166 => _166.length]) && entry.recipe.map((item, index) => (
                   h(Chip, { key: `${item}-${index}`,}, item)
                 ))
-                , !!_optionalChain([entry, 'access', _147 => _147.reasons, 'optionalAccess', _148 => _148.length]) && h(_pluginui.Text, null, entry.reasons.join(" · "))
+                , !!_optionalChain([entry, 'access', _167 => _167.reasons, 'optionalAccess', _168 => _168.length]) && h(_pluginui.Text, null, entry.reasons.join(" · "))
               )
             ))
           )
@@ -2045,7 +2202,7 @@ function AdvisorSection({ action, results, checkingMatch, t, onResult, onError }
   const [namesText, setNamesText] = _pluginui.useState.call(void 0, "")
   const [kind, setKind] = _pluginui.useState("equipment")
   const names = namesText.split(/[、,，\n]+/).map((name) => name.trim()).filter(Boolean).slice(0, 6)
-  const result = _optionalChain([results, 'optionalAccess', _149 => _149[topic]])
+  const result = _optionalChain([results, 'optionalAccess', _169 => _169[topic]])
   const values = {
     topic,
     ...(topic === "strength" ? { kind, champion: champion.trim() || undefined, names } : {}),
@@ -2120,7 +2277,7 @@ function VideoSection({ result, action, suggestion, t, onResult, onError }
         , h(_pluginui.Stack, { gap: 8,}
           , h(_pluginui.Text, null, t("tactics.videosHint"))
           , h(_pluginui.Inline, { gap: 8, wrap: true, align: "end",}
-            , h('label', { style: { flex: 1, minWidth: 180 },}
+            , h('label', { style: { flex: 1, minWidth: "180px" },}
               , t("tactics.videosQuery")
               , h('input', {
                 value: query,
@@ -2134,20 +2291,20 @@ function VideoSection({ result, action, suggestion, t, onResult, onError }
               , t("tactics.videosRun")
             )
           )
-          , _optionalChain([result, 'optionalAccess', _150 => _150.keyword]) && h(_pluginui.Text, null, t("tactics.videosKeyword", { keyword: result.keyword }))
-          , _optionalChain([result, 'optionalAccess', _151 => _151.status]) === "unavailable" && h(_pluginui.Alert, { tone: "warning", message: t("tactics.videosUnavailable"),} )
-          , _optionalChain([result, 'optionalAccess', _152 => _152.status]) === "not_found" && h(_pluginui.Text, null, t("tactics.videosNotFound"))
-          , _optionalChain([result, 'optionalAccess', _153 => _153.search_url]) && (
+          , _optionalChain([result, 'optionalAccess', _170 => _170.keyword]) && h(_pluginui.Text, null, t("tactics.videosKeyword", { keyword: result.keyword }))
+          , _optionalChain([result, 'optionalAccess', _171 => _171.status]) === "unavailable" && h(_pluginui.Alert, { tone: "warning", message: t("tactics.videosUnavailable"),} )
+          , _optionalChain([result, 'optionalAccess', _172 => _172.status]) === "not_found" && h(_pluginui.Text, null, t("tactics.videosNotFound"))
+          , _optionalChain([result, 'optionalAccess', _173 => _173.search_url]) && (
             h(_pluginui.Inline, { gap: 8,}
               , h(_pluginui.FileDownload, { href: result.search_url, label: t("tactics.videosOpenSearch"), tone: "default",} )
             )
           )
         )
       )
-      , _optionalChain([result, 'optionalAccess', _154 => _154.videos, 'optionalAccess', _155 => _155.map, 'call', _156 => _156((video) => (
+      , _optionalChain([result, 'optionalAccess', _174 => _174.videos, 'optionalAccess', _175 => _175.map, 'call', _176 => _176((video) => (
         h(Tile, { key: video.url,}
           , h(_pluginui.Stack, { gap: 4,}
-            , h('span', { style: { fontWeight: 700, fontSize: 14 },}, "▶ " , video.title)
+            , h('span', { style: { fontWeight: 700, fontSize: "14px" },}, "▶ " , video.title)
             , h(_pluginui.Text, null, [
               video.author && t("tactics.videoAuthor", { name: video.author }),
               video.duration,
@@ -2172,8 +2329,8 @@ function VideoSection({ result, action, suggestion, t, onResult, onError }
   const [error, setError] = _pluginui.useState.call(void 0, "")
   const [displayMode, setDisplayMode] = _pluginui.useState("normal")
   const [localSection, setLocalSection] = _pluginui.useState("match")
-  const section = _nullishCoalesce(_optionalChain([props, 'access', _157 => _157.workspace, 'optionalAccess', _158 => _158.section]), () => ( localSection))
-  const setSection = _nullishCoalesce(_optionalChain([props, 'access', _159 => _159.workspace, 'optionalAccess', _160 => _160.onSectionChange]), () => ( setLocalSection))
+  const section = _nullishCoalesce(_optionalChain([props, 'access', _177 => _177.workspace, 'optionalAccess', _178 => _178.section]), () => ( localSection))
+  const setSection = _nullishCoalesce(_optionalChain([props, 'access', _179 => _179.workspace, 'optionalAccess', _180 => _180.onSectionChange]), () => ( setLocalSection))
   const findLineups = actions.find(({ id }) => id === "tactics_lineups")
   const loadEquipment = actions.find(({ id }) => id === "tactics_equipment")
   const reportOutcome = actions.find(({ id }) => id === "tactics_reaction")
@@ -2186,20 +2343,22 @@ function VideoSection({ result, action, suggestion, t, onResult, onError }
   const analyze = actions.find(({ id }) => id === "tactics_analyze")
   const lineupActions = { pick: pickLineup, ask: askLineup, videos: findVideos }
   const enabled = Boolean(findLineups)
-  const role = _nullishCoalesce(_optionalChain([state, 'optionalAccess', _161 => _161.role]), () => ( "YUI"))
+  const role = _nullishCoalesce(_optionalChain([state, 'optionalAccess', _181 => _181.role]), () => ( "YUI"))
   const showError = (problem) => setError(problem.message || t("panel.actionFailed"))
   const clearError = () => setError("")
-  const visibleMetrics = metrics.filter((key) => _optionalChain([state, 'optionalAccess', _162 => _162.facts, 'optionalAccess', _163 => _163[key]]) != null)
-  const reaction = _optionalChain([state, 'optionalAccess', _164 => _164.reaction])
-  const reactionDelivery = _optionalChain([state, 'optionalAccess', _165 => _165.reaction_delivery])
-  const checkingMatch = _optionalChain([state, 'optionalAccess', _166 => _166.match_needs_confirmation]) === true
-  const target = _optionalChain([state, 'optionalAccess', _167 => _167.target_lineup])
-  const reactionWasSubmitted = Boolean(
-    _optionalChain([reactionDelivery, 'optionalAccess', _168 => _168.submitted])
-    && reactionDelivery.outcome === _optionalChain([reaction, 'optionalAccess', _169 => _169.outcome])
-    && reactionDelivery.persona === _optionalChain([reaction, 'optionalAccess', _170 => _170.persona])
-    && reactionDelivery.round === _optionalChain([reaction, 'optionalAccess', _171 => _171.round]),
-  )
+  const visibleMetrics = metrics.filter((key) => _optionalChain([state, 'optionalAccess', _182 => _182.facts, 'optionalAccess', _183 => _183[key]]) != null)
+  const reaction = _optionalChain([state, 'optionalAccess', _184 => _184.reaction])
+  const reactionDelivery = _optionalChain([state, 'optionalAccess', _185 => _185.reaction_delivery])
+  const checkingMatch = _optionalChain([state, 'optionalAccess', _186 => _186.match_needs_confirmation]) === true
+  const target = _optionalChain([state, 'optionalAccess', _187 => _187.target_lineup])
+  const ended = Boolean(_optionalChain([state, 'optionalAccess', _188 => _188.match_outcome])) && !checkingMatch
+  const delivery = _nullishCoalesce(_optionalChain([reactionDelivery, 'optionalAccess', _189 => _189.status]), () => ( (reactionDelivery ? reactionDelivery.submitted ? "submitted" : "failed" : "recorded")))
+  const deliveryLabels = {
+    submitted: "tactics.responseSubmitted", failed: "tactics.responseNotSubmitted",
+    pending: "tactics.responsePending", recorded: "tactics.responseRecorded", muted: "tactics.responseMuted",
+    previewed: "panel.narrationOutcome.previewed", retry_wait: "panel.narrationOutcome.retry_wait",
+  }
+  const hasBoard = Boolean(visibleMetrics.length || _optionalChain([state, 'optionalAccess', _190 => _190.has_lineup_facts]) || target)
   const available = {
     match: enabled,
     lineup: Boolean(findLineups),
@@ -2264,15 +2423,14 @@ function VideoSection({ result, action, suggestion, t, onResult, onError }
     h(_pluginui.Page, { title: props.workspace ? undefined : t("tactics.title"), subtitle: props.workspace ? undefined : t("tactics.subtitle"),}
       , h(_pluginui.Stack, { gap: 14,}
         , !enabled && h(_pluginui.Alert, { tone: "warning", message: t("panel.startPlugin"),} )
-        , checkingMatch && h(_pluginui.Alert, { tone: "info", message: t("tactics.confirmMatch"),} )
-        , enabled && (
+        , enabled && (!props.workspace || (current === "match" && !checkingMatch)) && (
           h(HeroHeader, {
             state: state,
             role: role,
             t: t,
-            extra: (
+            extra: !props.workspace && (
               h(Fragment, null
-                , !props.workspace && h(_pluginui.Button, { tone: displayMode !== "normal" ? "success" : "default", onClick: toggleFocusMode,}
+                , h(_pluginui.Button, { tone: displayMode !== "normal" ? "success" : "default", onClick: toggleFocusMode,}
                   , t(displayMode === "normal" ? "panel.openFocus" : "panel.exitFocus")
                 )
                 , h(_pluginui.RefreshButton, { label: t("panel.refresh"), onRefresh: clearError, onError: showError,} )
@@ -2284,18 +2442,23 @@ function VideoSection({ result, action, suggestion, t, onResult, onError }
         , error && h(_pluginui.Alert, { tone: "danger", message: error,} )
         , current === "match" && (
           h(Fragment, null
-            , !visibleMetrics.length && !checkingMatch && h(_pluginui.Text, null, t("tactics.noFacts"))
-            , _optionalChain([state, 'optionalAccess', _172 => _172.match_fact_provenance]) && Object.keys(state.match_fact_provenance).length > 0 && (
-              h(_pluginui.Text, null
-                , t("panel.factSource", {
-                  source: t(`panel.source.${Object.values(state.match_fact_provenance)[0].source}`, {
-                    defaultValue: Object.values(state.match_fact_provenance)[0].source,
-                  }),
-                  age: Object.values(state.match_fact_provenance)[0].age_seconds,
-                })
+            , !checkingMatch && !ended && (
+              h('div', { className: "jcc-shortcuts", style: { display: "flex", gap: "10px", flexWrap: "wrap" },}
+                , findLineups && (
+                  h(_pluginui.ActionButton, { action: findLineups, values: { mode: _optionalChain([state, 'optionalAccess', _191 => _191.has_lineup_facts]) ? "fit" : "browse" },
+                    tone: "primary", onResult: () => { clearError(); setSection("lineup") }, onError: showError,}
+                    , t(_optionalChain([state, 'optionalAccess', _192 => _192.has_lineup_facts]) ? "tactics.fit" : "tactics.browse")
+                  )
+                )
+                , loadEquipment && h(_pluginui.Button, { tone: "default", onClick: () => setSection("equipment"),}, t("tactics.quickGear"))
+                , searchCatalogue && h(_pluginui.Button, { tone: "default", onClick: () => setSection("library"),}, t("tactics.quickSearch"))
               )
             )
-            , _optionalChain([state, 'optionalAccess', _173 => _173.recent_events, 'optionalAccess', _174 => _174.length]) ? (
+            , !hasBoard && !checkingMatch && !ended && pickLineup && _optionalChain([state, 'optionalAccess', _193 => _193.preview_lineups, 'optionalAccess', _194 => _194.length]) ? (
+              h(SeasonPicks, { entries: state.preview_lineups, pick: pickLineup, t: t, onResult: clearError, onError: showError,} )
+            ) : null
+            , ended && _optionalChain([state, 'optionalAccess', _195 => _195.recap, 'optionalAccess', _196 => _196.length]) ? h(MatchRecap, { rows: state.recap, role: role, t: t,} ) : null
+            , !ended && _optionalChain([state, 'optionalAccess', _197 => _197.recent_events, 'optionalAccess', _198 => _198.length]) ? (
               h(Pane, { icon: "⚡", title: t("panel.recentEvents"),}
                 , state.recent_events.map((event, index) => (
                   h(_pluginui.Inline, { key: `${event.type}-${index}`, gap: 8, align: "center", wrap: true,}
@@ -2307,7 +2470,7 @@ function VideoSection({ result, action, suggestion, t, onResult, onError }
                 ))
               )
             ) : null
-            , _optionalChain([state, 'optionalAccess', _175 => _175.event_narration]) && (
+            , _optionalChain([state, 'optionalAccess', _199 => _199.event_narration]) && (state.event_narration.pending_count > 0 || Boolean(state.event_narration.last_outcome)) && !ended && (
               h(Pane, { icon: "🔊", title: t("panel.eventNarration"),}
                 , h(_pluginui.Text, null
                   , t("panel.eventNarrationSummary", {
@@ -2324,48 +2487,52 @@ function VideoSection({ result, action, suggestion, t, onResult, onError }
                 )
               )
             )
-            , _optionalChain([state, 'optionalAccess', _176 => _176.advice, 'optionalAccess', _177 => _177.length]) ? (
+            , !ended && _optionalChain([state, 'optionalAccess', _200 => _200.advice, 'optionalAccess', _201 => _201.length]) ? (
               h(Pane, { icon: "💡", title: t("tactics.advice", { round: state.advice_round }),}
                 , state.advice.map((advice, index) => (
-                  h('div', { key: index, style: { borderLeft: "3px solid #ec4899", paddingLeft: 10, display: "flex", flexDirection: "column", gap: 2 },}
+                  h('div', { key: index, style: { borderLeft: "3px solid #55b6a4", paddingLeft: "10px", display: "flex", flexDirection: "column", gap: "2px" },}
                     , h('span', { style: { fontWeight: 600 },}, advice.next)
-                    , advice.reason && h('span', { style: { fontSize: 12, opacity: 0.8 },}, advice.reason)
-                    , advice.recheck && h('span', { style: { fontSize: 12, opacity: 0.8 },}, advice.recheck)
+                    , advice.reason && h('span', { style: { fontSize: "12px", opacity: 0.8 },}, advice.reason)
+                    , advice.recheck && h('span', { style: { fontSize: "12px", opacity: 0.8 },}, advice.recheck)
                   )
                 ))
               )
             ) : null
-            , h(NeedsPane, {
-              result: _optionalChain([state, 'optionalAccess', _178 => _178.analysis, 'optionalAccess', _179 => _179.needs]),
-              action: analyze,
-              checkingMatch: checkingMatch,
-              t: t,
-              onResult: clearError,
-              onError: showError,}
+            , !checkingMatch && !ended && hasBoard && (
+              h('div', { className: "jcc-analysis-pair", style: { display: "grid", gap: "14px" },}
+                , h(NeedsPane, {
+                  result: _optionalChain([state, 'optionalAccess', _202 => _202.analysis, 'optionalAccess', _203 => _203.needs]),
+                  action: analyze,
+                  checkingMatch: checkingMatch,
+                  t: t,
+                  onResult: clearError,
+                  onError: showError,}
+                )
+                , h(CarouselPane, {
+                  result: _optionalChain([state, 'optionalAccess', _204 => _204.analysis, 'optionalAccess', _205 => _205.carousel]),
+                  action: analyze,
+                  checkingMatch: checkingMatch,
+                  t: t,
+                  onResult: clearError,
+                  onError: showError,}
+                )
+              )
             )
-            , h(CarouselPane, {
-              result: _optionalChain([state, 'optionalAccess', _180 => _180.analysis, 'optionalAccess', _181 => _181.carousel]),
-              action: analyze,
-              checkingMatch: checkingMatch,
-              t: t,
-              onResult: clearError,
-              onError: showError,}
-            )
-            , target ? (
-              h(TargetLineupCard, { target: target, question: _optionalChain([state, 'optionalAccess', _182 => _182.lineup_question]), actions: lineupActions, role: role, t: t, onResult: clearError, onError: showError,} )
-            ) : findLineups && (
+            , target && !ended ? (
+              h(TargetLineupCard, { target: target, question: _optionalChain([state, 'optionalAccess', _206 => _206.lineup_question]), actions: lineupActions, role: role, t: t, onResult: clearError, onError: showError,} )
+            ) : findLineups && !ended && !checkingMatch && hasBoard && (
               h(Pane, { icon: "🧩", title: t("tactics.noTarget"), extra: h(_pluginui.Button, { tone: "success", onClick: () => { setSection("lineup") },}, t("tactics.goConsult")),} )
             )
             , reportOutcome && !checkingMatch && (
               h(Pane, { icon: "🎉", title: t("tactics.cheers"),}
                 , h(_pluginui.Stack, { gap: 10,}
-                  , h(_pluginui.Inline, { gap: 8, wrap: true,}
-                    , outcomes.map((outcome) => (
+                  , h('div', { className: "jcc-result-actions", style: { display: "flex", flexWrap: "wrap", gap: "8px" },}
+                    , outcomes.filter(outcome => !ended || outcome.startsWith("match_")).map((outcome) => (
                       h(_pluginui.ActionButton, {
                         key: outcome,
                         action: reportOutcome,
                         values: { outcome },
-                        tone: _optionalChain([reaction, 'optionalAccess', _183 => _183.outcome]) === outcome ? "primary" : "default",
+                        tone: _optionalChain([reaction, 'optionalAccess', _207 => _207.outcome]) === outcome ? "primary" : "default",
                         onResult: clearError,
                         onError: showError,}
 
@@ -2376,16 +2543,15 @@ function VideoSection({ result, action, suggestion, t, onResult, onError }
                   , reaction && (
                     h(Fragment, null
                       , reaction.round && h(_pluginui.Text, null, t("tactics.reactionRound", { round: reaction.round }))
-                      , h(_pluginui.Text, null, t(
-                        reactionWasSubmitted ? "tactics.responseSubmitted" : "tactics.responseNotSubmitted",
-                        { role },
-                      ))
-                      , askReaction && (
+                      , h('div', { role: "status", className: "jcc-delivery", 'data-status': delivery,}
+                        , t(deliveryLabels[delivery], { role })
+                      )
+                      , askReaction && delivery !== "pending" && delivery !== "retry_wait" && (
                         h(_pluginui.Inline, { gap: 8, align: "center", wrap: true,}
                           , h(_pluginui.ActionButton, {
                             action: askReaction,
                             values: {},
-                            onResult: () => { clearError(); void props.api.refresh() },
+                            onResult: clearError,
                             onError: showError,}
 
                             , t("tactics.askAgain", { role })
@@ -2415,11 +2581,11 @@ function VideoSection({ result, action, suggestion, t, onResult, onError }
           h(_pluginui.Stack, { gap: 12,}
             , checkingMatch
               ? h(_pluginui.Text, null, t("tactics.confirmMatch"))
-              : h(EquipmentCard, { action: loadEquipment, result: _optionalChain([state, 'optionalAccess', _184 => _184.equipment]), t: t, onResult: clearError, onError: showError,} )
+              : h(EquipmentCard, { action: loadEquipment, result: _optionalChain([state, 'optionalAccess', _208 => _208.equipment]), t: t, onResult: clearError, onError: showError,} )
 
             , h(AdvisorSection, {
               action: analyze,
-              results: _optionalChain([state, 'optionalAccess', _185 => _185.analysis]),
+              results: _optionalChain([state, 'optionalAccess', _209 => _209.analysis]),
               checkingMatch: checkingMatch,
               t: t,
               onResult: clearError,
@@ -2428,13 +2594,13 @@ function VideoSection({ result, action, suggestion, t, onResult, onError }
           )
         )
         , current === "matchup" && (
-          h(MatchupSection, { result: _optionalChain([state, 'optionalAccess', _186 => _186.analysis, 'optionalAccess', _187 => _187.matchup]), action: analyze, checkingMatch: checkingMatch, t: t, onResult: clearError, onError: showError,} )
+          h(MatchupSection, { result: _optionalChain([state, 'optionalAccess', _210 => _210.analysis, 'optionalAccess', _211 => _211.matchup]), action: analyze, checkingMatch: checkingMatch, t: t, onResult: clearError, onError: showError,} )
         )
         , current === "videos" && findVideos && (
           h(VideoSection, {
-            result: _optionalChain([state, 'optionalAccess', _188 => _188.videos]),
+            result: _optionalChain([state, 'optionalAccess', _212 => _212.videos]),
             action: findVideos,
-            suggestion: _nullishCoalesce(_optionalChain([target, 'optionalAccess', _189 => _189.lineup, 'access', _190 => _190.name]), () => ( t("tactics.videosDefault"))),
+            suggestion: _nullishCoalesce(_optionalChain([target, 'optionalAccess', _213 => _213.lineup, 'access', _214 => _214.name]), () => ( t("tactics.videosDefault"))),
             t: t,
             onResult: clearError,
             onError: showError,}
@@ -2443,12 +2609,12 @@ function VideoSection({ result, action, suggestion, t, onResult, onError }
         , current === "library" && (
           h(Fragment, null
             , searchCatalogue && (
-              h(SearchCard, { action: searchCatalogue, result: _optionalChain([state, 'optionalAccess', _191 => _191.search]), role: role, t: t, onResult: clearError, onError: showError,} )
+              h(SearchCard, { action: searchCatalogue, result: _optionalChain([state, 'optionalAccess', _215 => _215.search]), role: role, t: t, onResult: clearError, onError: showError,} )
             )
             , h(CatalogueCard, {
               action: refreshCatalogue,
-              status: _optionalChain([state, 'optionalAccess', _192 => _192.catalogue]),
-              refresh: _optionalChain([state, 'optionalAccess', _193 => _193.catalogue_refresh]),
+              status: _optionalChain([state, 'optionalAccess', _216 => _216.catalogue]),
+              refresh: _optionalChain([state, 'optionalAccess', _217 => _217.catalogue_refresh]),
               t: t,
               onResult: clearError,
               onError: showError,}
@@ -2487,15 +2653,73 @@ var _tactics = require('./tactics'); var _tactics2 = _interopRequireDefault(_tac
 
 
 
-const sections = [
-  { id: "match", icon: "◈" },
-  { id: "lineup", icon: "♟" },
-  { id: "equipment", icon: "✦" },
-  { id: "matchup", icon: "⚔" },
-  { id: "videos", icon: "▶" },
-  { id: "library", icon: "▤" },
-  { id: "companion", icon: "♡" },
-]
+const sections = ["match", "lineup", "equipment", "matchup", "videos", "library", "companion"]
+
+function MatchControls({ companion, ended }) {
+  const { state, actions, t } = companion
+  const control = actions.find(action => action.id === "companion_control")
+  const vision = actions.find(action => action.id === "companion_vision")
+  const answer = actions.find(action => action.id === "answer_launch_invitation")
+  if (!control || !state) return null
+  if (state.match_needs_confirmation) {
+    return (
+      h(Fragment, null
+        , h(_pluginui.ActionButton, { action: control, values: { action: "resume_match" },}, t("panel.resumeMatch"))
+        , h(_pluginui.ActionButton, { action: control, values: { action: "new_match" }, tone: "default", confirm: t("panel.newMatchConfirm"),}
+          , t("panel.newMatch")
+        )
+      )
+    )
+  }
+  const invitation = state.mode === "idle" && state.launch_invitation
+  if (invitation && answer) {
+    return (
+      h(Fragment, null
+        , h(_pluginui.ActionButton, { action: answer, values: { token: invitation, decision: "watch" }, confirm: t("panel.watchConfirm"),}
+          , t("panel.acceptAndWatch")
+        )
+        , h(_pluginui.ActionButton, { action: answer, values: { token: invitation, decision: "accept" }, tone: "default",}
+          , t("panel.acceptQuietly")
+        )
+        , h(_pluginui.ActionButton, { action: answer, values: { token: invitation, decision: "skip" }, tone: "default",}
+          , t("panel.skipInvite")
+        )
+      )
+    )
+  }
+  if (ended) {
+    return (
+      h(Fragment, null
+        , state.mode === "watching" && (
+          h(_pluginui.ActionButton, { action: control, values: { action: "quiet" }, tone: "default",}, t("panel.pauseWatching"))
+        )
+        , h(_pluginui.ActionButton, { action: control, values: { action: "new_match" }, confirm: t("panel.newMatchConfirm"),}
+          , t("panel.newMatch")
+        )
+      )
+    )
+  }
+  return (
+    h(Fragment, null
+      , state.mode === "idle" && (
+        h(_pluginui.ActionButton, { action: control, values: { action: "start" }, tone: "default",}, t("mode.quiet.label"))
+      )
+      , state.mode !== "idle" && vision && _optionalChain([state, 'access', _ => _.vision_tokens, 'optionalAccess', _2 => _2.look]) && !state.look_pending && (
+        h(_pluginui.ActionButton, { action: vision, values: { action: "look", token: state.vision_tokens.look },
+          confirm: state.mode === "watching" ? undefined : t("desktop.lookConfirm"), tone: "default",}
+          , t("panel.look")
+        )
+      )
+      , state.mode === "watching" ? (
+        h(_pluginui.ActionButton, { action: control, values: { action: "quiet" }, tone: "default",}, t("panel.pauseWatching"))
+      ) : vision && _optionalChain([state, 'access', _3 => _3.vision_tokens, 'optionalAccess', _4 => _4.watch]) && !state.look_pending && (
+        h(_pluginui.ActionButton, { action: vision, values: { action: "watch", token: state.vision_tokens.watch }, confirm: t("panel.watchConfirm"),}
+          , t("mode.watching.label")
+        )
+      )
+    )
+  )
+}
 
  function Desktop({ client }) {
   const [snapshot, setSnapshot] = _pluginui.useState.call(void 0, client.snapshot)
@@ -2503,20 +2727,30 @@ const sections = [
   const [refreshing, setRefreshing] = _pluginui.useState.call(void 0, false)
   const { companion, tactics, connected, error } = snapshot
   const t = tactics.t
-  const role = _nullishCoalesce(_optionalChain([companion, 'access', _ => _.state, 'optionalAccess', _2 => _2.role]), () => ( "Yui"))
-  const mode = _nullishCoalesce(_optionalChain([companion, 'access', _3 => _3.state, 'optionalAccess', _4 => _4.mode]), () => ( "idle"))
+  const role = _nullishCoalesce(_optionalChain([companion, 'access', _5 => _5.state, 'optionalAccess', _6 => _6.role]), () => ( "Yui"))
+  const mode = _nullishCoalesce(_optionalChain([companion, 'access', _7 => _7.state, 'optionalAccess', _8 => _8.mode]), () => ( "idle"))
   const label = (id) => t(id === "companion" ? "desktop.companion" : `tactics.section.${id}`)
-  const gameStatus = _optionalChain([companion, 'access', _5 => _5.state, 'optionalAccess', _6 => _6.board_window_available])
+  const gameStatus = _optionalChain([companion, 'access', _9 => _9.state, 'optionalAccess', _10 => _10.board_window_available])
     ? "panel.boardDetected"
-    : _optionalChain([companion, 'access', _7 => _7.state, 'optionalAccess', _8 => _8.game_detected]) ? "panel.launcherDetected" : "panel.gameNotDetected"
+    : _optionalChain([companion, 'access', _11 => _11.state, 'optionalAccess', _12 => _12.game_detected]) ? "panel.launcherDetected" : "panel.gameNotDetected"
   // The companion panel does not poll inside this window, so refresh faster while a prompt waits for the player.
   const pending = companion.state
+  const persona = _optionalChain([pending, 'optionalAccess', _13 => _13.personas, 'optionalAccess', _14 => _14.find, 'call', _15 => _15(item => item.id === pending.persona)])
+  const catalogue = _optionalChain([pending, 'optionalAccess', _16 => _16.catalogue])
+  const activePrompt = _optionalChain([pending, 'optionalAccess', _17 => _17.match_needs_confirmation]) || (mode === "idle" && _optionalChain([pending, 'optionalAccess', _18 => _18.launch_invitation]))
+  const lookStatus = _optionalChain([pending, 'optionalAccess', _19 => _19.look_status])
+    ? t(`look.${pending.look_status}`, { role, defaultValue: t("panel.waitingForBoard") })
+    : _optionalChain([pending, 'optionalAccess', _20 => _20.look_feedback])
   const needsFastRefresh = Boolean(
-    _optionalChain([pending, 'optionalAccess', _9 => _9.look_pending]) || _optionalChain([pending, 'optionalAccess', _10 => _10.look_status]) === "sent" || _optionalChain([pending, 'optionalAccess', _11 => _11.launch_invitation])
-    || _optionalChain([pending, 'optionalAccess', _12 => _12.match_needs_confirmation]) || _optionalChain([pending, 'optionalAccess', _13 => _13.waiting_for_board]),
+    _optionalChain([pending, 'optionalAccess', _21 => _21.look_pending]) || _optionalChain([pending, 'optionalAccess', _22 => _22.look_status]) === "sent" || _optionalChain([pending, 'optionalAccess', _23 => _23.launch_invitation])
+    || _optionalChain([pending, 'optionalAccess', _24 => _24.match_needs_confirmation]) || _optionalChain([pending, 'optionalAccess', _25 => _25.waiting_for_board]) || _optionalChain([pending, 'optionalAccess', _26 => _26.event_narration, 'optionalAccess', _27 => _27.pending_count]),
   )
 
   _pluginui.useEffect.call(void 0, () => client.subscribe(setSnapshot), [client])
+  _pluginui.useEffect.call(void 0, () => {
+    window.scrollTo(0, 0)
+    _optionalChain([document, 'access', _28 => _28.querySelector, 'call', _29 => _29(".jcc-nav-button.is-active"), 'optionalAccess', _30 => _30.scrollIntoView, 'call', _31 => _31({ block: "nearest", inline: "nearest" })])
+  }, [section])
   _pluginui.useEffect.call(void 0, () => {
     const refresh = () => {
       if (document.visibilityState === "visible") void client.refresh().catch(() => {})
@@ -2544,14 +2778,14 @@ const sections = [
     h('div', { className: "jcc-workspace",}
       , h('aside', { className: "jcc-sidebar",}
         , h('div', { className: "jcc-brand",}
-          , h('span', { className: "jcc-brand-mark", 'aria-hidden': "true",}, "✦")
+          , h('img', { className: "jcc-brand-mark", src: "./favicon.svg", width: 42, height: 42, alt: "",} )
           , h('div', null
             , h('strong', null, t("desktop.title"))
             , h('span', null, t("desktop.subtitle", { role }))
           )
         )
         , h('nav', { className: "jcc-navigation", 'aria-label': t("desktop.navigation"),}
-          , sections.map(({ id, icon }) => (
+          , sections.map(id => (
             h('button', {
               key: id,
               type: "button",
@@ -2559,7 +2793,7 @@ const sections = [
               'aria-current': section === id ? "page" : undefined,
               onClick: () => setSection(id),}
 
-              , h('span', { 'aria-hidden': "true",}, icon)
+              , h('span', { 'aria-hidden': "true", className: `jcc-icon jcc-icon-${id}`,} )
               , label(id)
             )
           ))
@@ -2568,23 +2802,36 @@ const sections = [
           , h('span', { className: connected ? "jcc-connection is-connected" : "jcc-connection",}
             , t(connected ? "desktop.connected" : "desktop.disconnected")
           )
-          , h('strong', null, role)
-          , h('span', null, t(`mode.${mode}.label`))
-          , h('span', null, t(gameStatus))
+          , connected && (
+            h(Fragment, null
+              , h('strong', null, role)
+              , persona && h('span', null, t(`persona.${persona.id}.label`, { defaultValue: persona.label }))
+              , h('span', null, t(`mode.${mode}.label`))
+              , h('span', null, t(gameStatus))
+            )
+          )
         )
       )
       , h('main', { className: "jcc-main", id: "jcc-main",}
         , h('header', { className: "jcc-toolbar",}
           , h('div', null
-            , h('span', { className: "jcc-toolbar-eyebrow",}, t("desktop.title"))
             , h('h1', null, label(section))
+            , connected && catalogue && (
+              h('span', { className: "jcc-toolbar-season",}
+                , catalogue.season, " · "  , catalogue.version
+                , (catalogue.stale || Boolean(_optionalChain([catalogue, 'access', _32 => _32.issues, 'optionalAccess', _33 => _33.length]))) && (
+                  h('button', { type: "button", onClick: () => setSection("library"),}, t("desktop.catalogueWarning"))
+                )
+              )
+            )
           )
           , h('div', { className: "jcc-toolbar-actions",}
-            , section !== "companion" && (
-              h(_pluginui.Button, { tone: "default", onClick: () => { setSection("companion") },}, t("desktop.companion"))
+            , connected && section !== "companion" && !activePrompt && (
+              h(MatchControls, { companion: companion, ended: Boolean(_optionalChain([tactics, 'access', _34 => _34.state, 'optionalAccess', _35 => _35.match_outcome])),} )
             )
-            , h(_pluginui.Button, { disabled: refreshing, tone: "default", onClick: refresh,}
-              , t(refreshing ? "desktop.refreshing" : "panel.refresh")
+            , h('button', { type: "button", className: "jcc-refresh", disabled: refreshing, onClick: refresh,
+              title: t(refreshing ? "desktop.refreshing" : "panel.refresh"), 'aria-label': t("panel.refresh"),}
+              , h('span', { className: "jcc-icon jcc-icon-refresh" , 'aria-hidden': "true",} )
             )
           )
         )
@@ -2593,7 +2840,21 @@ const sections = [
             , h(_pluginui.Alert, { tone: "warning", message: error,} )
           )
         )
-        , h('div', { className: "jcc-content",}
+        , connected && section !== "companion" && activePrompt && (
+          h('div', { className: "jcc-urgent", role: "status",}
+            , h('strong', null, t(_optionalChain([pending, 'optionalAccess', _36 => _36.match_needs_confirmation]) ? "panel.confirmMatch" : "panel.invite"))
+            , h('div', { className: "jcc-toolbar-actions",}, h(MatchControls, { companion: companion,} ))
+          )
+        )
+        , connected && section !== "companion" && !activePrompt && (lookStatus || _optionalChain([pending, 'optionalAccess', _37 => _37.look_pending]) || _optionalChain([pending, 'optionalAccess', _38 => _38.mouse_passthrough_issue])) && (
+          h('div', { className: "jcc-feedback", role: "status",}
+            , _optionalChain([pending, 'optionalAccess', _39 => _39.mouse_passthrough_issue])
+              ? t(`mouse.${pending.mouse_passthrough_issue}`)
+              : _optionalChain([pending, 'optionalAccess', _40 => _40.look_failed]) ? t("look.failed", { message: lookStatus }) : lookStatus || t("panel.waitingForBoard")
+            , h(_pluginui.Button, { tone: "default", onClick: () => setSection("companion"),}, t("desktop.companion"))
+          )
+        )
+        , h('div', { className: "jcc-content", inert: connected ? undefined : true,}
           , section === "companion"
             ? h(_panel2.default, { ...companion, desktop: true,} )
             : h(_tactics2.default, { ...tactics, workspace: { section, onSectionChange: setSection },} )

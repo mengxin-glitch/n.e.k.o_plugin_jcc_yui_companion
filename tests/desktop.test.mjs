@@ -15,7 +15,7 @@ const page = new URL("ui/?locale=en", pluginRoot);
 const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), { status, headers });
 const makeContext = (id, marker = "first") => ({
   state: { marker },
-  actions: (id === "main" ? ["companion_control", "set_event_narration"] : ["tactics_lineups"]).map(id => ({ id })),
+  actions: (id === "main" ? ["companion_control", "companion_vision", "set_event_narration"] : ["tactics_lineups"]).map(id => ({ id })),
   i18n: {
     messages: {
       "zh-CN": { "hello": "你好，{role}", "desktop.connectionError": "连接失败 {message}" },
@@ -100,6 +100,46 @@ test("refresh combines both surfaces and reuses an in-flight refresh", async () 
   client.dispose();
 });
 
+for (const staleResponse of ["success", "failure"]) {
+  test(`a late poll ${staleResponse} cannot cover a completed action`, async () => {
+    const pending = Promise.withResolvers();
+    const entered = Promise.withResolvers();
+    let marker = "initial";
+    let writes = 0;
+    const client = clientWith(async (url, options) => {
+      if (url.pathname.endsWith("/ui-info")) return registeredUiInfo(url);
+      if (url.pathname.endsWith("/csrf-token")) return json({ csrf_token: "test" });
+      if (options.method === "POST") {
+        writes++;
+        marker = "updated";
+        return json({ result: { status: "ok" } });
+      }
+      const id = idFrom(url);
+      const reading = marker;
+      if (reading === "stale" && id === "main") {
+        entered.resolve();
+        await pending.promise;
+        if (staleResponse === "failure") return json({ detail: "obsolete" }, 503);
+      }
+      return json(makeContext(id, reading));
+    });
+    await client.refresh();
+    const seen = [];
+    client.subscribe(state => seen.push([state.companion.state.marker, state.tactics.state.marker]));
+    marker = "stale";
+    const poll = client.refresh();
+    await entered.promise;
+    await client.call("companion_control", { action: "quiet" });
+    const afterAction = client.refresh();
+    pending.resolve();
+    await Promise.all([poll, afterAction]);
+    assert.equal(writes, 1);
+    assert.deepEqual(seen, [["updated", "updated"]]);
+    assert.equal(client.snapshot().connected, true);
+    client.dispose();
+  });
+}
+
 test("a partial refresh failure preserves the last complete match snapshot", async () => {
   let failing = false;
   const client = clientWith(async url => {
@@ -177,17 +217,20 @@ test("actions use the correct surface and the host CSRF token", async () => {
   assert.deepEqual(await client.call("companion_control", { action: "quiet" }), { status: "ok" });
   await client.call("set_event_narration", { setting: "health_drop", enabled: false });
   await client.call("tactics_lineups", { mode: "browse" });
+  await client.call("companion_vision", { action: "watch", token: "current-panel" });
   assert.equal(tokens, 1);
   assert.equal(JSON.parse(posts[0].body).surface_id, "main");
   const narration = JSON.parse(posts[1].body);
   assert.equal(narration.surface_id, "main");
   assert.deepEqual(narration.args, { setting: "health_drop", enabled: false });
   assert.equal(JSON.parse(posts[2].body).surface_id, "tactics");
+  assert.equal(JSON.parse(posts[3].body).surface_id, "main");
+  assert.deepEqual(JSON.parse(posts[3].body).args, { action: "watch", token: "current-panel" });
   assert.equal(posts[0].headers["X-CSRF-Token"], "test-token");
   assert.equal(posts[0].credentials, "same-origin");
   assert.equal(posts[0].redirect, "error");
   await assert.rejects(client.call("unexposed_action"), /has not exposed 'unexposed_action'/);
-  assert.equal(posts.length, 3);
+  assert.equal(posts.length, 4);
   client.dispose();
 });
 

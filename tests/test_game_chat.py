@@ -133,7 +133,7 @@ def test_panel_and_chat_overrides_keep_match_and_watch_state(monkeypatch):
     monkeypatch.setattr(session, "_capture_problem", lambda: "")
 
     async def check():
-        await session.companion(action="watch")
+        await session.companion(action="watch", from_panel=True)
         watch_revision = session.watch_revision
         match_generation = session.match_generation
         session.match.update({"round": "4-2", "gold": 29}, "player", clock.now)

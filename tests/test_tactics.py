@@ -84,6 +84,8 @@ def test_reporting_a_result_submits_a_response_request_without_claiming_playback
         assert notice["ai_behavior"] == "respond"
         assert notice["target_lanlan"] == "YUI"
         assert "赢得了整局" in notice["parts"][0]["text"]
+        await session.companion(action="reaction", outcome="match_win")
+        assert tactics.state()["reaction_delivery"] is None
 
     asyncio.run(check())
 

@@ -196,6 +196,35 @@ def test_emblem_opens_the_next_tier_on_a_unit_without_the_trait():
     assert [holder["champion"] for holder in option["holders"]] == ["法师丙"]
 
 
+def test_emblem_requires_a_holder_who_can_add_a_new_trait_member():
+    for worn in ({"equipment": ["测试纹章"]}, {"emblems": ["测试纹章"]}, {"emblems": ["测试"]}):
+        board = [{"name": "坦克甲"}, {"name": "法师丙", **worn}]
+        facts = {"board": board, "items": ["测试纹章"]}
+        blocked = run(facts, topic="emblems")
+        assert blocked["options"] == []
+        assert "法师丙戴" not in blocked["next"]
+        available = run({**facts, "board": [*board, {"name": "治疗丁"}]}, topic="emblems")
+        assert [holder["champion"] for holder in available["options"][0]["holders"]] == ["治疗丁"]
+
+
+def test_two_emblems_require_two_distinct_holders_and_enough_inventory():
+    data = {**DATA, "raceurl": {**DATA["raceurl"], "1": {"name": "测试羁绊", "numList": "3"}}}
+    facts = {"board": [{"name": "坦克甲"}, {"name": "法师丙"}, {"name": "法师丙"}], "items": ["测试纹章"]}
+    request = {"topic": "emblems"}
+    assert advise(SEASON, data, facts, request)["options"] == []
+
+    facts["board"][-1] = {"name": "治疗丁"}
+    partial = advise(SEASON, data, facts, request)["options"][0]
+    assert partial["emblems_needed"] == 2
+    assert not partial["ready"] and not partial["craftable_now"]
+    facts["components"] = ["斗篷", "女神之泪"]
+    sufficient = advise(SEASON, data, facts, request)
+    assert sufficient["options"][0]["craftable_now"]
+    assert "法师丙" in sufficient["next"] and "治疗丁" in sufficient["next"]
+    facts["items"] = []
+    assert not advise(SEASON, data, facts, request)["options"][0]["craftable_now"]
+
+
 def test_library_lists_a_category_without_long_effects():
     heroes = run({}, topic="library", category="hero", cost=2)
     assert [entry["name"] for entry in heroes["entries"]] == ["射手乙", "治疗丁"]
@@ -221,13 +250,28 @@ def test_needs_name_missing_frontline_items_carry_items_and_near_traits():
     assert "女神之泪" in result["wanted_components"]
 
 
-def test_carousel_prefers_the_slot_that_completes_an_item_and_a_trait():
+def test_carousel_separates_an_immediate_craft_from_a_new_trait_member():
     slots = [{"champion": "法师丙", "item": "女神之泪"}, {"champion": "治疗丁", "item": "锁子甲"}]
     result = run(NEEDS_FACTS, topic="carousel", carousel=slots)
 
-    assert result["slots"][0]["champion"] == "法师丙"
-    assert "拿到就能合重伤刀" in result["slots"][0]["reasons"]
+    new_member, duplicate = result["slots"]
+    assert new_member["champion"] == "治疗丁"
+    assert "能把另一羁绊开到下一档" in new_member["reasons"]
+    assert duplicate["champion"] == "法师丙"
+    assert "拿到就能合重伤刀" in duplicate["reasons"]
+    assert not any("下一档" in reason for reason in duplicate["reasons"])
     assert run(NEEDS_FACTS, topic="carousel")["wanted_components"]
+
+
+def test_carousel_only_counts_new_fielded_names_towards_a_trait():
+    facts = {"board": [{"name": "坦克甲", "stars": 2}], "bench": [{"name": "射手乙"}]}
+    slots = [{"champion": "坦克甲"}, {"champion": "射手乙"}]
+    result = run(facts, topic="carousel", carousel=slots)
+    incoming, duplicate = result["slots"]
+    assert incoming["champion"] == "射手乙"
+    assert any("测试羁绊" in reason for reason in incoming["reasons"])
+    assert all("测试羁绊" not in reason for reason in duplicate["reasons"])
+    assert run({"board": facts["board"]}, topic="carousel", carousel=slots)["slots"][0]["champion"] == "射手乙"
 
 
 def test_star_stats_read_each_published_star_row():

@@ -40,7 +40,7 @@ def test_manifest_lists_panel_actions_when_the_host_falls_back_from_package_meta
     plugin = tomllib.loads((ROOT / "plugin.toml").read_text(encoding="utf-8"))["plugin"]
     entries = {entry["id"] for entry in plugin["entries"]}
     assert entries == {
-        "companion_control", "set_launch_invitation", "set_companion_persona", "answer_launch_invitation",
+        "companion_control", "companion_vision", "set_launch_invitation", "set_companion_persona", "answer_launch_invitation",
         "set_game_chat_mode", "set_event_narration",
         "tactics_lineups", "tactics_equipment", "tactics_reaction", "tactics_ask_reaction",
         "tactics_search", "tactics_refresh_catalogue", "tactics_analyze",
@@ -149,8 +149,9 @@ def test_all_surface_translation_keys_and_dynamic_key_families_exist():
         "mouse.{}": ("host_layout", "failed"),
         "panel.equipmentCatalogue.{}": ("checking", "current", "stale", "unavailable"),
         "panel.focusResult.{}": ("declined", "cancelled", "unsupported", "busy", "failed"),
-            "panel.installation.{}": ("board_available", "launcher_only", "not_found"),
+        "panel.installation.{}": ("board_available", "launcher_only", "not_found", "configured_missing"),
         "panel.metric.{}": metrics,
+        "panel.tool.{}": ("jcc_companion", "jcc_knowledge", "jcc_coach", "jcc_pool", "jcc_augment_pool", "jcc_advisor"),
         "panel.eventPriority.{}": ("critical", "normal"),
         "panel.eventNarration.{}": ("idle", "deferred", "ready", "blocked"),
         "panel.narrationEvent.{}": NARRATION_EVENT_TYPES,
@@ -219,7 +220,7 @@ def test_dedicated_golden_spatula_panel_is_packaged_alongside_hosted_surfaces() 
         assert hashlib.sha256(text.encode("utf-8")).hexdigest() == expected_hash
     for asset in (
         "desktop.css", "desktop.js", "client.js", "favicon.svg", "neko-ui.js", "neko-ui.css", "surfaces.js",
-        "startup-locales.js",
+        "startup-locales.js", "navigation.css",
     ):
         assert (ROOT / "static" / asset).is_file(), asset
 

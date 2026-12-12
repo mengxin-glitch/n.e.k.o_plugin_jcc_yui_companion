@@ -29,7 +29,11 @@ def test_published_pool_count_requires_matching_version_and_single_champion():
     verified = report(SEASON, TABLES, **args)
     assert verified["starting_copies"] == 10 and verified["remaining_at_most"] == 2
     assert verified["catalog_by_cost"] == [{"cost": 4, "entries": 2}]
-    unknown = report(replace(SEASON, version="19.19.2"), TABLES, **args)
+    current = report(replace(SEASON, version="19.19.2"), TABLES, **args)
+    assert current["starting_copies"] == 10 and current["remaining_at_most"] == 2
+    assert current["published_reference"]["source_url"].endswith("/5013.json")
+    assert "攻略" in current["total_basis"] and "season_release_notes" not in current
+    unknown = report(replace(SEASON, version="19.19.3"), TABLES, **args)
     assert unknown["total_status"] == "unverified" and unknown["needed_for_target"] == 2
     assert "remaining_at_most" not in unknown and "season_release_notes" not in unknown
     other = report(SEASON, TABLES, **(args | {"champion": "测试弈子"}))

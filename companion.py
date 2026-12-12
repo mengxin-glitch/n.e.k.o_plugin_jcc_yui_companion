@@ -7,6 +7,7 @@ import ntpath
 import sys
 import time
 from dataclasses import dataclass
+from secrets import token_hex
 from threading import Lock
 from typing import TYPE_CHECKING
 
@@ -16,7 +17,7 @@ from .capture import normalize_executable
 from .event_cues import coalesce_event_cues
 from .event_narration import NARRATION_EVENT_TYPES, NARRATION_SETTING, EventNarrationArbiter, NarrationSettings
 from .game_chat import CHAT_GAME_SETTING, CHAT_MODE_SETTING, CHAT_MODES, GameChat
-from .game_process import jcc_installation_status
+from .game_process import InstallationProbe
 from .invitation import GameLaunch, LaunchInvitation
 from .live_dialogue import LiveDialogue
 from .look_feedback import (
@@ -61,6 +62,14 @@ class LookRequest:
     status: LookStatus = LookStatus.WINDOW
 
 
+@dataclass(frozen=True)
+class VisionConfirmation:
+    action: str
+    question: str
+    expires_at: float
+    launch: int
+
+
 @dataclass
 class ScreenObservation:
     token: str
@@ -78,12 +87,14 @@ class CompanionSession:
         self.watch_interval = 90
         self.game_executable = ""
         self.path_error = False
+        self._installation = InstallationProbe()
         # Shared by chat tools, the observation timer, and the Windows mouse monitor.
         self.lock = Lock()
         self.mode = "idle"
         self.pending_look: LookRequest | None = None
         self.look_result: LookStatus | None = None
-        self.look_confirmation: tuple[str, float] | None = None
+        self.vision_confirmation: VisionConfirmation | None = None
+        self._panel_tokens = {action: token_hex(16) for action in ("look", "watch")}
         self.look_ack_deadline = 0.0
         self.vision_acknowledged = False
         self.watch_until = 0.0
@@ -95,6 +106,8 @@ class CompanionSession:
         self.watch_revision = 0
         self.capturing = False
         self.match = MatchContext()
+        # Identity survives a request to confirm the current match. Generation invalidates in-flight lookups.
+        self.match_id = 0
         self.match_generation = 0
         self.match_revision = 0
         self.recent_events: tuple[dict, ...] = ()
@@ -107,6 +120,8 @@ class CompanionSession:
         self.match_confirmation_round: str | None = None
         self.waiting_for_board = False
         self.reaction: MatchReaction | None = None
+        self.automatic_reaction: MatchReaction | None = None
+        self.match_outcome: str | None = None
         self.input_enabled = True
         self.input_game_pid: int | None = None
         self.input_issue = ""
@@ -155,12 +170,16 @@ class CompanionSession:
     def set_mode(self, mode: str):
         if mode == "idle":
             self.input_enabled = False
+            self.match_launch = 0
+            self.match_board_pid = None
+            self.waiting_for_board = False
         else:
             self.mark_launch_handled("陪伴已开启。")
             if self.mode == "idle":
                 self.input_enabled = True
         if mode in ("idle", "quiet"):
             self.event_narration.clear()
+            self.match.clear_event_basis()
         self.mode = mode
         self.watch_expired = False
         self.watch_expired_notice = False
@@ -172,12 +191,18 @@ class CompanionSession:
     def clear_observation(self):
         self.watch_revision += 1
         self.pending_look = None
-        self.look_confirmation = None
+        self.vision_confirmation = None
+        self._panel_tokens = {action: token_hex(16) for action in ("look", "watch")}
         self.look_result = None
         self.look_ack_deadline = 0.0
         self.screen_observation = None
 
-    def reset_match(self):
+    def reset_match(self, *, keep_plan: bool = False):
+        # A lineup picked in the lobby belongs to the first game. Explicit new
+        # matches still discard it, and all old lookups are invalidated below.
+        if not (keep_plan and self.mode == "idle" and not self.match_outcome
+                and not self.match.review and not self.match.view(time.monotonic())[0]):
+            self.match_id += 1
         self.match.clear()
         self.match_generation += 1
         self.match_revision += 1
@@ -186,6 +211,8 @@ class CompanionSession:
         self.event_narration.clear()
         self.confirm_match()
         self.reaction = None
+        self.automatic_reaction = None
+        self.match_outcome = None
         self.input_notice_pids.clear()
         self.input_notice_retry_at = 0.0
 
@@ -206,6 +233,7 @@ class CompanionSession:
             self.recent_events = ()
             self.recent_events_at = 0.0
             self.event_narration.clear()
+            self.match.clear_event_basis()
             self.clear_observation()
             if reported_round is None:
                 self.waiting_for_board = False
@@ -214,9 +242,23 @@ class CompanionSession:
             self.match_generation += 1
             self.match_revision += 1
 
+    def correct_zero_health(self) -> None:
+        """A positive player correction cancels only an inferred elimination."""
+        if self.match_outcome == "zero_health":
+            self.match_outcome = None
+            self.recent_events = ()
+            self.event_narration.clear()
+
     def record_events(self, events: list[dict], now: float, *, narrate: bool = False) -> None:
-        if not events:
+        if self.match_outcome is not None or not events:
             return
+        for event in events:
+            if event.get("type") in MATCH_OUTCOMES:
+                self.match_outcome = "zero_health" if event["type"] == "match_loss" else event["type"]
+                self.event_narration.settle_match()
+                self.recent_events = ()
+                events = [event]
+                break
         merged = list(events)
         if self.recent_events and now - self.recent_events_at <= EVENT_MERGE_SECONDS:
             merged = coalesce_event_cues([*self.recent_events, *events])
@@ -252,9 +294,9 @@ class CompanionSession:
                 self.look_ack_deadline = 0.0
         return False
 
-    def start_quiet(self, *, new_match: bool) -> dict:
+    def start_quiet(self, *, new_match: bool, keep_plan: bool = False) -> dict:
         if new_match:
-            self.reset_match()
+            self.reset_match(keep_plan=keep_plan)
         self.set_mode("quiet")
         return {
             "mode": self.mode,
@@ -262,34 +304,51 @@ class CompanionSession:
             "answer_guide": self.reply_guide() + QUIET_REPLY_GUIDE,
         }
 
-    def start_watching(self, now: float, *, new_match: bool = False) -> dict:
+    def start_watching(self, now: float, *, new_match: bool = False, keep_plan: bool = False) -> dict:
         if problem := self._capture_problem():
             return {"message": problem}
         if self.mode != "watching" or new_match:
+            until = self.watch_until if self.mode == "watching" else now + WATCH_DURATION_SECONDS
             if new_match:
-                self.reset_match()
+                self.reset_match(keep_plan=keep_plan)
             self.set_mode("watching")
-            self.watch_until = now + WATCH_DURATION_SECONDS
+            self.watch_until = until
         message = f"边看边聊已开启。切回游戏后我会看一眼，有变化时两次点评至少间隔 {self.watch_interval} 秒。"
         if not self.vision_acknowledged:
             self.vision_acknowledged = True
             message += VISION_NOTICE
         return {"mode": self.mode, "message": message}
 
-    def request_look(self, details: str, now: float, *, from_panel: bool, confirmed: bool) -> dict:
+    def panel_vision(self, action: str, token: str) -> dict:
+        with self.lock:
+            now = time.monotonic()
+            self.expire_watch(now)
+            if action not in ("look", "watch") or token != self._panel_tokens[action]:
+                return {"status": "expired", "message": "面板状态已更新，请刷新后再点一次。"}
+            return self._request_vision(action, "", now, from_panel=True, confirmed=False)
+
+    def _request_vision(self, action: str, details: str, now: float, *, from_panel: bool, confirmed: bool) -> dict:
         if problem := self._capture_problem():
             return {"message": problem}
         if self.match_needs_confirmation:
             return {"message": "请先确认已经开了新一局，还是继续刚才那局。"}
-        if not self.vision_acknowledged and not from_panel:
-            if not (confirmed and self.look_confirmation and now < self.look_confirmation[1]):
-                self.look_confirmation = (details, now + LOOK_CONFIRM_SECONDS)
+        if not from_panel and self.mode != "watching":
+            pending = self.vision_confirmation
+            if not (confirmed and pending and pending.action == action and pending.launch == self.launch.number
+                    and now < pending.expires_at):
+                self.vision_confirmation = VisionConfirmation(action, details, now + LOOK_CONFIRM_SECONDS, self.launch.number)
+                scope = (
+                    f"开启后会定时看前台棋盘，最长 {WATCH_DURATION_SECONDS // 60} 分钟，随时可以暂停。要开启吗？"
+                    if action == "watch" else "这次只看一张，确认吗？"
+                )
                 return {
                     "status": "vision_confirmation",
-                    "message": VISION_NOTICE + " 确认后我再看这一张。",
-                    "answer_guide": "把截图去向告诉玩家并等明确同意。玩家确认后再次调用 look 并传 confirm_vision=true。",
+                    "message": VISION_NOTICE + scope,
+                    "answer_guide": f"告诉玩家截图去向和使用范围，等玩家明确同意后再调用 {action} 并传 confirm_vision=true。",
                 }
-            details = details or self.look_confirmation[0]
+            details = pending.question or details
+        if action == "watch":
+            return self.start_watching(now, new_match=from_panel and self.mode == "idle", keep_plan=True)
         self.vision_acknowledged = True
         self.mark_launch_handled("已开始处理看图请求。")
         self.clear_observation()
@@ -316,8 +375,10 @@ class CompanionSession:
         if self.mode == "watching" and now >= self.watch_until:
             self.mode = "quiet"
             self.event_narration.clear()
+            self.match.clear_event_basis()
             self.watch_expired = True
             self.watch_expired_notice = True
+            self._panel_tokens = {action: token_hex(16) for action in ("look", "watch")}
             self.last_frame = None
             if self.screen_observation and not self.screen_observation.requested:
                 self.screen_observation = None
@@ -401,6 +462,7 @@ class CompanionSession:
                 return ""
             self.mode = "quiet"
             self.event_narration.clear()
+            self.match.clear_event_basis()
             self.clear_observation()
             self.last_frame = None
             self.watch_until = 0.0
@@ -414,6 +476,8 @@ class CompanionSession:
             return await self._change_persona(persona)
         if action == "game_mode":
             return await self.change_game_chat_mode(game_mode, game)
+        if action == "status":
+            installation_status = await self._installation.status(self.game_executable)
         now = time.monotonic()
         details = details.strip()[:240] if isinstance(details, str) else ""
 
@@ -424,7 +488,7 @@ class CompanionSession:
             if action == "start":
                 if self.mode != "idle":
                     return {"mode": self.mode, "message": "陪伴已经开启。"}
-                return self.start_quiet(new_match=True)
+                return self.start_quiet(new_match=True, keep_plan=True)
             if action == "new_match":
                 if self.mode == "watching":
                     return self.start_watching(now, new_match=True)
@@ -445,16 +509,20 @@ class CompanionSession:
                 return {"mode": self.mode, "mouse_assist": self.input_enabled}
             if action == "quiet":
                 return self.start_quiet(new_match=False)
-            if action == "watch":
-                return self.start_watching(now, new_match=from_panel and self.mode == "idle")
-            if action == "look":
-                return self.request_look(details, now, from_panel=from_panel, confirmed=confirm_vision is True)
+            if action in ("look", "watch"):
+                return self._request_vision(action, details, now, from_panel=from_panel, confirmed=confirm_vision is True)
             if action == "reaction":
                 if outcome not in OUTCOMES:
                     return {"status": "invalid_outcome", "message": "请确认是刚打完一轮，还是已经打完整局。"}
                 if self.match_needs_confirmation:
                     return {"status": "match_confirmation", "message": "请先确认是继续本局，还是新开一局。"}
                 match_round = self.match.view(now)[0].get("round") if outcome not in MATCH_OUTCOMES else None
+                if outcome in MATCH_OUTCOMES:
+                    self.match_outcome = outcome
+                    self.event_narration.settle_match()
+                    self.recent_events = tuple(
+                        event for event in self.recent_events if event["type"] == outcome
+                    )
                 self.reaction = MatchReaction(outcome, self.persona_id, match_round)
                 return {
                     "status": "ok", "reaction": self.reaction.view(),
@@ -527,7 +595,7 @@ class CompanionSession:
                     "mouse_assist": self.input_enabled,
                     "game_detected": self.launch.is_open,
                     "board_window_available": self.launch.board_pid is not None,
-                    "game_installation": jcc_installation_status(self.game_executable),
+                    "game_installation": {"status": installation_status},
                     "match_facts": {
                         key: match_facts[key]
                         for key in ("round", "health", "gold", "level")
@@ -550,8 +618,10 @@ class CompanionSession:
                         0, int(now - self.recent_events_at)
                     )
                 invitation = self.invitation
+                if from_panel and not self.match_needs_confirmation:
+                    result["vision_tokens"] = self._panel_tokens.copy()
                 if (
-                    self.mode == "idle" and pending is None and self.invite_on_launch and self.launch.is_open
+                    from_panel and self.mode == "idle" and pending is None and self.invite_on_launch and self.launch.is_open
                     and not self.match_needs_confirmation
                     and invitation and not invitation.resolution and invitation.launch == self.launch.number
                 ):

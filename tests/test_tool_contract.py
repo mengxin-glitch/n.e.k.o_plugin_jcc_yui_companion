@@ -1,16 +1,47 @@
 import asyncio
 import re
+import threading
 from inspect import signature
 from string import Formatter
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
-from plugin.plugins.jcc_yui_companion import prompts, tool_copy, tool_registration
+from plugin.plugins.jcc_yui_companion import game_process, prompts, tool_copy, tool_registration
 from plugin.plugins.jcc_yui_companion.catalogue import Season
 from plugin.plugins.jcc_yui_companion.coach import MatchCoach
 from plugin.plugins.jcc_yui_companion.companion import CompanionSession
 from plugin.plugins.jcc_yui_companion.personas import PERSONAS
 from plugin.plugins.jcc_yui_companion.reference_queries import ReferenceQueries
 from plugin.plugins.jcc_yui_companion.tool_registration import register_tools
+
+
+def test_chat_status_returns_only_installation_state_and_never_blocks_the_session(monkeypatch):
+    host = Mock()
+    session = CompanionSession(host)
+    references = ReferenceQueries(session)
+    register_tools(host, session, references, MatchCoach(session, references, host.logger))
+    handlers = {call.kwargs["name"]: call.kwargs["handler"] for call in host.register_llm_tool.call_args_list}
+    main_thread = threading.get_ident()
+    probes = []
+
+    def probe(path):
+        probes.append((path, threading.get_ident(), session.lock.locked()))
+        return {"status": "board_available", "launcher_path": "private-launcher", "board_path": "private-board"}
+
+    monkeypatch.setattr(game_process, "jcc_installation_status", probe)
+
+    async def check():
+        status = handlers["jcc_companion"]
+        first, second = await asyncio.gather(status(action="status"), status(action="status"))
+        for result in (first, second):
+            assert result["game_installation"] == {"status": "board_available"}
+            assert "private-" not in str(result)
+        assert len(probes) == 1
+        assert probes[0][1] != main_thread and not probes[0][2]
+        session.game_executable = r"e:\games\new.exe"
+        await status(action="status")
+        assert len(probes) == 2 and probes[1][0] == session.game_executable
+
+    asyncio.run(check())
 
 
 def test_registered_tools_match_their_descriptions_and_handler_parameters():
@@ -144,3 +175,79 @@ def test_advisor_cache_never_answers_across_a_new_match_or_the_confirmation_gate
         assert len(calls) == 2
 
     asyncio.run(check())
+
+
+def test_first_voice_query_returns_the_catalogue_it_just_loaded():
+    host = Mock()
+    session = CompanionSession(host)
+    references = ReferenceQueries(session)
+    season = Season("测试赛季", "19", "S20", "19.19.1", "", {"equipurl": "https://example.invalid/equip"})
+    references.catalogue._load_season = AsyncMock(return_value=season)
+    references.catalogue._load_rows = AsyncMock(return_value={"10": {"name": "腰带", "type": "基础装备"}})
+    register_tools(host, session, references, MatchCoach(session, references, host.logger))
+    handler = next(
+        call.kwargs["handler"] for call in host.register_llm_tool.call_args_list
+        if call.kwargs["name"] == "jcc_advisor"
+    )
+    result = asyncio.run(handler(topic="library", category="equipment"))
+    assert result["status"] == "ok"
+    assert result["entries"][0]["name"] == "腰带"
+    references.catalogue._load_rows.assert_awaited_once()
+
+
+def test_deferred_voice_advice_uses_the_loaded_revision_until_the_catalogue_changes(monkeypatch):
+    # Allow several Windows event-loop ticks for the fast, refreshed lookup.
+    monkeypatch.setattr(tool_registration, "READ_ONLY_BUDGET_SECONDS", 0.1)
+    host = Mock()
+    session = CompanionSession(host)
+    references = ReferenceQueries(session)
+    catalogue = references.catalogue
+    season = Season("测试赛季", "19", "S20", "19.19.1", "", {"equipurl": "https://example.invalid/equip"})
+    catalogue._load_season = AsyncMock(return_value=season)
+    release = asyncio.Event()
+    item = "腰带"
+
+    async def load(*args):
+        await release.wait()
+        return {"10": {"name": item, "type": "基础装备"}}
+
+    catalogue._load_rows = load
+    references.advise = AsyncMock(wraps=references.advise)
+    register_tools(host, session, references, MatchCoach(session, references, host.logger))
+    handler = next(
+        call.kwargs["handler"] for call in host.register_llm_tool.call_args_list
+        if call.kwargs["name"] == "jcc_advisor"
+    )
+
+    async def check():
+        nonlocal item
+        for refresh in (False, True):
+            release.clear()
+            assert catalogue.expire_all()
+            assert (await handler(topic="library", category="equipment"))["status"] == "still_working"
+            release.set()
+            await asyncio.gather(*session.live._pending.values())
+            if refresh:
+                item = "锁子甲"
+                assert catalogue.expire_all()
+                await catalogue.tables(("equipurl",))
+            result = await handler(topic="library", category="equipment")
+            assert result["entries"][0]["name"] == item
+        assert references.advise.await_count == 3
+
+    monkeypatch.setattr("plugin.plugins.jcc_yui_companion.catalogue.MANUAL_REFRESH_SECONDS", 0)
+    asyncio.run(check())
+
+
+def test_advisor_discards_answer_if_the_player_changes_matches_during_lookup():
+    session = CompanionSession(Mock())
+    references = ReferenceQueries(session)
+
+    async def load(*args, **kwargs):
+        session.reset_match()
+        return {"status": "ok", "next": "旧局建议"}
+
+    references.advice = load
+    result = asyncio.run(references.advise(topic="matchup"))
+    assert result["status"] == "expired"
+    assert "旧局建议" not in str(result)

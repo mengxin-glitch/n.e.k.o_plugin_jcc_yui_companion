@@ -297,3 +297,57 @@ def fit_lineups(
             }))
     ranked.sort(key=lambda scored: scored[0], reverse=True)
     return [entry for _, entry in ranked[:2]]
+
+
+def coach_lineups(reference: dict) -> dict:
+    """Keep guide positions and loadouts in chat, leaving image URLs to the panel."""
+    if not reference.get("options"):
+        return reference
+    options = []
+    for guide in reference["options"]:
+        board = [
+            {key: value for key, value in unit.items() if key not in ("portrait_url", "item_icons")}
+            for unit in guide.get("board", ())
+        ]
+        options.append({**guide, "board": board})
+    return {**reference, "options": options}
+
+
+def lineup_advice(reference: dict, chat_names: dict[str, str]) -> dict:
+    """Explain a single route using only the possessions confirmed by the player."""
+    if not reference.get("options"):
+        if reference.get("status") == "not_found":
+            return {"question": "这几张牌还没匹配到合适的攻略，你最想留哪个主 C，或者手里还有什么成装？"}
+        return {}
+    guide = reference["options"][0]
+    fit = guide["fit"]
+    if not fit.get("carry"):
+        return {}
+    carry = f"{fit.get('carry_form', '')} {fit['carry']}".strip()
+    title = guide["name"]
+    if title.startswith("【") and "】" in title:
+        title = title[1:title.index("】")] or title
+    prefix = "按上次查到的攻略，" if reference.get("stale") else ""
+    if not fit["carry_in_hand"]:
+        return {
+            "next": f"{prefix}可以先看{title}，等{carry}来了再决定要不要转。",
+            "question": f"你场上或备战席有{carry}了吗？",
+        }
+
+    def spoken(items):
+        return "、".join(chat_names.get(item, item) for item in items[:3])
+
+    reasons = []
+    if fit["equipped_items"]:
+        reasons.append(f"{carry}已经穿了{spoken(fit['equipped_items'])}")
+    if fit["ready_items"]:
+        reasons.append(f"手里的{spoken(fit['ready_items'])}适合{carry}")
+    if fit["craftable_items"]:
+        craft = fit["craftable_items"][0]
+        reasons.append(f"{spoken(craft['recipe'])}能合{spoken([craft['item']])}")
+    if not reasons:
+        reasons.append(f"你已经有{carry}了")
+    return {
+        "next": f"{prefix}优先看{title}。{'，'.join(reasons)}。",
+        "lineup_id": guide["lineup_id"],
+    }

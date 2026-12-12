@@ -55,14 +55,16 @@ class LiveDialogue:
         self.clock = clock
         self.turns: deque[Turn] = deque(maxlen=RECENT_TURNS)
         self.total = 0
+        self._running = 0
         self.slow = 0
         self.deferred = 0
         self.last_heard: float | None = None
         self._pending: dict[str, asyncio.Task] = {}
-        self._finished: dict[str, tuple[float, Any]] = {}
+        self._finished: dict[str, tuple[float, Any, Any]] = {}
 
     def wrap(self, tool: str, handler: Callable[..., Awaitable[Any]], *, budget: float | None = None,
-             parameters: dict | None = None, cache_context: Callable[[dict], Any | None] | None = None):
+             parameters: dict | None = None, cache_context: Callable[[dict], Any | None] | None = None,
+             cache_version: Callable[[dict], Any] | None = None):
         """Record each call; with a budget, answer in time and finish the lookup in the background."""
 
         fields = frozenset((parameters or {}).get("properties", {}))
@@ -74,10 +76,13 @@ class LiveDialogue:
                 if budget is None:
                     result = await handler(**arguments)
                 else:
-                    result = await self._within_budget(tool, handler, arguments, budget, fields, cache_context)
+                    result = await self._within_budget(tool, handler, arguments, budget, fields, cache_context, cache_version)
                 if isinstance(result, dict) and isinstance(result.get("status"), str):
                     status = result["status"]
                 return result
+            except asyncio.CancelledError:
+                status = "cancelled"
+                raise
             except Exception:
                 status = "error"
                 raise
@@ -88,7 +93,7 @@ class LiveDialogue:
         return functools.wraps(handler)(call)
 
     async def _within_budget(self, tool: str, handler, arguments: dict, budget: float, fields: frozenset[str],
-                             cache_context: Callable[[dict], Any | None] | None):
+                             cache_context: Callable[[dict], Any | None] | None, cache_version: Callable[[dict], Any] | None):
         context = cache_context(arguments) if cache_context else None
         if cache_context and context is None:
             return await handler(**arguments)
@@ -96,7 +101,9 @@ class LiveDialogue:
         now = self.clock()
         self._finished = {k: v for k, v in self._finished.items() if now - v[0] < FINISHED_RESULT_SECONDS}
         if key and key in self._finished:
-            return self._finished.pop(key)[1]
+            _, answer, version = self._finished.pop(key)
+            if cache_version is None or cache_version(arguments) == version:
+                return answer
         task = self._pending.get(key) if key else None
         if task is None:
             task = asyncio.ensure_future(handler(**arguments))
@@ -104,7 +111,7 @@ class LiveDialogue:
                 self._pending[key] = task
                 task.add_done_callback(
                     lambda done, key=key, arguments=arguments, context=context:
-                    self._keep(key, done, arguments, cache_context, context)
+                    self._keep(key, done, arguments, cache_context, context, cache_version)
                 )
         done, _ = await asyncio.wait({task}, timeout=budget)
         if task in done:
@@ -112,37 +119,41 @@ class LiveDialogue:
                 self._finished.pop(key, None)
             result = task.result()
             if cache_context and cache_context(arguments) != context:
-                return dict(STILL_WORKING)
+                return {"status": "expired", "message": "这局的信息已经更新，请按最新局面再查一次。"}
             return result
         return dict(STILL_WORKING)
 
     def _keep(self, key: str, task: asyncio.Task, arguments: dict,
-              cache_context: Callable[[dict], Any | None] | None, context: Any) -> None:
+              cache_context: Callable[[dict], Any | None] | None, context: Any,
+              cache_version: Callable[[dict], Any] | None) -> None:
         if self._pending.get(key) is task:
             del self._pending[key]
         if task.cancelled() or task.exception() is not None:
             return
         if cache_context and cache_context(arguments) != context:
             return
-        self._finished[key] = (self.clock(), task.result())
+        # The lookup itself can populate the catalogue. Only reuse a finished answer for that version.
+        version = cache_version(arguments) if cache_version else None
+        self._finished[key] = (self.clock(), task.result(), version)
 
     def _start(self, tool: str) -> Turn:
         now = self.clock()
         self.last_heard = now
         self.total += 1
+        self._running += 1
         turn = Turn(tool, now)
         self.turns.append(turn)
         return turn
 
     def _finish(self, turn: Turn, status: str) -> None:
+        self._running -= 1
         turn.seconds = round(self.clock() - turn.started, 1)
         turn.status = status
         if turn.seconds >= SLOW_SECONDS or status == "still_working":
             self.slow += 1
 
     def player_recently_spoke(self, now: float) -> bool:
-        running = any(turn.seconds is None for turn in self.turns)
-        return running or (self.last_heard is not None and now - self.last_heard < FLOOR_SECONDS)
+        return self._running > 0 or (self.last_heard is not None and now - self.last_heard < FLOOR_SECONDS)
 
     def note_deferred(self) -> None:
         self.deferred += 1
@@ -151,7 +162,7 @@ class LiveDialogue:
         finished = [turn for turn in self.turns if turn.seconds is not None]
         return {
             "turns": self.total,
-            "in_progress": sum(turn.seconds is None for turn in self.turns),
+            "in_progress": self._running,
             "last_tool_call_seconds_ago": None if self.last_heard is None else round(now - self.last_heard),
             "last_reply_seconds": finished[-1].seconds if finished else None,
             "slow_turns": self.slow,

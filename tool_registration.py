@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import time
+from functools import wraps
 from typing import TYPE_CHECKING
 
-from .advisor import MATCH_FACT_TOPICS, tables_for
+from .advisor import MATCH_FACT_TOPICS, advice_facts, tables_for, topic_facts
 from .advisor import TOOL_PARAMETERS as ADVISOR_PARAMETERS
 from .advisor import clean_request as clean_advisor_request
 from .augment_pool import TOOL_PARAMETERS as AUGMENT_POOL_PARAMETERS
@@ -60,7 +62,7 @@ TOOL_PARAMETERS = {
         },
         "confirm_vision": {
             "type": "boolean",
-            "description": "首次单次看图时，已告知截图去向且玩家明确同意后才填 true。使用原来的 look 请求。",
+            "description": "仅在收到 vision_confirmation、已告知截图去向和范围且玩家随后明确同意时填 true。沿用原来的 look 或 watch。",
         },
         "round": {
             "type": "string",
@@ -86,6 +88,13 @@ def register_tools(
 ):
     live = session.live
 
+    @wraps(session.companion)
+    async def chat_companion(**arguments):
+        # Only the hosted UI can supply panel actions. Ignore extra model or host arguments.
+        return await session.companion(**{
+            key: value for key, value in arguments.items() if key in TOOL_PARAMETERS["properties"]
+        })
+
     def advisor_cache_context(arguments: dict):
         request = clean_advisor_request(arguments)
         if not request["topic"]:
@@ -94,13 +103,17 @@ def register_tools(
         with session.lock:
             if uses_match and session.match_needs_confirmation:
                 return None
-            generation = session.match_generation if uses_match else None
-            revision = session.match_revision if uses_match else None
-        resources = tables_for(request)
+            context = {"persona": session.persona_id}
+            if uses_match:
+                facts, _ = session.match.view(time.monotonic())
+                context["generation"] = session.match_generation
+                context["facts"] = advice_facts(facts, topic_facts(request))
+            return context
+
+    def advisor_cache_version(arguments: dict):
+        resources = tables_for(clean_advisor_request(arguments))
         season = references.catalogue.season_status()
         return {
-            "match_generation": generation,
-            "match_revision": revision,
             "season_version": season.get("version") if season else None,
             "table_revisions": {
                 resource: references.catalogue.resource_status(resource).get("revision")
@@ -112,7 +125,7 @@ def register_tools(
         name=TOOL_NAME,
         description=COMPANION_TOOL_DESCRIPTION,
         parameters=TOOL_PARAMETERS,
-        handler=live.wrap(TOOL_NAME, session.companion),
+        handler=live.wrap(TOOL_NAME, chat_companion),
         timeout=5,
         role=session.role,
     )
@@ -158,7 +171,7 @@ def register_tools(
         # Read-only: it never changes the match, so a slow catalogue can answer with a short holding line.
         handler=live.wrap(
             ADVISOR_TOOL, references.advise, budget=READ_ONLY_BUDGET_SECONDS,
-            parameters=ADVISOR_PARAMETERS, cache_context=advisor_cache_context,
+            parameters=ADVISOR_PARAMETERS, cache_context=advisor_cache_context, cache_version=advisor_cache_version,
         ),
         timeout=14,
         role=session.role,

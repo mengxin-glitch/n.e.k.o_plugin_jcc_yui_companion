@@ -3,10 +3,13 @@ import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
-from plugin.plugins.jcc_yui_companion import YuiJccCompanion, companion, invitation, observation
+from plugin.plugins.jcc_yui_companion import YuiJccCompanion, coach, companion, game_chat, invitation, observation
 from plugin.plugins.jcc_yui_companion.capture import Frame, Window
 from plugin.plugins.jcc_yui_companion.companion import CompanionSession, ScreenObservation
 from plugin.plugins.jcc_yui_companion.look_feedback import VISION_NOTICE
+from plugin.plugins.jcc_yui_companion.reference_queries import ReferenceQueries
+from plugin.plugins.jcc_yui_companion.tactics import TacticsPanel
+from plugin.plugins.jcc_yui_companion.tool_registration import register_tools
 
 LOBBY = Window(1, 11)
 BOARD = Window(2, 21)
@@ -48,6 +51,112 @@ def test_lobby_to_board_keeps_launch_identity_and_waits_for_stable_foreground():
     assert not launch.poll(windows, "", 4.0, enabled=True)
     assert launch.poll(windows, "", 6.0, enabled=True)
     assert launch.number == 1
+
+
+def test_invitation_to_game_exit_keeps_own_facts_and_delivers_each_event_once(monkeypatch):
+    windows = GameWindows()
+    clock = SimpleNamespace(now=100.0)
+    for module in (coach, companion, game_chat, invitation, observation):
+        monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    for module in (game_chat, invitation):
+        monkeypatch.setattr(module, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(invitation, "windows_api", lambda: windows)
+    monkeypatch.setattr(game_chat, "running_game", lambda _: ("jcc" if windows.current == BOARD else None, True))
+    frames = iter(bytes([shade] * 336) for shade in (25, 80, 140))
+    monkeypatch.setattr(observation, "capture_game", lambda _: Frame(b"mock", next(frames), BOARD))
+    monkeypatch.setattr(observation, "is_current_board_window", lambda *_: windows.current == BOARD)
+    host = Mock()
+    host.push_message.return_value = {"submitted": True}
+    host.ctx.create_card = AsyncMock()
+    host.ctx.images.upload = AsyncMock(return_value={"type": "image", "url": "/mock"})
+    session = CompanionSession(host)
+    session.live.clock = lambda: clock.now
+    monkeypatch.setattr(session, "_capture_problem", lambda: "")
+    references = ReferenceQueries(session)
+    references.warm = AsyncMock()
+    tactics = TacticsPanel(session, references)
+    tactics.lineups = {"mode": "browse", "entries": [{"lineup_id": "7", "name": "开局目标", "units": ["金克丝"]}]}
+    assert tactics.pick_lineup("7")["status"] == "ok"
+    register_tools(host, session, references, coach.MatchCoach(session, references, host.logger))
+    tools = {call.kwargs["name"]: call.kwargs["handler"] for call in host.register_llm_tool.call_args_list}
+    observer = observation.BoardObservation(host, session)
+    plugin = SimpleNamespace(session=session, references=references, push_message=host.push_message,
+                             plugin_id="jcc_yui_companion", logger=host.logger)
+
+    async def read_board(view, name, stars):
+        await observer.observe_board()
+        return await tools["jcc_coach"](
+            source="screen", focus="position", observation_id=session.screen_observation.token,
+            screen_context={"view": view, "evidence": "棋盘归属标识"},
+            snapshot={"round": "3-2", "board": [{"name": name, "stars": stars}]},
+        )
+
+    async def check():
+        await YuiJccCompanion.detect_game_chat(plugin)
+        await observer.observe_board()
+        clock.now += 2
+        await observer.observe_board()
+        assert not session.game_chat.active
+        host.ctx.create_card.assert_awaited_once()
+        host.ctx.images.upload.assert_not_awaited()
+        token = host.ctx.create_card.await_args.kwargs["actions"]["watch"]["args"]["token"]
+        assert (await invitation.answer_launch_invitation(session, token, "watch")).is_ok
+        assert tactics.state()["target_lineup"]["lineup"]["lineup_id"] == "7"
+        windows.current = BOARD
+        clock.now += 2
+        await YuiJccCompanion.detect_game_chat(plugin)
+        await plugin._warmup
+        assert session.game_chat.playing_jcc()
+        ours = await read_board("own_board", "金克丝", 2)
+        assert ours["facts"]["board"] == [{"name": "金克丝", "stars": 2}]
+        clock.now += session.watch_interval
+        enemy = await read_board("opponent_board", "法师", 3)
+        assert enemy["rules"]["priority"] == "scouting"
+        # The old board has expired for advice. It can still be used for a later comparison.
+        assert "board" not in enemy["facts"]
+        clock.now += session.watch_interval
+        upgraded = await read_board("own_board", "金克丝", 3)
+        assert upgraded["facts"]["board"][0]["stars"] == 3
+        clock.now += 11
+        await observer.observe_board()
+        await observer.observe_board()
+        pushes = [call.kwargs for call in host.push_message.call_args_list
+                  if call.kwargs["coalesce_key"] == "jcc-event-narration"]
+        assert len(pushes) == 1 and "金克丝升到 3 星" in pushes[0]["parts"][0]["text"]
+        windows.current = None
+        await YuiJccCompanion.detect_game_chat(plugin)
+        clock.now += game_chat.EXIT_GRACE_SECONDS
+        await YuiJccCompanion.detect_game_chat(plugin)
+        assert not session.game_chat.active and session.mode == "quiet"
+        assert session.match.current_round == "3-2"
+        assert host.ctx.images.upload.await_count == 3
+
+    asyncio.run(check())
+
+
+def test_idle_panel_detects_board_with_invitations_off_after_stop(monkeypatch):
+    windows = GameWindows(BOARD)
+    monkeypatch.setattr(invitation, "windows_api", lambda: windows)
+    monkeypatch.setattr(invitation, "sys", SimpleNamespace(platform="win32"))
+    host = Mock()
+    host.ctx.create_card = AsyncMock()
+    session = CompanionSession(host)
+    session.invite_on_launch = False
+
+    async def check():
+        await session.companion(action="start")
+        await session.companion(action="stop")
+        for now in (0, 2, 4):
+            await invitation.check_launch_invitation(host, session, now)
+        status = await session.companion(action="status")
+        assert status["game_detected"] and status["board_window_available"]
+        assert status["mode"] == "idle" and not status["mouse_assist"]
+        assert "launch_invitation" not in status
+        assert session.invitation is None
+        host.ctx.create_card.assert_not_awaited()
+        host.push_message.assert_not_called()
+
+    asyncio.run(check())
 
 
 def test_game_reopened_after_handoff_window_gets_new_launch_identity():
@@ -96,7 +205,7 @@ def test_watching_waits_for_the_same_board_and_preserves_an_explicit_look(monkey
     board = observation.BoardObservation(host, session)
 
     async def check():
-        await session.companion(action="watch")
+        await session.companion(action="watch", from_panel=True)
         await board.observe_board()
         assert session.screen_observation is not None
         session.match.update({"round": "4-2", "gold": 32}, "player", clock.now)
@@ -151,7 +260,8 @@ def test_invitation_card_retry_reuses_token_then_removes_actions_after_accepting
         await poll(0)
         await poll(2)
         token = session.invitation.token
-        assert (await session.companion(action="status"))["launch_invitation"] == token
+        assert "launch_invitation" not in await session.companion(action="status")
+        assert (await session.companion(action="status", from_panel=True))["launch_invitation"] == token
         await poll(4)
         assert host.ctx.create_card.await_count == 1
         await poll(2 + invitation.CARD_RETRY_SECONDS)

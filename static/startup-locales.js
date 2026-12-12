@@ -16,6 +16,8 @@ export const startupMessages = {
     "desktop.connectionError": "Connection interrupted. Keep N.E.K.O. and the Golden Spatula plugin running. {message}",
     "desktop.actionUnavailable": "The plugin has not exposed '{action}'. Check that it is running.",
     "desktop.confirm": "Confirm this action?",
+    "desktop.lookConfirm": "Send one screenshot of the foreground Golden Spatula window to your configured vision model? A third-party cloud provider will receive the image if you use one.",
+    "desktop.catalogueWarning": "Some data needs updating",
     "panel.startPlugin": "Start Yui JCC Companion from its plugin card."
   },
   "zh-CN": {
@@ -34,6 +36,8 @@ export const startupMessages = {
     "desktop.connectionError": "连接暂时中断，请保持猫娘计划和金铲铲插件运行。{message}",
     "desktop.actionUnavailable": "当前插件还没有提供「{action}」，请确认插件已启动。",
     "desktop.confirm": "确认执行此操作？",
+    "desktop.lookConfirm": "仅截取一张前台金铲铲窗口画面，交给你配置的视觉模型分析。使用第三方云服务时，图片会发送到该服务。确认看这一张吗？",
+    "desktop.catalogueWarning": "部分资料待更新",
     "panel.startPlugin": "请先在插件卡片上启动 Yui 金铲铲陪伴。"
   }
 };

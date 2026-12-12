@@ -6,7 +6,7 @@ import asyncio
 import time
 from typing import TYPE_CHECKING
 
-from .advisor import MATCH_FACT_TOPICS, required_tables, tables_for
+from .advisor import MATCH_FACT_TOPICS, advice_facts, required_tables, tables_for, topic_facts
 from .advisor import advise as run_advisor
 from .advisor import clean_request as clean_advisor_request
 from .augments import existing_skill_crit, resolve_option
@@ -236,12 +236,24 @@ class ReferenceQueries:
         if not request["topic"]:
             return {"status": "invalid_topic", "message": "请指定要看的资料库或建议类型。"}
         facts: dict = {}
-        if use_match is not False and request["topic"] in MATCH_FACT_TOPICS:
+        uses_match = use_match is not False and request["topic"] in MATCH_FACT_TOPICS
+        if uses_match:
             with self.session.lock:
                 if self.session.match_needs_confirmation:
                     return {"status": "match_confirmation", "message": "请先确认已经开了新一局，还是继续刚才那局。"}
+                generation = self.session.match_generation
                 facts, _ = self.session.match.view(time.monotonic())
-        result = await self.advice(facts, request)
+        result = await self.advice(facts, request, include_revisions=True)
+        if uses_match:
+            with self.session.lock:
+                current, _ = self.session.match.view(time.monotonic())
+                keys = topic_facts(request)
+                if (self.session.match_needs_confirmation or generation != self.session.match_generation
+                        or advice_facts(current, keys) != advice_facts(facts, keys)):
+                    return {"status": "expired", "message": "这局的信息已经更新，请按最新局面再查一次。"}
+        revisions = result.pop("table_revisions", {})
+        if any(self.catalogue.resource_status(key).get("revision") != value for key, value in revisions.items()):
+            return {"status": "expired", "message": "图鉴刚刚更新，请按最新资料再查一次。"}
         guide = ADVISOR_GUIDE
         if self.session.persona_id != DEFAULT_PERSONA:
             guide = self.session.reply_guide() + guide

@@ -3,12 +3,38 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from plugin.plugins.jcc_yui_companion import capture, companion, observation
+from plugin.plugins.jcc_yui_companion import YuiJccCompanion, capture, companion, observation
 from plugin.plugins.jcc_yui_companion.capture import Frame, MouseBusy, Window
+from plugin.plugins.jcc_yui_companion.coach import MatchCoach
 from plugin.plugins.jcc_yui_companion.look_feedback import LOOK_ACK_SECONDS, VISION_NOTICE, LookStatus
+from plugin.plugins.jcc_yui_companion.reference_queries import ReferenceQueries
+from plugin.plugins.jcc_yui_companion.tool_registration import register_tools
 
 BOARD = Window(1, 11)
 NEXT_BOARD = Window(2, 22)
+
+
+@pytest.mark.parametrize("end_action", ["stop", "finish"])
+def test_single_look_after_session_ends_uses_the_reopened_board(monkeypatch, end_action):
+    frame = Frame(b"new-board", bytes([50] * 336), NEXT_BOARD)
+    clock, host, session, board = setup_observation(monkeypatch, Mock(return_value=frame))
+    session.launch = SimpleNamespace(number=1, is_open=True, board_pid=BOARD.process_id)
+
+    async def check():
+        await session.companion(action="start")
+        assert session.match_board_pid == BOARD.process_id
+        await session.companion(action=end_action)
+        session.launch.number = 2
+        session.launch.board_pid = NEXT_BOARD.process_id
+        clock.now += 1
+        await session.companion(action="look", from_panel=True)
+        await board.observe_board()
+        host.ctx.images.upload.assert_awaited_once()
+        assert host.ctx.images.upload.await_args.args[0] == frame.jpeg
+        assert session.look_result == LookStatus.SENT
+        assert session.mode == "idle"
+
+    asyncio.run(check())
 
 
 def test_board_hidden_during_upload_no_longer_qualifies_for_delivery(monkeypatch):
@@ -38,6 +64,148 @@ def setup_observation(monkeypatch, captures):
     return clock, host, session, observation.BoardObservation(host, session)
 
 
+@pytest.mark.parametrize("setting", ["normal", "preview", "muted", "reported_first", "reported_after", "mute_after"])
+def test_first_place_is_delivered_once_per_match_and_respects_player_controls(monkeypatch, setting):
+    from plugin.plugins.jcc_yui_companion import coach
+    from plugin.plugins.jcc_yui_companion.event_narration import NarrationSettings
+    from plugin.plugins.jcc_yui_companion.tactics import TacticsPanel
+
+    captures = Mock()
+    clock, host, session, board = setup_observation(monkeypatch, captures)
+    monkeypatch.setattr(coach, "time", observation.time)
+    reviewer = MatchCoach(session, ReferenceQueries(session), host.logger)
+    panel = TacticsPanel(session, reviewer.references)
+    screen = {"view": "own_result", "evidence": "本人整局结算页", "placement_text": "#1", "result_owner": "personal_summary"}
+
+    async def result(token):
+        session.screen_observation = companion.ScreenObservation(token, clock.now)
+        session.next_watch = clock.now + session.watch_interval
+        return await reviewer.coach(source="screen", observation_id=token, screen_context=screen)
+
+    async def check():
+        await session.companion(action="watch", from_panel=True)
+        muted = NarrationSettings(muted_events=frozenset({"match_win"}))
+        if setting == "preview":
+            session.event_narration.configure(NarrationSettings(preview=True))
+        elif setting == "muted":
+            session.event_narration.configure(muted)
+        elif setting == "reported_first":
+            await session.companion(action="reaction", outcome="match_win")
+        first = await result("first")
+        assert bool(first["events"]) == (setting != "reported_first")
+        if setting in ("normal", "preview"):
+            assert panel.state()["reaction_delivery"]["status"] == "pending"
+        revision = session.match_revision
+        if setting == "reported_after":
+            await session.companion(action="reaction", outcome="match_win")
+        elif setting == "mute_after":
+            session.event_narration.configure(muted)
+        await board.observe_board()
+        delivery = panel.state()["reaction_delivery"]
+        if setting in ("reported_after", "reported_first"):
+            assert delivery is None
+        else:
+            expected = {"normal": "submitted", "preview": "previewed"}.get(setting, "muted")
+            assert delivery["status"] == expected
+            assert delivery["submitted"] is (setting == "normal")
+        if setting == "preview":
+            assert session.event_narration.view()["last_outcome"]["status"] == "previewed"
+        clock.now += 95
+        assert (await result("again"))["events"] == []
+        assert session.match_revision == revision
+        await board.observe_board()
+        assert host.push_message.call_count == int(setting == "normal")
+        if setting == "normal":
+            message = host.push_message.call_args.kwargs
+            assert message["ai_behavior"] == "respond" and "吃鸡" in message["parts"][0]["text"]
+        await session.companion(action="new_match")
+        session.event_narration.configure(NarrationSettings())
+        assert (await result("new"))["events"][0]["type"] == "match_win"
+        await board.observe_board()
+        assert host.push_message.call_count == 1 + int(setting == "normal")
+        captures.assert_not_called()
+
+    asyncio.run(check())
+
+
+def test_registered_watch_requires_its_own_confirmation_and_stops_at_original_deadline(monkeypatch):
+    captures = Mock()
+    clock, host, session, board = setup_observation(monkeypatch, captures)
+    refs = ReferenceQueries(session)
+    register_tools(host, session, refs, MatchCoach(session, refs, host.logger))
+    chat = next(call.kwargs["handler"] for call in host.register_llm_tool.call_args_list
+                if call.kwargs["name"] == "jcc_companion")
+
+    async def check():
+        assert "vision_tokens" not in await chat(action="status", from_panel=True)
+        assert (await chat(action="look"))["status"] == "vision_confirmation"
+        offered = await chat(action="watch", confirm_vision=True, from_panel=True)
+        assert offered["status"] == "vision_confirmation" and VISION_NOTICE in offered["message"]
+        clock.now += companion.LOOK_CONFIRM_SECONDS + 1
+        assert (await chat(action="watch", confirm_vision=True))["status"] == "vision_confirmation"
+        await board.observe_board()
+        captures.assert_not_called()
+        host.ctx.images.upload.assert_not_awaited()
+        assert (await chat(action="watch", confirm_vision=True))["mode"] == "watching"
+        deadline = session.watch_until
+        clock.now += 20
+        await chat(action="new_match")
+        assert session.watch_until == deadline
+        clock.now = deadline
+        assert (await chat(action="watch", confirm_vision=True))["status"] == "vision_confirmation"
+        assert session.mode == "quiet"
+        await chat(action="stop")
+        assert (await chat(action="watch", confirm_vision=True))["status"] == "vision_confirmation"
+
+    asyncio.run(check())
+
+
+def test_panel_vision_does_not_accept_generic_controls_cross_action_or_stale_tokens(monkeypatch):
+    _, host, session, _ = setup_observation(monkeypatch, Mock())
+    plugin = SimpleNamespace(session=session, dedicated_panel_available=True, references=ReferenceQueries(session))
+
+    async def check():
+        await session.companion(action="start")
+        state = await YuiJccCompanion.companion_state(plugin)
+        tokens = state["vision_tokens"]
+        for action in ("look", "watch"):
+            assert (await YuiJccCompanion.companion_control(plugin, action)).is_err
+        assert (await YuiJccCompanion.companion_vision(plugin, "watch", tokens["look"])).is_err
+        assert session.mode == "quiet" and session.pending_look is None
+        result = await YuiJccCompanion.companion_vision(plugin, "look", tokens["look"])
+        assert result.unwrap()["status"] == "waiting_for_window"
+        assert (await YuiJccCompanion.companion_vision(plugin, "watch", tokens["watch"])).is_err
+        assert (await session.companion(action="watch"))["status"] == "vision_confirmation"
+        tokens = (await YuiJccCompanion.companion_state(plugin))["vision_tokens"]
+        assert (await YuiJccCompanion.companion_vision(plugin, "watch", tokens["watch"])).unwrap()["mode"] == "watching"
+        await session.companion(action="quiet")
+        assert (await YuiJccCompanion.companion_vision(plugin, "watch", tokens["watch"])).is_err
+        assert session.mode == "quiet"
+        host.ctx.images.upload.assert_not_awaited()
+
+    asyncio.run(check())
+
+
+def test_stopping_inside_host_delivery_cannot_restore_a_stale_frame(monkeypatch):
+    _, host, session, board = setup_observation(monkeypatch, Mock(return_value=Frame(b"x", b"abc", BOARD)))
+    locked = []
+
+    def stop(**message):
+        locked.append(session.lock.locked())
+        if not locked[-1]:
+            with session.lock:
+                session.reset_match()
+                session.set_mode("idle")
+        return {"submitted": True}
+
+    host.push_message.side_effect = stop
+    asyncio.run(session.companion(action="look", from_panel=True))
+    asyncio.run(board.observe_board())
+    assert locked == [False]
+    assert session.mode == "idle" and not session.capturing
+    assert session.screen_observation is session.look_result is session.last_frame is None
+
+
 def test_automatic_watch_skips_small_changes_and_explicit_look_sends_anyway(monkeypatch):
     original = Frame(b"first-frame", bytes([50] * 336), BOARD)
     similar = Frame(b"slight-change", bytes([52] * 336), BOARD)
@@ -47,7 +215,7 @@ def test_automatic_watch_skips_small_changes_and_explicit_look_sends_anyway(monk
 
     async def check():
         assert (await session.companion(action="status"))["vision_acknowledged"] is False
-        assert VISION_NOTICE in (await session.companion(action="watch"))["message"]
+        assert VISION_NOTICE in (await session.companion(action="watch", from_panel=True))["message"]
         assert VISION_NOTICE not in (await session.companion(action="watch"))["message"]
         await board.observe_board()
         assert host.ctx.images.upload.await_count == 1
@@ -70,6 +238,48 @@ def test_automatic_watch_skips_small_changes_and_explicit_look_sends_anyway(monk
         await board.observe_board()
         assert host.ctx.images.upload.await_count == 3
         assert (await session.companion(action="status"))["look_status"] == "sent"
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("busy_at", ["capture", "upload"])
+@pytest.mark.parametrize("requested", [False, True])
+def test_observation_defers_automatic_comment_if_player_asks_during_capture_or_upload(monkeypatch, busy_at, requested):
+    captures = Mock(return_value=Frame(b"board", bytes([50] * 336), BOARD))
+    clock, host, session, board = setup_observation(monkeypatch, captures)
+    session.live.clock = lambda: clock.now
+    ask = session.live.wrap("jcc_knowledge", AsyncMock(return_value={"status": "ok"}))
+
+    async def capture_frame(capture, *args):
+        if busy_at == "capture":
+            await ask()
+        return capture(*args)
+
+    async def upload_frame(*args, **kwargs):
+        if busy_at == "upload":
+            await ask()
+        return {"type": "image", "url": "/temporary-image"}
+
+    monkeypatch.setattr(observation, "asyncio", SimpleNamespace(to_thread=capture_frame))
+    host.ctx.images.upload.side_effect = upload_frame
+
+    async def check():
+        await session.companion(action="watch", from_panel=True)
+        if requested:
+            await session.companion(action="look", from_panel=True)
+        await board.observe_board()
+
+        assert session.live.total == 1
+        if requested:
+            host.ctx.images.upload.assert_awaited_once()
+            assert host.push_message.call_args.kwargs["coalesce_key"] == "jcc-look"
+            assert session.screen_observation.requested and session.live.deferred == 0
+        else:
+            assert host.ctx.images.upload.await_count == (busy_at == "upload")
+            host.push_message.assert_not_called()
+            assert session.screen_observation is None
+            assert session.live.deferred == 1
+            assert session.next_watch == clock.now + observation.AUTOMATIC_RETRY_SECONDS
 
     asyncio.run(check())
 
@@ -110,6 +320,51 @@ def test_event_narration_flushes_without_starting_a_second_screenshot_turn(monke
     assert "简短安慰" in message["parts"][0]["text"]
     assert session.next_watch == 100.0 + session.watch_interval
     assert (asyncio.run(session.companion(action="status"))["event_narration"]["pending_count"]) == 0
+
+
+@pytest.mark.parametrize("outcome", ["success", "retry", "new_match"])
+def test_narration_acknowledges_only_its_own_batch(monkeypatch, outcome):
+    captures = Mock()
+    clock, host, session, board = setup_observation(monkeypatch, captures)
+    first = {"type": "star_up", "priority": "critical", "summary": "甲升到 3 星。"}
+    second = {"type": "star_up", "priority": "critical", "summary": "乙升到 3 星。"}
+    locked = []
+
+    def submit(**message):
+        locked.append(session.lock.locked())
+        if len(locked) == 1 and not locked[-1]:
+            with session.lock:
+                if outcome == "new_match":
+                    session.reset_match()
+                session.record_events([second], clock.now, narrate=True)
+            return {"submitted": outcome != "retry"}
+        return {"submitted": True}
+
+    host.push_message.side_effect = submit
+
+    async def check():
+        await session.companion(action="watch", from_panel=True)
+        session.next_watch = clock.now + session.watch_interval
+        session.record_events([first], clock.now, narrate=True)
+        await board.observe_board()
+        assert locked == [False]
+        state = session.event_narration.view(clock.now)
+        assert state["pending_count"] == 1
+        if outcome == "new_match":
+            assert state["last_submission"] is None
+        if outcome == "retry":
+            await board.observe_board()
+            assert len(locked) == 1
+            clock.now += session.event_narration.retry_seconds
+        await board.observe_board()
+        assert locked == [False, False]
+        text = host.push_message.call_args.kwargs["parts"][0]["text"]
+        assert second["summary"] in text
+        assert (first["summary"] in text) is (outcome == "retry")
+        assert session.event_narration.view()["pending_count"] == 0
+        captures.assert_not_called()
+
+    asyncio.run(check())
 
 
 def test_first_chat_look_waits_for_permission_and_reports_if_read_is_unconfirmed(monkeypatch):
@@ -183,7 +438,7 @@ def test_board_switch_cannot_deliver_a_frame_to_the_old_match(monkeypatch, switc
     observation.is_current_board_window.side_effect = [True, False]
 
     async def check():
-        await session.companion(action="watch")
+        await session.companion(action="watch", from_panel=True)
         session.match_board_pid = BOARD.process_id
         await session.companion(action="look", from_panel=True)
         await board.observe_board()

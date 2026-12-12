@@ -2,16 +2,39 @@
 
 from __future__ import annotations
 
+import asyncio
 import ctypes
 import ntpath
 import os
 import re
 import sys
+import time
 from ctypes import wintypes
 from functools import cache
 
 from .capture import RENDERER_EXECUTABLE, is_pc_launcher, launcher_renderer_paths, normalize_executable, windows_api
 from .game_profiles import JCC_PROFILE, GameProfile
+
+INSTALLATION_REFRESH_SECONDS = 15.0
+
+
+class InstallationProbe:
+    """Share one local check between panel refreshes and chat, exposing only the state."""
+
+    def __init__(self):
+        self._lock = asyncio.Lock()
+        self._path: str | None = None
+        self._status = ""
+        self._expires = 0.0
+
+    async def status(self, path: str) -> str:
+        async with self._lock:
+            if path != self._path or time.monotonic() >= self._expires:
+                result = await asyncio.to_thread(jcc_installation_status, path)
+                self._status = result["status"]
+                self._path = path
+                self._expires = time.monotonic() + INSTALLATION_REFRESH_SECONDS
+            return self._status
 
 
 class ProcessEntry(ctypes.Structure):
@@ -83,7 +106,8 @@ def _extract_executable(value: object) -> str:
     quoted = re.search(r'"([^"]+\.exe)"', value, re.IGNORECASE)
     if quoted:
         return normalize_executable(quoted.group(1))
-    candidate = value.strip()
+    # DisplayIcon can append a resource index to an unquoted executable path.
+    candidate = re.sub(r",\s*-?\d+$", "", value.strip()).rstrip()
     return normalize_executable(candidate) if candidate.lower().endswith(".exe") else ""
 
 
@@ -148,20 +172,31 @@ def jcc_installation_status(configured_path: str = "") -> dict[str, str]:
     if sys.platform != "win32":
         return {"status": "unsupported", "launcher_path": "", "board_path": ""}
 
-    candidates = []
     if configured_path:
-        candidates.append(normalize_executable(configured_path))
-    candidates.extend(
+        path = normalize_executable(configured_path)
+        missing = {"status": "configured_missing", "launcher_path": "", "board_path": ""}
+        if not ntpath.isabs(path) or not path.endswith(".exe") or re.search(r"卸载|uninstall", ntpath.basename(path)):
+            return missing
+        if not is_pc_launcher(path):
+            if os.path.isfile(path):
+                return {"status": "board_available", "launcher_path": "", "board_path": path}
+            return missing
+        # The shared board can outlive the versioned launcher folder.
+        launcher = path if os.path.isfile(path) else ""
+        board = next((target for target in launcher_renderer_paths(path) if os.path.isfile(target)), "")
+        if board:
+            return {"status": "board_available", "launcher_path": launcher, "board_path": board}
+        if launcher:
+            return {"status": "launcher_only", "launcher_path": launcher, "board_path": ""}
+        return missing
+
+    candidates = [
         path
         for path in registry_jcc_paths()
-        if path not in candidates
-        and not re.search(r"(?:卸载|uninstall)", ntpath.basename(path), re.IGNORECASE)
-    )
+        if not re.search(r"(?:卸载|uninstall)", ntpath.basename(path), re.IGNORECASE)
+    ]
 
-    launcher = next(
-        (path for path in candidates if is_pc_launcher(path) and os.path.isfile(path)),
-        "",
-    )
+    launchers = [path for path in candidates if is_pc_launcher(path) and os.path.isfile(path)]
     direct_board = next(
         (
             path for path in candidates
@@ -170,15 +205,20 @@ def jcc_installation_status(configured_path: str = "") -> dict[str, str]:
         "",
     )
     if direct_board:
-        return {"status": "board_available", "launcher_path": launcher, "board_path": direct_board}
-    if launcher:
+        return {
+            "status": "board_available",
+            "launcher_path": launchers[0] if launchers else "",
+            "board_path": direct_board,
+        }
+    for launcher in launchers:
         board = next(
             (path for path in launcher_renderer_paths(launcher) if os.path.isfile(path)),
             "",
         )
         if board:
             return {"status": "board_available", "launcher_path": launcher, "board_path": board}
-        return {"status": "launcher_only", "launcher_path": launcher, "board_path": ""}
+    if launchers:
+        return {"status": "launcher_only", "launcher_path": launchers[0], "board_path": ""}
     return {"status": "not_found", "launcher_path": "", "board_path": ""}
 
 

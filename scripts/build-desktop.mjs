@@ -11,6 +11,17 @@ if (!nekoRoot) throw new Error("Usage: node scripts/build-desktop.mjs <N.E.K.O s
 const hostRoot = resolve(nekoRoot);
 const requireHost = createRequire(resolve(hostRoot, "frontend/plugin-manager/package.json"));
 const { transform } = requireHost("sucrase");
+const icons = requireHost("@element-plus/icons-vue");
+const { h: iconNode } = requireHost("vue");
+const { renderToString } = requireHost("@vue/server-renderer");
+const navigationIcons = {
+  match: "Monitor", lineup: "Grid", equipment: "Box", matchup: "Aim",
+  videos: "VideoPlay", library: "Reading", companion: "Headset", refresh: "RefreshRight",
+};
+const iconRules = await Promise.all(Object.entries(navigationIcons).map(async ([id, name]) => {
+  const svg = await renderToString(iconNode(icons[name]));
+  return `.jcc-icon-${id} { mask-image: url("data:image/svg+xml,${encodeURIComponent(svg)}"); }`;
+}));
 const kitRoot = "frontend/plugin-manager/src/components/plugin/hosted/ui-kit";
 const kitFiles = [`${kitRoot}/runtime.js`, `${kitRoot}/styles.css`, "static/plugin-ui-sdk/display.js"];
 const [runtime, styles, displayClient] = await Promise.all(kitFiles.map(file => readFile(resolve(hostRoot, file), "utf8")));
@@ -75,6 +86,7 @@ for (const locale of ["en", "zh-CN"]) {
 const build = { host: { commit: hostCommit, files: kitHashes }, sources: sourceHashes };
 await mkdir(output, { recursive: true });
 await Promise.all([
+  writeFile(resolve(output, "navigation.css"), `/* Element Plus Icons. MIT license in NOTICE. */\n${iconRules.join("\n")}\n`),
   writeFile(resolve(output, "neko-ui.js"), cleanGeneratedText(uiRuntime)),
   writeFile(resolve(output, "neko-ui.css"), cleanGeneratedText(license + styles)),
   writeFile(resolve(output, "surfaces.js"), cleanGeneratedText(surfaces)),

@@ -33,7 +33,7 @@ COMPANION_TOOL_DESCRIPTION = (
     "只做切换时不执行 start 或其他对局操作。"
     "问「刚才推荐了哪个强化」「我在 4-2 选了什么」「刚才是谁建议搜多少金」时用 review。"
     "需要看画面时按玩家指示选 look 或 watch。观察结果会另行送达，等实际收到画面再评论。"
-    "首次单次看图返回 vision_confirmation 时，告知截图去向并等明确同意，再用 look 传 confirm_vision=true。"
+    "返回 vision_confirmation 时，告知截图去向和使用范围，等待玩家下一句明确同意。原操作是 look 就确认单次，是 watch 就确认连续，传 confirm_vision=true。"
     "玩家问现在该怎么打时用 jcc_coach。查当前版本的具体资料用 jcc_knowledge。"
 )
 

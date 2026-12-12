@@ -172,7 +172,7 @@ def test_panel_can_restore_pet_interaction_without_losing_match_or_stopping_watc
     guard = GameMousePassthrough(desktop, "")
 
     async def check():
-        await session.companion(action="watch")
+        await session.companion(action="watch", from_panel=True)
         session.match.update({"round": "4-2", "opening_encounter": "黄金终章"}, "player", 0)
         assert guard.update(session.input_enabled, 1)
         await session.companion(action="restore_mouse")
@@ -199,11 +199,11 @@ def test_companion_entries_enable_mouse_protection_and_keep_manual_override(entr
     monkeypatch.setattr(session, "_capture_problem", lambda: "")
 
     async def check():
-        await session.companion(action=entry)
+        await session.companion(action=entry, from_panel=True)
         assert session.input_enabled
         await session.companion(action="restore_mouse")
         assert not session.input_enabled
-        await session.companion(action="quiet" if entry == "watch" else "watch")
+        await session.companion(action="quiet" if entry == "watch" else "watch", from_panel=True)
         assert not session.input_enabled
         await session.companion(action="pass_mouse")
         assert session.input_enabled
@@ -268,6 +268,26 @@ def test_lowered_chat_stays_behind_board_when_host_reclaims_mouse():
     assert desktop.saved_style(CHAT) & WS_EX_TOPMOST
     assert not guard.update(False, 3)
     assert desktop.styles[CHAT] == WS_EX_TOPMOST
+    assert not guard.overlays
+
+
+def test_disabling_passthrough_retries_failed_chat_restore(monkeypatch):
+    desktop = Desktop()
+    desktop.styles[CHAT] = WS_EX_TOPMOST
+    desktop.visible.add(CHAT)
+    original = desktop.styles.copy()
+    guard = GameMousePassthrough(desktop, "")
+    assert guard.update(True, 1)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(desktop, "restore_chat", lambda _: False)
+        with pytest.raises(OSError):
+            guard.update(False, 2)
+    assert guard.overlays == {CHAT}
+    assert desktop.saved_style(CHAT) & WS_EX_TOPMOST
+    assert not guard.update(False, 3)
+    assert desktop.styles == original
+    assert not desktop.saved
     assert not guard.overlays
 
 

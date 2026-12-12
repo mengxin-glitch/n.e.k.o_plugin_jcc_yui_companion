@@ -74,6 +74,7 @@ class GameChat:
         self._missing_since: float | None = None
         self._unknown_since: float | None = None
         self._submitted: str | None = None
+        self._sending = False
         self._retry_at = 0.0
         self._closed = False
         self._lock = Lock()
@@ -143,8 +144,10 @@ class GameChat:
                 if game is not None:
                     self.manual_game = game
                 self._retry_at = 0.0
-            self._sync(role, time.monotonic())
+        self._sync(role, time.monotonic())
+        with self._lock:
             current = self.current
+            preference = self.preference
         state = self.view()
         labels = {"auto": "自动", "game": "游戏", "daily": "日常"}
         if current is None:
@@ -172,15 +175,18 @@ class GameChat:
                 self._unknown_since = None
             return
         self._unknown_since = None
-        if game is not None:
+        if game == self.detected_game:
             self._missing_since = None
-            self.detected_game = game
-        elif self.detected_game is not None:
+            return
+        # Another running game can surface while the JCC board briefly disappears.
+        # Wait for the usual exit grace before ending board observation.
+        if self.detected_game is not None and (game is None or self.detected_game == JCC_PROFILE.id):
             if self._missing_since is None:
                 self._missing_since = now
-            elif now - self._missing_since >= EXIT_GRACE_SECONDS:
-                self.detected_game = None
-                self._missing_since = None
+            if now - self._missing_since < EXIT_GRACE_SECONDS:
+                return
+        self.detected_game = game
+        self._missing_since = None
 
     async def refresh(self, role: str) -> ChatTransition | None:
         """Update chat mode and return any transition in the detected game process."""
@@ -203,29 +209,45 @@ class GameChat:
             after = self.current
             if before != after:
                 self._retry_at = 0.0
-            self._sync(role, now)
-            if self.preference == "auto" and before != after:
-                self._announce(role, after)
-            if detected_before != self.detected_game:
-                return ChatTransition(detected_before, self.detected_game)
-            return None
+            detected_after = self.detected_game
+            announce = self.preference == "auto" and before != after
+        self._sync(role, now)
+        with self._lock:
+            if self._closed or self.detected_game != detected_after:
+                return None
+            announce = announce and self.preference == "auto" and self.current == after
+        if announce:
+            self._announce(role, after)
+        if detected_before != detected_after:
+            return ChatTransition(detected_before, detected_after)
+        return None
 
     def close(self, role: str) -> None:
         with self._lock:
             if self._closed:
                 return
             self._closed = True
-            if self._submitted not in (None, "daily"):
-                self._send(role, DAILY_CHAT_GUIDE)
+        self._sync(role, time.monotonic())
 
     def _sync(self, role: str, now: float) -> None:
-        key = self._key()
-        if self._closed or self._submitted == key or now < self._retry_at:
-            return
-        if self._send(role, game_guide(self.current)):
-            self._submitted = key
-        else:
-            self._retry_at = now + DELIVERY_RETRY_SECONDS
+        # If the host calls back into select/close, the original sender drains the latest choice.
+        while True:
+            with self._lock:
+                if self._sending or (self._closed and self._submitted in (None, "daily")):
+                    return
+                key = "daily" if self._closed else self._key()
+                if key == self._submitted or (not self._closed and now < self._retry_at):
+                    return
+                guide = game_guide(None if self._closed else self.current)
+                self._sending = True
+            sent = self._send(role, guide)
+            with self._lock:
+                self._sending = False
+                if sent:
+                    self._submitted = key
+                if key == ("daily" if self._closed else self._key()):
+                    self._retry_at = 0.0 if sent else now + DELIVERY_RETRY_SECONDS
+                    return
 
     def _announce(self, role: str, current: GameProfile | None) -> None:
         if not self.notices:

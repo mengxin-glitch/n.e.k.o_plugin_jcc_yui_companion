@@ -45,6 +45,11 @@ def atmosphere_hint(events: list[dict[str, str]]) -> dict[str, str] | None:
             "tone": "comfort",
             "instruction": "先接住玩家输掉本局的情绪，简短安慰，再给一个可执行的复盘方向。",
         }
+    if "match_win" in event_types:
+        return {
+            "tone": "cheer",
+            "instruction": "玩家这局拿了第一名。用符合当前人设的短句为吃鸡欢呼，先让玩家享受胜利。",
+        }
     if any(
         event.get("type") == "star_up"
         and "3 星" in event.get("summary", "")

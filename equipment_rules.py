@@ -72,6 +72,7 @@ class Champion:
     scales: set[str]
     health_defense: bool
     speed_effect: bool
+    cannot_attack: bool
     uses_mana: bool
     low_mana: bool
     role: str
@@ -164,6 +165,7 @@ def champion_profile(hero_id: str, row: dict, form: str, location: str, member: 
         champion_name_and_form(row.get("name"))[0], hero_id, form, clean(row.get("skillName")), damage, scales,
         any("【生命上限】" in group for group in DEFENSE_SCALE.findall(desc)),
         "【攻击速度】" in desc or bool(re.search(r"每(?:隔|第)?[1-9一二三四五六次].{0,6}(?:攻击|普攻)", desc)),
+        bool(re.match(r"^(?:被动[：:]\s*)?(?:无法|不会)(?:进行)?(?:普攻|攻击)", desc)),
         uses_mana, uses_mana and max_mana <= 45, role, location, member.get("stars"), worn,
         member.get("equipment_complete") is True, guides,
     )
@@ -188,10 +190,10 @@ def equipment_fit(champion: Champion, item: Item, equipped: list[Item], team_uti
             score += 2
             reasons.append("技能也吃生命上限")
     else:
-        if champion.speed_effect and "speed" in tags:
+        if not champion.cannot_attack and champion.speed_effect and "speed" in tags:
             score += 4
             reasons.append("技能或普攻机制直接受益于攻速")
-        elif "speed" in tags and champion.damage == "physical":
+        elif not champion.cannot_attack and "speed" in tags and champion.damage == "physical":
             score += 2
             reasons.append("加快普攻")
         for key in ("ad", "ap"):
@@ -216,7 +218,10 @@ def equipment_fit(champion: Champion, item: Item, equipped: list[Item], team_uti
                 score += 3
                 reasons.append("让技能伤害可以暴击")
     mana = "mana" in tags or bool(re.search(r"法力值缩减|回复共\d+法力值|每次普攻提供\d+额外法力", item.effect))
-    if mana and item.name in mana_items:
+    if champion.cannot_attack and re.search(r"每次(?:普攻|攻击)提供\d+额外法力", item.effect):
+        score -= 7
+        reasons.insert(0, "这名弈子无法普攻，触发不了普攻回蓝，只能利用其余属性")
+    elif mana and item.name in mana_items:
         if champion.uses_mana:
             score += 3 + bool(champion.low_mana)
             reasons.append("帮助更频繁施法")

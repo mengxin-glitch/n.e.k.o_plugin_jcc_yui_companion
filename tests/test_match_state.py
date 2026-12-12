@@ -116,3 +116,33 @@ def test_augment_correction_replaces_only_the_named_pick_and_is_idempotent():
     assert match.review.entries("3-2")[0]["selected_augments"] == ["存心失利"]
     assert match.review.entries("2-1")[0]["selected_augments"] == ["珠光莲花 I"]
     assert match.view(5)[0]["augment_picks"] == ["珠光莲花 I", "存心失利"]
+
+
+def test_future_augment_pick_needs_clarification_before_recording_or_clearing_the_panel():
+    session = CompanionSession(Mock())
+    references = Mock()
+    references.catalogue.cached_season.return_value = None
+    coach = MatchCoach(session, references, Mock())
+
+    async def check():
+        await session.companion(action="start")
+        panel = [{"name": "珠光莲花 I"}]
+        await coach.coach(focus="augment_observation", snapshot={"round": "2-1", "augment_options": panel})
+        revision = session.match_revision
+        future = {"augment_pick_round": "4-2", "augment_picks": ["金蛋"], "augment_options": []}
+        question = await coach.coach(snapshot=future)
+        assert question["status"] == "clarify" and question["rules"]["priority"] == "clarify"
+        assert "4-2" in question["rules"]["question"]
+        assert session.match_revision == revision
+        assert not session.match.review.entries("4-2")
+        current = await coach.coach(focus="augment_observation")
+        assert current["facts"] == {"round": "2-1", "augment_options": panel}
+
+        advanced = await coach.coach(snapshot={**future, "round": "4-2"})
+        assert advanced["facts"]["augment_picks"] == ["金蛋"]
+        assert session.match.review.entries("4-2")[0]["selected_augments"] == ["金蛋"]
+        backfill = await coach.coach(snapshot={"augment_pick_round": "2-1", "augment_picks": ["珠光莲花 I"]})
+        assert backfill["facts"]["augment_picks"] == ["金蛋", "珠光莲花 I"]
+        assert session.match.review.entries("2-1")[0]["selected_augments"] == ["珠光莲花 I"]
+
+    asyncio.run(check())

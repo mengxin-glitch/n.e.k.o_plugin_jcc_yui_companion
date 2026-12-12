@@ -15,6 +15,10 @@ OPPONENT_BOARD = {
     "evidence": "玩家确认正在侦察",
     "opponent_units": [{"name": "金克丝", "stars": 2}],
 }
+WIN_SCREEN = {
+    "view": "own_result", "evidence": "结算页标为本人的一行显示最终名次",
+    "result_owner": "marked_self_row", "placement_text": "第１名",
+}
 
 
 def setup_screen(monkeypatch):
@@ -28,6 +32,74 @@ def setup_screen(monkeypatch):
     session.screen_observation = ScreenObservation("current", clock.now, requested=True)
     session.mark_look_sent(clock.now)
     return clock, session, reviewer
+
+
+@pytest.mark.parametrize("changed", [
+    {"placement_text": "胜利"}, {"placement_text": "第11名"}, {"placement_text": "第二名"},
+    {"placement_text": 1}, {"result_owner": "opponent"}, {"evidence": ""},
+    {"result_owner": None}, {"opponent_units": [{"name": "金克丝"}]},
+])
+def test_unclear_result_never_announces_a_win(monkeypatch, changed):
+    _, session, reviewer = setup_screen(monkeypatch)
+    result = asyncio.run(reviewer.coach(
+        source="screen", observation_id="current", screen_context=WIN_SCREEN | changed,
+    ))
+    assert result["status"] == "view_required"
+    assert not session.reaction and not session.recent_events
+    assert session.event_narration.view()["pending_count"] == 0
+
+
+def test_requested_win_uses_the_current_reply_and_discards_tactical_fields(monkeypatch):
+    clock, session, reviewer = setup_screen(monkeypatch)
+    result = asyncio.run(reviewer.coach(
+        source="screen", observation_id="current", screen_context=WIN_SCREEN,
+        snapshot={"health": 0, "gold": 42, "round": "5-1"},
+    ))
+    assert result["atmosphere"]["tone"] == "cheer"
+    assert session.match.view(clock.now)[0] == {}
+    assert session.event_narration.view()["pending_count"] == 0
+    assert session.reaction.outcome == "match_win"
+
+
+def test_stale_or_conflicting_results_cannot_replace_a_player_report(monkeypatch):
+    clock, session, reviewer = setup_screen(monkeypatch)
+    args = dict(source="screen", observation_id="current", screen_context=WIN_SCREEN)
+
+    async def check():
+        clock.now += 1
+        await reviewer.coach(snapshot={"round": "4-1"})
+        assert (await reviewer.coach(**args))["status"] == "expired"
+        session.screen_observation = ScreenObservation("current", clock.now)
+        await session.companion(action="reaction", outcome="match_loss")
+        assert (await reviewer.coach(**args))["status"] == "view_required"
+        await reviewer.coach(snapshot={"health": 12})
+        assert session.match_outcome == "match_loss" and not session.recent_events
+        clock.now += SCREEN_OBSERVATION_SECONDS + 1
+        assert (await reviewer.coach(**args))["status"] == "expired"
+
+    asyncio.run(check())
+
+
+def test_player_correction_retires_a_pending_elimination_and_restores_upgrades(monkeypatch):
+    clock, session, reviewer = setup_screen(monkeypatch)
+    session.mode = "watching"
+    session.watch_until = clock.now + 500
+
+    async def check():
+        session.match.update({"health": 20}, "screen", clock.now - 1)
+        session.screen_observation = ScreenObservation("zero", clock.now)
+        await reviewer.coach(source="screen", observation_id="zero", screen_context=OWN_BOARD, snapshot={"health": 0})
+        assert session.event_narration.view()["pending_count"] == 1
+        clock.now += 1
+        corrected = await reviewer.coach(snapshot={"health": 18, "level": 7})
+        assert not corrected["events"] and session.match_outcome is None
+        assert session.event_narration.view()["pending_count"] == 0
+        clock.now += 36
+        session.screen_observation = ScreenObservation("next", clock.now)
+        await reviewer.coach(source="screen", observation_id="next", screen_context=OWN_BOARD, snapshot={"level": 8})
+        assert session.recent_events[0]["type"] == "level_up"
+
+    asyncio.run(check())
 
 
 def test_same_screen_can_follow_up_without_writing_again_and_expires_next_round(monkeypatch):
@@ -52,6 +124,31 @@ def test_same_screen_can_follow_up_without_writing_again_and_expires_next_round(
         await reviewer.coach(snapshot={"round": "4-3"})
         later = await reviewer.coach(focus="position", screen_context=OWN_BOARD, **args)
         assert later["status"] == "expired"
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("view", ["own_board", "own_combat"])
+def test_confirmed_screen_streak_reaches_coach_and_panel_but_scouting_cannot_replace_it(monkeypatch, view):
+    clock, session, reviewer = setup_screen(monkeypatch)
+    panel = TacticsPanel(session, reviewer.references)
+    monkeypatch.setattr("plugin.plugins.jcc_yui_companion.tactics.time", coach.time)
+
+    async def read(token, screen, snapshot):
+        clock.now += 1
+        session.screen_observation = ScreenObservation(token, clock.now, requested=True)
+        return await reviewer.coach(
+            focus="position", observation_id=token, source="screen", screen_context=screen, snapshot=snapshot,
+        )
+
+    async def check():
+        context = {"view": view, "evidence": "玩家确认自己的画面", "own_units": [{"name": "娑娜"}]}
+        first = await read("win", context, {"round": "3-2", "win_streak": 5})
+        assert first["facts"]["win_streak"] == panel.state()["facts"]["win_streak"] == 5
+        second = await read("loss", context, {"round": "3-3", "loss_streak": 1})
+        assert second["facts"]["loss_streak"] == 1 and second["facts"]["win_streak"] == 0
+        await read("enemy", OPPONENT_BOARD, {"win_streak": 7})
+        assert panel.state()["facts"] == {"round": "3-3", "loss_streak": 1, "win_streak": 0}
 
     asyncio.run(check())
 
@@ -109,6 +206,38 @@ def test_scouting_view_requires_clarification_if_it_also_reports_own_units(monke
         )
         assert result["status"] == "view_required" and result["screen"] == {"view": "unknown"}
         assert session.screen_observation.screen is None
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("change", ["round_reset", "long_gap", "new_match", "watch_paused"])
+def test_expired_advice_cannot_generate_events_across_a_match_boundary(monkeypatch, change):
+    clock, session, reviewer = setup_screen(monkeypatch)
+    session.mode = "watching"
+    session.watch_until = clock.now + 5400
+
+    async def read(round_, stars):
+        session.screen_observation = ScreenObservation("next", clock.now)
+        return await reviewer.coach(
+            focus="position", source="screen", observation_id="next", screen_context=OWN_BOARD,
+            snapshot={"round": round_, "health": 40 if stars == 2 else 4, "board": [{"name": "金克丝", "stars": stars}]},
+        )
+
+    async def check():
+        await read("4-2", 2)
+        clock.now += 600 if change == "long_gap" else session.watch_interval
+        assert session.match.view(clock.now)[0] == {}
+        if change == "new_match":
+            await session.companion(action="new_match")
+        if change == "watch_paused":
+            await session.companion(action="quiet")
+            await session.companion(action="watch", from_panel=True)
+        result = await read("2-1" if change == "round_reset" else "4-3", 3)
+        if change == "round_reset":
+            assert result["status"] == "round_confirmation" and session.match_needs_confirmation
+        else:
+            assert result["status"] == "ok" and not result["events"]
+        assert session.event_narration.view()["pending_count"] == 0
 
     asyncio.run(check())
 

@@ -4,20 +4,23 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
-from .augment_pool import TIERS as AUGMENT_TIERS
-from .augment_pool import previous_offer_round, reports_from_observations
+from . import live_dialogue
+from .augment_pool import conflicting_tier, previous_offer_round, reports_from_observations
 from .augment_pool import report as augment_pool_report
-from .augments import clean_options, selection_rules
+from .augments import clean_options, clean_rarity, resolve_option, selection_rules
 from .catalogue_entries import name_key_for
 from .chase import chase_count_advice
 from .equipment import clean_request as clean_equipment_request
 from .event_cues import atmosphere_hint, match_event_cues
 from .knowledge import clean, reference_records
-from .match_input import FOCUSES, clean_round, clean_snapshot
+from .lineups import coach_lineups
+from .match_input import FOCUSES, clean_round, clean_snapshot, round_key
 from .match_state import MatchContext
 from .personas import PERSONAS
+from .pool import copy_estimate
 from .prompts import (
     AUGMENT_GUIDE,
     AUGMENT_POOL_GUIDE,
@@ -26,6 +29,7 @@ from .prompts import (
     EQUIPMENT_GUIDE,
     SCREEN_ANSWER_GUIDE,
 )
+from .reactions import MatchReaction
 from .screen_context import (
     clarification_rules,
     clean_screen_context,
@@ -41,6 +45,20 @@ if TYPE_CHECKING:
     from .companion import CompanionSession
     from .reference_queries import ReferenceQueries
 
+LOOKUP_TIMEOUT = "图鉴查询超时，稍后可以再问。"
+
+
+async def _lookup(deadline: float, query: Callable[..., Awaitable], *args, **kwargs):
+    """Bound only the reference read. A turn may already have recorded a purchase or screen."""
+    if asyncio.get_running_loop().time() >= deadline:
+        return None
+    try:
+        async with asyncio.timeout_at(deadline):
+            return await query(*args, **kwargs)
+    except TimeoutError:
+        return None
+
+
 class MatchCoach:
     def __init__(self, session: CompanionSession, references: ReferenceQueries, logger):
         self.session = session
@@ -49,6 +67,7 @@ class MatchCoach:
 
     async def coach(self, *, focus: str = "auto", snapshot: dict | None = None, source: str = "player",
                     observation_id: str = "", equipment: dict | None = None, screen_context: dict | None = None, **_):
+        deadline = asyncio.get_running_loop().time() + live_dialogue.READ_ONLY_BUDGET_SECONDS
         session = self.session
         if focus not in FOCUSES or source not in ("player", "screen", "example"):
             return {"status": "invalid_input", "message": "请选择一个对局问题，并说明信息来自玩家还是截图。"}
@@ -121,6 +140,17 @@ class MatchCoach:
                         "status": "view_required", "screen": screen, "rules": rules,
                         "answer_guide": reply_guide + SCREEN_ANSWER_GUIDE,
                     }
+                if screen["view"] == "own_result":
+                    if match.round_recorded_after(observation.observed_at):
+                        return {"status": "expired", "message": "已有更新的回合，请核对当前结算页。"}
+                    if session.match_outcome in ("match_loss", "zero_health") or remembered.get("health") == 0:
+                        return {
+                            "status": "view_required", "screen": {"view": "unknown"},
+                            "rules": {"priority": "clarify", "question": "结算名次和本局记录有出入，这是你刚打完的那局吗？"},
+                        }
+                    observation.screen = screen
+                    observation.match_round = match.current_round
+                    return self._victory_result(screen, observation.requested, now, reply_guide)
                 if screen["view"] == "opponent_board":
                     observation.screen = screen
                     observation.match_round = match.current_round
@@ -137,7 +167,11 @@ class MatchCoach:
                 remember_topic = first_screen_read and observation.requested and screen["view"] == "own_board"
 
             reported_round = snapshot.get("round")
-            if match.is_earlier_round(reported_round) and not round_corrected:
+            previous = remembered
+            if not example and session.mode == "watching" and snapshot and not round_corrected:
+                previous = {**match.event_basis(now, session.watch_interval), **remembered}
+            last_round = match.current_round or previous.get("round")
+            if reported_round and last_round and round_key(reported_round) < round_key(last_round) and not round_corrected:
                 if source == "screen" and match.round_recorded_after(observed_at):
                     return {"status": "expired", "message": "已有更新的对局信息。请按最近一轮继续聊。"}
                 session.require_match_confirmation(reported_round=reported_round)
@@ -150,6 +184,15 @@ class MatchCoach:
                     "rules": {"priority": "clarify", "question": question},
                 }
 
+            if source == "player" and match.has_future_augment_pick(snapshot):
+                current = reported_round or match.current_round
+                return {
+                    "status": "clarify", "answer_guide": reply_guide + AUGMENT_GUIDE,
+                    "rules": {
+                        "priority": "clarify",
+                        "question": f"现在记的是 {current}，你已经到 {snapshot['augment_pick_round']} 了，还是要补记之前的选择？",
+                    },
+                }
             if "purchase" in snapshot.get("chase", {}):
                 purchase_status = match.record_chase_purchase(snapshot, source, observed_at)
                 if purchase_status in ("recorded", "new_round"):
@@ -170,7 +213,16 @@ class MatchCoach:
             if source != "screen" and snapshot.get("equipment_updates") and purchase_status not in ("already_recorded", "recount"):
                 equipment_question = match.update_equipment(snapshot["equipment_updates"], carry_reported="carry_items" in snapshot)
             facts, provenance = match.view(now)
-            events = match_event_cues(remembered, facts, source=source)
+            if not example and session.mode == "watching" and snapshot:
+                if round_corrected:
+                    match.clear_event_basis()
+                match.remember_events()
+            events = match_event_cues(previous, facts, source=source)
+            if source == "player" and snapshot.get("health", 0) > 0 and session.match_outcome == "zero_health":
+                session.correct_zero_health()
+                events = [event for event in events if event["type"] != "health_recovered"]
+            if not example and session.match_outcome is not None:
+                events = []
             proactive_events = bool(events) and screen is not None and not observation.requested and session.mode == "watching"
             if not example:
                 session.record_events(events, now, narrate=proactive_events)
@@ -227,6 +279,8 @@ class MatchCoach:
                 rules = {"priority": "augment_observed", "next": f"记下 {match_round} 看到的{names}。"}
             elif snapshot.get("augment_refreshed") or "augment_options" in snapshot:
                 rules = {"priority": "augment_panel_cleared", "next": "你可以接着告诉我新面板上的候选。"}
+            elif match_round and snapshot.get("augment_offer_rarity"):
+                rules = {"priority": "augment_observed", "next": f"记下了，{match_round} 是{snapshot['augment_offer_rarity']}面板。"}
             elif match_round and facts.get("augment_options"):
                 rules = {"priority": "augment_observed", "next": f"我记下 {match_round} 的强化候选了。"}
             else:
@@ -238,13 +292,18 @@ class MatchCoach:
             if clarification:
                 result["rules"] = {"priority": "equipment_clarify", "question": clarification}
                 return result
-            result["official_equipment"], result["rules"] = await self.references.equipment_reference(
-                facts, equipment_request,
-            )
+            equipment_answer = await _lookup(deadline, self.references.equipment_reference, facts, equipment_request)
+            if equipment_answer is None:
+                result["official_equipment"] = {"status": "unavailable", "message": LOOKUP_TIMEOUT}
+                result["rules"] = {"priority": "equipment_reference", "next": LOOKUP_TIMEOUT}
+            else:
+                result["official_equipment"], result["rules"] = equipment_answer
             if not example:
                 with session.lock:
                     if revision != session.match_revision:
                         return {"status": "expired", "message": "这轮信息已经更新，请结合最新装备再算。"}
+                    if equipment_answer is None:
+                        return result
                     if remember_topic and (facts.get("health") != 0 or "health" in conflicts):
                         match.name_key = name_key_for(self.references.catalogue.cached_season())
                         match.remember_equipment(equipment_request, result["official_equipment"], now)
@@ -258,7 +317,13 @@ class MatchCoach:
             return result
         if focus == "chase_count" or (purchase_status == "already_recorded" and focus in ("auto", "chase")):
             plan = facts.get("chase", {})
-            estimate = await self.references.chase_count_reference(plan)
+            estimate = await _lookup(deadline, self.references.chase_count_reference, plan)
+            if estimate is None:
+                estimate = copy_estimate(
+                    plan.get("own"), plan.get("opponents"), plan.get("starting_copies"), plan.get("target_stars"),
+                )
+                estimate["catalogue_unavailable"] = True
+                result["message"] = LOOKUP_TIMEOUT
             if not example:
                 with session.lock:
                     if revision != session.match_revision:
@@ -276,8 +341,56 @@ class MatchCoach:
                 bool(snapshot.get("augment_options")) or bool(screen and screen["view"] == "own_augment_panel")
             )
         )
-        chase = facts.get("chase", {})
+        if wants_augments:
+            result["answer_guide"] = reply_guide + AUGMENT_GUIDE + (SCREEN_ANSWER_GUIDE if screen else "")
         wants_chase = focus == "chase" or (focus == "auto" and "chase" in snapshot)
+        result["rules"] = await self._turn_rules(
+            result, focus, conflicts, persona, name_key, deadline, wants_augments=wants_augments, wants_chase=wants_chase,
+        )
+        if conflicts:
+            result["number_conflicts"] = {
+                key: {"player": facts[key], "screen": screen_value} for key, screen_value in conflicts.items()
+            }
+        if not example:
+            with session.lock:
+                if revision != session.match_revision:
+                    return {"status": "expired", "message": "这轮信息已经更新，请结合最新情况重新判断。"}
+                confirmed = {key: value for key, value in facts.items() if key not in conflicts}
+                match.review.advice(confirmed, result["rules"], persona_name=persona.label)
+        return result
+
+    def _victory_result(self, screen: dict, requested: bool, now: float, reply_guide: str) -> dict:
+        """Record a verified personal first-place screen under the session lock."""
+        session = self.session
+        result = {
+            "status": "ok", "screen": screen, "events": [],
+            "rules": {"priority": "ended", "next": "本局结算显示玩家第一名。"},
+            "answer_guide": reply_guide,
+        }
+        if session.match_outcome == "match_win":
+            result["answer_guide"] += "这局第一名已经记过了，只回答玩家的追问。"
+            return result
+        session.reaction = MatchReaction("match_win", session.persona_id)
+        if not requested:
+            session.automatic_reaction = session.reaction
+        session.match_revision += 1
+        events = [{
+            "type": "match_win", "priority": "critical", "source": "screen",
+            "coalesce_key": "jcc-event-match-result", "summary": "本人整局结算第一名，吃鸡了！",
+        }]
+        session.record_events(events, now, narrate=not requested)
+        result["events"] = events
+        if requested:
+            result["atmosphere"] = atmosphere_hint(events)
+        else:
+            result["event_response"] = AUTOMATIC_EVENT_RESPONSE
+            result["answer_guide"] += AUTOMATIC_EVENT_RESPONSE
+        return result
+
+    async def _turn_rules(self, result: dict, focus: str, conflicts: dict, persona, name_key, deadline: float,
+                          *, wants_augments: bool, wants_chase: bool) -> dict:
+        facts = result["facts"]
+        chase = facts.get("chase", {})
         eligible_offers = completing_offers(facts, name_key=name_key) if focus in ("auto", "tempo", "chase") else []
         shop_price_names = {
             name_key(card["name"]) for offer in eligible_offers for card in offer["cards"]
@@ -293,28 +406,31 @@ class MatchCoach:
         ) or ((focus == "tempo" or wants_chase) and facts.get("bench"))
         lookups = {}
         if wants_augments:
-            result["answer_guide"] = reply_guide + AUGMENT_GUIDE + (SCREEN_ANSWER_GUIDE if screen else "")
-            result["official_augments"] = await self.references.augment_reference(facts)
+            lookups["official_augments"] = _lookup(deadline, self.references.augment_reference, facts)
         else:
             if wants_lineup and has_lineup_evidence:
-                lookups["official_lineups"] = self.references.catalogue.lookup("lineup", [], board=facts)
+                lookups["official_lineups"] = _lookup(deadline, self.references.catalogue.lookup, "lineup", [], board=facts)
             if wants_synergy and has_synergy_evidence:
-                lookups["official_synergies"] = self.references.synergy_reference(facts)
+                lookups["official_synergies"] = _lookup(deadline, self.references.synergy_reference, facts)
         if wants_chase and chase.get("target_stars") and chase.get("own") is not None:
-            lookups["official_pool"] = self.references.chase_reference(chase)
+            lookups["official_pool"] = _lookup(deadline, self.references.chase_reference, chase)
         if shop_price_names:
-            lookups["shop_prices"] = self.references.shop_prices(shop_price_names)
+            lookups["shop_prices"] = _lookup(deadline, self.references.shop_prices, shop_price_names)
 
         if lookups:
-            try:
-                async with asyncio.timeout(11):
-                    references = await asyncio.gather(*lookups.values())
-            except TimeoutError:
-                references = [
-                    {} if key == "shop_prices" else {"status": "unavailable", "message": "本轮官网查询超时。"}
-                    for key in lookups
-                ]
-            result.update(zip(lookups, references))
+            references = await asyncio.gather(*lookups.values())
+            for key, reference in zip(lookups, references):
+                if reference is not None:
+                    result[key] = coach_lineups(reference) if key == "official_lineups" else reference
+                    continue
+                result["message"] = LOOKUP_TIMEOUT
+                if key == "shop_prices":
+                    continue
+                result[key] = {"status": "unavailable", "message": LOOKUP_TIMEOUT}
+                if key == "official_augments":
+                    result[key]["entries"] = [
+                        resolve_option(option, [], False) for option in facts.get("augment_options", ())
+                    ]
 
         offers = price_offers(eligible_offers, result.pop("shop_prices", {}), name_key=name_key)
 
@@ -326,23 +442,13 @@ class MatchCoach:
         rules = confirm_number(facts, conflicts, recommend(facts), recommend)
         if not wants_augments and wants_lineup and not has_lineup_evidence and "question" not in rules:
             rules["question"] = "手上最有把握的主 C 是谁，或者你已经有哪些成装？"
-        result["rules"] = rules
-        if conflicts:
-            result["number_conflicts"] = {
-                key: {"player": facts[key], "screen": screen_value} for key, screen_value in conflicts.items()
-            }
-        if not example:
-            with session.lock:
-                if revision != session.match_revision:
-                    return {"status": "expired", "message": "这轮信息已经更新，请结合最新情况重新判断。"}
-                confirmed = {key: value for key, value in facts.items() if key not in conflicts}
-                match.review.advice(confirmed, rules, persona_name=persona.label)
-        return result
+        return rules
 
     async def augment_pool(self, *, round: str | None = None, augments: list | None = None,
                            offer_rarity: str | None = None, encounter: str = "", other_mode: str = "",
                            previous_augment: str = "", use_match: bool = True, list_all: bool = False,
                            screen_panel: dict | None = None, **_):
+        deadline = asyncio.get_running_loop().time() + live_dialogue.READ_ONLY_BUDGET_SECONDS
         session = self.session
         guide = {"answer_guide": session.reply_guide() + AUGMENT_POOL_GUIDE}
         if other_mode := clean(other_mode)[:36]:
@@ -354,10 +460,12 @@ class MatchCoach:
         round_ = clean_round(round)
         if round not in (None, "") and round_ is None:
             return {**guide, "status": "round_required", "question": "你想查哪个回合？可以说 4-2。"}
-        if offer_rarity == "":
-            offer_rarity = None
-        if offer_rarity is not None and offer_rarity not in AUGMENT_TIERS:
+        if isinstance(offer_rarity, str):
+            offer_rarity = offer_rarity.strip() or None
+        rarity = clean_rarity(offer_rarity)
+        if offer_rarity is not None and rarity is None:
             return {**guide, "status": "invalid_rarity", "question": "这轮的面板是银色、金色还是棱彩？"}
+        offer_rarity = rarity
         queries = clean_options(augments) if isinstance(augments, list) else ()
         if augments and not queries:
             return {**guide, "status": "query_required", "question": "你想查哪一个强化？可以说它的全名。"}
@@ -387,6 +495,9 @@ class MatchCoach:
             current_round = facts.get("round")
             round_ = round_ or current_round
             observed = session.match.augment_observations(round_, current_round) if round_ and use_match is not False else []
+            remembered_tier = facts.get("augment_offer_rarity") if round_ == current_round else None
+            if round_ and use_match is not False and not remembered_tier:
+                remembered_tier = session.match.augment_offer_rarity(round_)
             remembered_encounter = facts.get("opening_encounter", "")
             augment_history = {}
             if (
@@ -400,16 +511,15 @@ class MatchCoach:
         if not round_:
             return {**guide, "status": "round_required", "question": "现在是哪个回合？可以说 4-2。"}
         panel = facts.get("augment_options", []) if round_ == current_round else []
-        remembered_tier = facts.get("augment_offer_rarity") if round_ == current_round else None
+        if remembered_tier and offer_rarity and remembered_tier != offer_rarity:
+            return {**guide, **conflicting_tier(round_)}
+        offer_rarity = offer_rarity or remembered_tier
         uses_match_facts = (
-            not round or bool(panel or observed or augment_history or (remembered_tier and not offer_rarity))
+            not round or bool(panel or observed or augment_history or remembered_tier)
             or bool(remembered_encounter and not supplied_encounter)
         )
-        try:
-            async with asyncio.timeout(11):
-                season, data, reference = await self.references.catalogue.tables(("hexurl",))
-        except TimeoutError:
-            season, data, reference = None, {}, {}
+        tables = await _lookup(deadline, self.references.catalogue.tables, ("hexurl",))
+        season, data, reference = tables or (None, {}, {})
         if uses_match_facts:
             with session.lock:
                 if revision != session.match_revision:
@@ -422,9 +532,10 @@ class MatchCoach:
         )
         if not records:
             unavailable = {
-                "status": "unavailable", "round": round_, "message": "暂时无法核对当前版本的官网强化图鉴。",
+                "status": "unavailable", "round": round_,
+                "message": LOOKUP_TIMEOUT if tables is None else "暂时无法核对当前版本的官网强化图鉴。",
             }
-            evidence = reports_from_observations(queries, observed, round_)
+            evidence = reports_from_observations(queries, observed, round_, offer_rarity)
             return {**reference, **guide, **(evidence or unavailable)}
         previous_round = previous_offer_round(round_, rules_for(season).offer_rounds)
         previous_picks = augment_history.get(previous_round, [])
@@ -433,7 +544,7 @@ class MatchCoach:
             **guide,
             **augment_pool_report(
                 season, records, round_, queries=queries, panel=panel,
-                offer_rarity=offer_rarity or remembered_tier, encounter=supplied_encounter or remembered_encounter,
+                offer_rarity=offer_rarity, encounter=supplied_encounter or remembered_encounter,
                 previous_augment=previous_augment, previous_picks=previous_picks, list_all=list_all is True,
                 observations=observed,
             ),

@@ -34,6 +34,7 @@ ROUND_BOUND_FACTS = (
     {*NUMBERS, *MEMBER_LIMITS, "round", "board_complete", "units", "pairs", "upgraded", "shop"}
     | {"augment_options", "augment_need", "augment_offer_rarity", "carry_items"}
 )
+EVENT_FIELDS = ("round", "health", "level", "board", "bench", "items")
 
 
 @dataclass(frozen=True)
@@ -54,6 +55,7 @@ class ChaseHoldings(Fact):
 class AugmentPanels:
     latest: Fact | None = None
     previous: list[Fact] = field(default_factory=list)
+    rarity: str | None = None
 
     def refresh(self):
         if self.latest is not None:
@@ -65,6 +67,7 @@ class MatchContext:
     def __init__(self, name_key: NameKey = canonical_name):
         self.name_key = name_key
         self._facts: dict[str, Fact] = {}
+        self._event_basis: dict[str, Fact] = {}
         self._chase: dict[str, Fact] = {}
         self._round: str | None = None
         self._number_conflicts: dict[str, int] = {}
@@ -83,12 +86,18 @@ class MatchContext:
     def is_earlier_round(self, reported_round: str | None) -> bool:
         return bool(reported_round and self._round and round_key(reported_round) < round_key(self._round))
 
+    def has_future_augment_pick(self, snapshot: dict) -> bool:
+        current_round = snapshot.get("round") or self._round
+        pick_round = snapshot.get("augment_pick_round")
+        return bool(current_round and pick_round and round_key(pick_round) > round_key(current_round))
+
     def round_recorded_after(self, observed_at: float) -> bool:
         round_fact = self._facts.get("round")
         return round_fact is not None and round_fact.observed_at > observed_at
 
     def clear(self):
         self._facts.clear()
+        self._event_basis.clear()
         self._chase.clear()
         self._round = None
         self._number_conflicts.clear()
@@ -99,6 +108,20 @@ class MatchContext:
         self._augment_panels.clear()
         self._equipment_topic = None
         self.review.clear()
+
+    def event_basis(self, now: float, interval: int) -> dict:
+        """Keep comparisons across one scouting detour without reviving stale tactical facts."""
+        cutoff = now - (2 * interval + 15)
+        self._event_basis = {key: fact for key, fact in self._event_basis.items() if fact.observed_at >= cutoff}
+        return {key: fact.value for key, fact in self._event_basis.items()}
+
+    def remember_events(self) -> None:
+        for key in EVENT_FIELDS:
+            if key in self._facts:
+                self._event_basis[key] = self._facts[key]
+
+    def clear_event_basis(self) -> None:
+        self._event_basis.clear()
 
     def equipment_request(self, request: dict, now: float) -> tuple[dict, str]:
         topic, timestamp = self._equipment_topic or ({}, float("-inf"))
@@ -193,9 +216,9 @@ class MatchContext:
         known = {augment_name_key(name): name for name in previous.value} if previous else {}
         new_picks = {augment_name_key(name): name for name in picks}
         if source == "player":
-            if pick_round and (self._round is None or round_key(pick_round) <= round_key(self._round)):
+            if pick_round:
                 self.review.selected_augments(pick_round, list(new_picks.values()))
-            elif not pick_round and panel_round and len(new_picks) == 1 and not (new_picks.keys() & known.keys()):
+            elif panel_round and len(new_picks) == 1 and not (new_picks.keys() & known.keys()):
                 self.review.selected_augments(panel_round, list(new_picks.values()))
         known.update(new_picks)
         self._facts["augment_picks"] = Fact(tuple(known.values())[-12:], now, source)
@@ -223,6 +246,10 @@ class MatchContext:
         known[augment_name_key(replacement)] = replacement
         self._facts["augment_picks"] = Fact(tuple(known.values())[-12:], now, "player")
         return True
+
+    def augment_offer_rarity(self, round_: str) -> str | None:
+        panels = self._augment_panels.get(round_)
+        return panels.rarity if panels else None
 
     def augment_observations(self, round_: str, active_round: str | None) -> list[dict]:
         panels = self._augment_panels.get(round_)
@@ -310,6 +337,8 @@ class MatchContext:
 
     def update(self, snapshot: dict, source: str, now: float, *,
                confirm_augment_round: bool = False, preserve_board: bool = False) -> bool:
+        if source == "player" and self.has_future_augment_pick(snapshot):
+            return False
         if source == "screen" and any(
             fact.observed_at > now for fact in (*self._facts.values(), *self._chase.values())
         ):
@@ -435,8 +464,12 @@ class MatchContext:
                     self._facts.pop("carry_items", None)
             fact = Fact(value, now, source)
             self._facts[key] = fact
-            if key == "augment_options" and panel_round and value:
-                self._augment_panels.setdefault(panel_round, AugmentPanels()).latest = fact
+            if key in ("augment_options", "augment_offer_rarity") and panel_round and value:
+                panels = self._augment_panels.setdefault(panel_round, AugmentPanels())
+                if key == "augment_options":
+                    panels.latest = fact
+                else:
+                    panels.rarity = value
                 if len(self._augment_panels) > 8:
                     self._augment_panels.pop(min(self._augment_panels, key=round_key))
             self._number_conflicts.pop(key, None)

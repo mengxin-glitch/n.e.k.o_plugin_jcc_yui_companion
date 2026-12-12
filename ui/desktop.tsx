@@ -1,4 +1,4 @@
-import { Alert, Button, useEffect, useState } from "@neko/plugin-ui"
+import { ActionButton, Alert, Button, useEffect, useState } from "@neko/plugin-ui"
 import Panel from "./panel"
 import Tactics from "./tactics"
 
@@ -18,15 +18,73 @@ type DesktopClient = {
   refresh: () => Promise<unknown>
 }
 
-const sections: { id: Section; icon: string }[] = [
-  { id: "match", icon: "◈" },
-  { id: "lineup", icon: "♟" },
-  { id: "equipment", icon: "✦" },
-  { id: "matchup", icon: "⚔" },
-  { id: "videos", icon: "▶" },
-  { id: "library", icon: "▤" },
-  { id: "companion", icon: "♡" },
-]
+const sections: Section[] = ["match", "lineup", "equipment", "matchup", "videos", "library", "companion"]
+
+function MatchControls({ companion, ended }: { companion: CompanionProps; ended?: boolean }) {
+  const { state, actions, t } = companion
+  const control = actions.find(action => action.id === "companion_control")
+  const vision = actions.find(action => action.id === "companion_vision")
+  const answer = actions.find(action => action.id === "answer_launch_invitation")
+  if (!control || !state) return null
+  if (state.match_needs_confirmation) {
+    return (
+      <>
+        <ActionButton action={control} values={{ action: "resume_match" }}>{t("panel.resumeMatch")}</ActionButton>
+        <ActionButton action={control} values={{ action: "new_match" }} tone="default" confirm={t("panel.newMatchConfirm")}>
+          {t("panel.newMatch")}
+        </ActionButton>
+      </>
+    )
+  }
+  const invitation = state.mode === "idle" && state.launch_invitation
+  if (invitation && answer) {
+    return (
+      <>
+        <ActionButton action={answer} values={{ token: invitation, decision: "watch" }} confirm={t("panel.watchConfirm")}>
+          {t("panel.acceptAndWatch")}
+        </ActionButton>
+        <ActionButton action={answer} values={{ token: invitation, decision: "accept" }} tone="default">
+          {t("panel.acceptQuietly")}
+        </ActionButton>
+        <ActionButton action={answer} values={{ token: invitation, decision: "skip" }} tone="default">
+          {t("panel.skipInvite")}
+        </ActionButton>
+      </>
+    )
+  }
+  if (ended) {
+    return (
+      <>
+        {state.mode === "watching" && (
+          <ActionButton action={control} values={{ action: "quiet" }} tone="default">{t("panel.pauseWatching")}</ActionButton>
+        )}
+        <ActionButton action={control} values={{ action: "new_match" }} confirm={t("panel.newMatchConfirm")}>
+          {t("panel.newMatch")}
+        </ActionButton>
+      </>
+    )
+  }
+  return (
+    <>
+      {state.mode === "idle" && (
+        <ActionButton action={control} values={{ action: "start" }} tone="default">{t("mode.quiet.label")}</ActionButton>
+      )}
+      {state.mode !== "idle" && vision && state.vision_tokens?.look && !state.look_pending && (
+        <ActionButton action={vision} values={{ action: "look", token: state.vision_tokens.look }}
+          confirm={state.mode === "watching" ? undefined : t("desktop.lookConfirm")} tone="default">
+          {t("panel.look")}
+        </ActionButton>
+      )}
+      {state.mode === "watching" ? (
+        <ActionButton action={control} values={{ action: "quiet" }} tone="default">{t("panel.pauseWatching")}</ActionButton>
+      ) : vision && state.vision_tokens?.watch && !state.look_pending && (
+        <ActionButton action={vision} values={{ action: "watch", token: state.vision_tokens.watch }} confirm={t("panel.watchConfirm")}>
+          {t("mode.watching.label")}
+        </ActionButton>
+      )}
+    </>
+  )
+}
 
 export default function Desktop({ client }: { client: DesktopClient }) {
   const [snapshot, setSnapshot] = useState(client.snapshot)
@@ -42,12 +100,22 @@ export default function Desktop({ client }: { client: DesktopClient }) {
     : companion.state?.game_detected ? "panel.launcherDetected" : "panel.gameNotDetected"
   // The companion panel does not poll inside this window, so refresh faster while a prompt waits for the player.
   const pending = companion.state
+  const persona = pending?.personas?.find(item => item.id === pending.persona)
+  const catalogue = pending?.catalogue
+  const activePrompt = pending?.match_needs_confirmation || (mode === "idle" && pending?.launch_invitation)
+  const lookStatus = pending?.look_status
+    ? t(`look.${pending.look_status}`, { role, defaultValue: t("panel.waitingForBoard") })
+    : pending?.look_feedback
   const needsFastRefresh = Boolean(
     pending?.look_pending || pending?.look_status === "sent" || pending?.launch_invitation
-    || pending?.match_needs_confirmation || pending?.waiting_for_board,
+    || pending?.match_needs_confirmation || pending?.waiting_for_board || pending?.event_narration?.pending_count,
   )
 
   useEffect(() => client.subscribe(setSnapshot), [client])
+  useEffect(() => {
+    window.scrollTo(0, 0)
+    document.querySelector(".jcc-nav-button.is-active")?.scrollIntoView({ block: "nearest", inline: "nearest" })
+  }, [section])
   useEffect(() => {
     const refresh = () => {
       if (document.visibilityState === "visible") void client.refresh().catch(() => {})
@@ -75,14 +143,14 @@ export default function Desktop({ client }: { client: DesktopClient }) {
     <div className="jcc-workspace">
       <aside className="jcc-sidebar">
         <div className="jcc-brand">
-          <span className="jcc-brand-mark" aria-hidden="true">✦</span>
+          <img className="jcc-brand-mark" src="./favicon.svg" width={42} height={42} alt="" />
           <div>
             <strong>{t("desktop.title")}</strong>
             <span>{t("desktop.subtitle", { role })}</span>
           </div>
         </div>
         <nav className="jcc-navigation" aria-label={t("desktop.navigation")}>
-          {sections.map(({ id, icon }) => (
+          {sections.map(id => (
             <button
               key={id}
               type="button"
@@ -90,7 +158,7 @@ export default function Desktop({ client }: { client: DesktopClient }) {
               aria-current={section === id ? "page" : undefined}
               onClick={() => setSection(id)}
             >
-              <span aria-hidden="true">{icon}</span>
+              <span aria-hidden="true" className={`jcc-icon jcc-icon-${id}`} />
               {label(id)}
             </button>
           ))}
@@ -99,24 +167,37 @@ export default function Desktop({ client }: { client: DesktopClient }) {
           <span className={connected ? "jcc-connection is-connected" : "jcc-connection"}>
             {t(connected ? "desktop.connected" : "desktop.disconnected")}
           </span>
-          <strong>{role}</strong>
-          <span>{t(`mode.${mode}.label`)}</span>
-          <span>{t(gameStatus)}</span>
+          {connected && (
+            <>
+              <strong>{role}</strong>
+              {persona && <span>{t(`persona.${persona.id}.label`, { defaultValue: persona.label })}</span>}
+              <span>{t(`mode.${mode}.label`)}</span>
+              <span>{t(gameStatus)}</span>
+            </>
+          )}
         </div>
       </aside>
       <main className="jcc-main" id="jcc-main">
         <header className="jcc-toolbar">
           <div>
-            <span className="jcc-toolbar-eyebrow">{t("desktop.title")}</span>
             <h1>{label(section)}</h1>
+            {connected && catalogue && (
+              <span className="jcc-toolbar-season">
+                {catalogue.season} · {catalogue.version}
+                {(catalogue.stale || Boolean(catalogue.issues?.length)) && (
+                  <button type="button" onClick={() => setSection("library")}>{t("desktop.catalogueWarning")}</button>
+                )}
+              </span>
+            )}
           </div>
           <div className="jcc-toolbar-actions">
-            {section !== "companion" && (
-              <Button tone="default" onClick={() => { setSection("companion") }}>{t("desktop.companion")}</Button>
+            {connected && section !== "companion" && !activePrompt && (
+              <MatchControls companion={companion} ended={Boolean(tactics.state?.match_outcome)} />
             )}
-            <Button disabled={refreshing} tone="default" onClick={refresh}>
-              {t(refreshing ? "desktop.refreshing" : "panel.refresh")}
-            </Button>
+            <button type="button" className="jcc-refresh" disabled={refreshing} onClick={refresh}
+              title={t(refreshing ? "desktop.refreshing" : "panel.refresh")} aria-label={t("panel.refresh")}>
+              <span className="jcc-icon jcc-icon-refresh" aria-hidden="true" />
+            </button>
           </div>
         </header>
         {error && (
@@ -124,7 +205,21 @@ export default function Desktop({ client }: { client: DesktopClient }) {
             <Alert tone="warning" message={error} />
           </div>
         )}
-        <div className="jcc-content">
+        {connected && section !== "companion" && activePrompt && (
+          <div className="jcc-urgent" role="status">
+            <strong>{t(pending?.match_needs_confirmation ? "panel.confirmMatch" : "panel.invite")}</strong>
+            <div className="jcc-toolbar-actions"><MatchControls companion={companion} /></div>
+          </div>
+        )}
+        {connected && section !== "companion" && !activePrompt && (lookStatus || pending?.look_pending || pending?.mouse_passthrough_issue) && (
+          <div className="jcc-feedback" role="status">
+            {pending?.mouse_passthrough_issue
+              ? t(`mouse.${pending.mouse_passthrough_issue}`)
+              : pending?.look_failed ? t("look.failed", { message: lookStatus }) : lookStatus || t("panel.waitingForBoard")}
+            <Button tone="default" onClick={() => setSection("companion")}>{t("desktop.companion")}</Button>
+          </div>
+        )}
+        <div className="jcc-content" inert={connected ? undefined : true}>
           {section === "companion"
             ? <Panel {...companion} desktop />
             : <Tactics {...tactics} workspace={{ section, onSectionChange: setSection }} />
