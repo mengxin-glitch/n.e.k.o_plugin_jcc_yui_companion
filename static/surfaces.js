@@ -119,6 +119,28 @@ const chatModes = ["auto", "game", "daily"]
     round_confirmation: t("panel.toolStatus.match_confirmation"),
     view_required: t("panel.toolStatus.view_required"),
     waiting_for_window: t("panel.toolStatus.waiting_for_window"),
+    clarify: t("panel.toolStatus.clarify"),
+    conditional: t("panel.toolStatus.conditional"),
+    conflicting_offer: t("panel.toolStatus.conflicting_offer"),
+    inconsistent_counts: t("panel.toolStatus.inconsistent_counts"),
+    needs_board: t("panel.toolStatus.needs_board"),
+    needs_components: t("panel.toolStatus.needs_components"),
+    needs_equipment: t("panel.toolStatus.needs_equipment"),
+    needs_opponent: t("panel.toolStatus.needs_opponent"),
+    no_offer: t("panel.toolStatus.no_offer"),
+    no_review: t("panel.toolStatus.no_review"),
+    not_found: t("panel.toolStatus.not_found"),
+    observed: t("panel.toolStatus.observed"),
+    partial: t("panel.toolStatus.partial"),
+    query_required: t("panel.toolStatus.query_required"),
+    round_required: t("panel.toolStatus.round_required"),
+    save_failed: t("panel.toolStatus.save_failed"),
+    unknown: t("panel.toolStatus.unknown"),
+    unresolved: t("panel.toolStatus.unknown"),
+  }
+  const statusLabel = (status) => {
+    if (status.startsWith("invalid_") || status === "unknown_action") return t("panel.toolStatus.invalid")
+    return Object.prototype.hasOwnProperty.call(toolStatus, status) ? toolStatus[status] : t("panel.toolStatus.other")
   }
   const personas = _nullishCoalesce(_optionalChain([state, 'optionalAccess', _3 => _3.personas]), () => ( []))
   const currentPersona = personas.find((persona) => persona.id === _optionalChain([state, 'optionalAccess', _4 => _4.persona]))
@@ -442,7 +464,7 @@ const chatModes = ["auto", "game", "daily"]
               , state.live.recent.slice().reverse().map((turn, index) => (
                 h(_pluginui.Inline, { key: `${turn.tool}-${index}`, gap: 8, align: "center", wrap: true,}
                   , h('strong', null, t(`panel.tool.${turn.tool}`, { defaultValue: turn.tool }))
-                  , h(_pluginui.Text, null, _nullishCoalesce(toolStatus[turn.status], () => ( turn.status)))
+                  , h(_pluginui.Text, null, statusLabel(turn.status))
                   , turn.seconds != null && h(_pluginui.Text, null, t("panel.toolDuration", { seconds: turn.seconds }))
                 )
               ))

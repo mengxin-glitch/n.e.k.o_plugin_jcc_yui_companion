@@ -134,6 +134,40 @@ def test_coaching_replies_receive_chat_style_and_verified_equipment_names():
     asyncio.run(check())
 
 
+def test_first_equipment_reply_uses_spoken_names_after_loading_a_season_and_preserves_the_records():
+    host = Mock()
+    session = CompanionSession(host)
+    references = ReferenceQueries(session)
+    coach = MatchCoach(session, references, host.logger)
+    season = Season("测试赛季", "19", "S20", "19.19.2", "", {})
+    references.catalogue.cached_season = Mock(return_value=None)
+    official = {"actions": [{"item": "鬼索的狂暴之刃"}]}
+    advice = {"priority": "equipment_reference", "next": "先给鬼索的狂暴之刃，再给无尽之刃。"}
+
+    async def lookup(facts, request):
+        references.catalogue.cached_season.return_value = season
+        return official, advice
+
+    references.equipment_reference = lookup
+    result = asyncio.run(coach.coach(
+        source="example", focus="equipment", equipment={"champion": "金克丝"},
+    ))
+    assert result["rules"]["next"] == "先给羊刀，再给无尽。"
+    assert result["official_equipment"]["actions"][0]["item"] == "鬼索的狂暴之刃"
+    assert advice["next"] == "先给鬼索的狂暴之刃，再给无尽之刃。"
+
+
+def test_chat_advisor_uses_verified_nicknames_only_in_the_next_move():
+    session = CompanionSession(Mock())
+    references = ReferenceQueries(session)
+    references.catalogue.cached_season = Mock(return_value=Season("测试赛季", "19", "S20", "19.19.2", "", {}))
+    response = {"status": "ok", "next": "给朔极之矛。", "items": ["朔极之矛"]}
+    references.advice = AsyncMock(return_value=response)
+    result = asyncio.run(references.advise(topic="loadout", use_match=False))
+    assert result["next"] == "给青龙刀。" and result["items"] == ["朔极之矛"]
+    assert response["next"] == "给朔极之矛。"
+
+
 def test_voice_tools_declare_star_levels_as_integer_ranges():
     host = Mock()
     session = CompanionSession(host)

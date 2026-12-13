@@ -18,7 +18,7 @@ from .personas import DEFAULT_PERSONA
 from .pool import catalogue_roster, copy_estimate, holdings, reported_pool
 from .pool import report as pool_report
 from .prompts import ADVISOR_GUIDE
-from .season_rules import chat_names_for
+from .season_rules import chat_names_for, spoken_advice
 from .synergies import TABLES as SYNERGY_TABLES
 from .synergies import analyze as analyze_synergies
 from .synergies import member_emblems
@@ -258,7 +258,7 @@ class ReferenceQueries:
         if self.session.persona_id != DEFAULT_PERSONA:
             guide = self.session.reply_guide() + guide
         chat_names = chat_names_for(self.catalogue.cached_season())
-        return {**result, "chat_names": chat_names, "answer_guide": guide}
+        return {**spoken_advice(result, chat_names), "chat_names": chat_names, "answer_guide": guide}
 
     async def advice(self, facts: dict, request: dict, *, include_revisions: bool = False) -> dict:
         """Load the tables a topic needs and run it. Results carry season, version, source and check time."""

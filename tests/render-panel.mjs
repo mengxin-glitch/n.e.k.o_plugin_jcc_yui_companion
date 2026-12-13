@@ -29,7 +29,11 @@ function context(id, locale, messages) {
     role: "YUI", mode: "quiet", game_installation: { status: "checking" },
     live: {
       in_progress: 0, background_queries: 1, last_tool_call_seconds_ago: 2,
-      recent: [{ tool: "jcc_coach", status: "still_working", seconds: 6 }],
+      recent: [
+        { tool: "jcc_coach", status: "still_working", seconds: 6 },
+        { tool: "jcc_coach", status: "clarify", seconds: 0 },
+        { tool: "jcc_augment_pool", status: "no_offer", seconds: 0.5 },
+      ],
     },
   } : { role: "YUI", facts: {}, analysis };
   return {
@@ -79,7 +83,9 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
       }
       await page.locator(".jcc-nav-button").filter({ hasText: messages["desktop.companion"] }).click();
       await page.locator(".jcc-call-history summary").click();
-      await page.getByText(messages["panel.toolStatus.still_working"], { exact: true }).waitFor();
+      for (const status of ["still_working", "clarify", "no_offer"]) {
+        await page.getByText(messages[`panel.toolStatus.${status}`], { exact: true }).waitFor();
+      }
       await page.getByText(messages["panel.toolBackground"].replace("{count}", "1"), { exact: true }).waitFor();
       assert.deepEqual(errors, []);
     } finally {

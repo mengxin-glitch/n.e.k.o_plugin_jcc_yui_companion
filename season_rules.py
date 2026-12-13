@@ -144,3 +144,13 @@ def rules_for(season: Season | None) -> SeasonRules:
 def chat_names_for(season: Season | None) -> dict[str, str]:
     """Return version-verified player-facing names for natural chat replies."""
     return dict(rules_for(season).spoken_names)
+
+
+def spoken_advice(advice: dict, names: dict[str, str]) -> dict:
+    """Use player names in the spoken recommendation, keeping catalogue and replay records intact."""
+    text = advice.get("next")
+    if not names or not isinstance(text, str):
+        return advice
+    for official, nickname in names.items():
+        text = text.replace(official, nickname)
+    return {**advice, "next": text}

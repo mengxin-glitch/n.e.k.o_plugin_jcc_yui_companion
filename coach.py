@@ -37,7 +37,7 @@ from .screen_context import (
     is_current_observation,
     screen_facts,
 )
-from .season_rules import chat_names_for, rules_for
+from .season_rules import chat_names_for, rules_for, spoken_advice
 from .shop import completing_offers, price_offers
 from .turn_advice import confirm_number, turn_advice
 
@@ -274,6 +274,8 @@ class MatchCoach:
                         match.name_key = name_key_for(self.references.catalogue.cached_season())
                         match.remember_equipment(equipment_request, result["official_equipment"], now)
                     match.review.advice(facts, result["rules"], persona_name=persona.label)
+            result["chat_names"] = chat_names_for(self.references.catalogue.cached_season())
+            result["rules"] = spoken_advice(result["rules"], result["chat_names"])
             return result
         if facts.get("health") == 0 and "health" not in conflicts:
             result["rules"] = turn_advice(facts, focus, {}, [], False)
