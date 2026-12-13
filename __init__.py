@@ -26,6 +26,7 @@ from .event_narration import NARRATION_EVENT_TYPES
 from .game_chat import CHAT_GAME_PARAMETER, CHAT_MODE_PARAMETER
 from .game_profiles import JCC_GAME
 from .invitation import INVITE_ACTION, INVITE_DECISIONS, answer_launch_invitation
+from .live_dialogue import cancel_background_tasks
 from .match_input import TOOL_PARAMETERS as COACH_PARAMETERS
 from .observation import BoardObservation
 from .personas import PERSONA_PARAMETER
@@ -49,6 +50,7 @@ class YuiJccCompanion(NekoPluginBase):
         self.game_input = GameInputMonitor(self.session, self.logger)
         self.dedicated_panel_available = False
         self._preview_task: asyncio.Task | None = None
+        self._warmup: asyncio.Task | None = None
 
     @lifecycle(id="startup")
     async def startup(self, **_):
@@ -61,19 +63,18 @@ class YuiJccCompanion(NekoPluginBase):
 
     @lifecycle(id="shutdown")
     async def shutdown(self, **_):
-        tasks = [task for task in (getattr(self, "_preview_task", None), getattr(self, "_warmup", None))
-                 if isinstance(task, asyncio.Task)]
-        for task in tasks:
-            task.cancel()
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
-        await self.session.live.close()
-        await self.session.voice.close()
-        self.session.game_chat.close(self.session.role)
-        await self.game_input.stop()
-        with self.session.lock:
-            self.session.reset_match()
-            self.session.set_mode("idle")
+        tasks = self._preview_task, self._warmup
+        self._preview_task = self._warmup = None
+        try:
+            await cancel_background_tasks(tasks)
+            await self.session.live.close()
+            await self.session.voice.close()
+            self.session.game_chat.close(self.session.role)
+        finally:
+            with self.session.lock:
+                self.session.reset_match()
+                self.session.set_mode("idle")
+            await self.game_input.stop()
         return Ok({"status": "stopped"})
 
     @timer_interval(id="observe_board", seconds=2)

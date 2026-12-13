@@ -14,6 +14,7 @@ import functools
 import json
 import time
 from collections import deque
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
@@ -51,6 +52,31 @@ def _request_key(tool: str, arguments: dict, fields: frozenset[str], context: An
         return ""
 
 
+async def cancel_background_tasks(tasks: Iterable[asyncio.Task | None]) -> None:
+    """N.E.K.O. can invoke shutdown on a fresh loop after closing the worker loop."""
+    current = asyncio.get_running_loop()
+    local = []
+    for task in tasks:
+        if task is None or task is asyncio.current_task():
+            continue
+        if task.done():
+            if not task.cancelled():
+                task.exception()
+            continue
+        owner = task.get_loop()
+        if owner is current:
+            task.cancel()
+            local.append(task)
+        elif owner.is_running():
+            try:
+                owner.call_soon_threadsafe(task.cancel)
+            except RuntimeError:
+                if not owner.is_closed():
+                    raise
+    if local:
+        await asyncio.gather(*local, return_exceptions=True)
+
+
 class LiveDialogue:
     def __init__(self, *, clock: Callable[[], float] = time.monotonic):
         self.clock = clock
@@ -68,10 +94,7 @@ class LiveDialogue:
         tasks = list(self._pending.values())
         self._pending.clear()
         self._finished.clear()
-        for task in tasks:
-            task.cancel()
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
+        await cancel_background_tasks(tasks)
 
     def wrap(self, tool: str, handler: Callable[..., Awaitable[Any]], *, budget: float | None = None,
              parameters: dict | None = None, cache_context: Callable[[dict], Any | None] | None = None,
