@@ -140,6 +140,39 @@ for (const staleResponse of ["success", "failure"]) {
   });
 }
 
+test("continuous actions bound refresh work and never publish a stale pair", async () => {
+  let updates = 0;
+  let busy = false;
+  let reads = 0;
+  const client = clientWith(async (url, options) => {
+    if (url.pathname.endsWith("/ui-info")) return registeredUiInfo(url);
+    if (url.pathname.endsWith("/csrf-token")) return json({ csrf_token: "test" });
+    if (options.method === "POST") {
+      updates++;
+      return json({ result: { status: "ok" } });
+    }
+    const id = idFrom(url);
+    const before = updates;
+    if (id === "main" && busy) {
+      reads++;
+      if (reads <= 5) await client.call("companion_control", { action: "quiet" });
+    }
+    return json(makeContext(id, before));
+  });
+  await client.refresh();
+  busy = true;
+  await client.refresh();
+  assert.equal(reads, 3);
+  assert.equal(client.snapshot().connected, true);
+  assert.equal(client.snapshot().companion.state.marker, 0);
+  assert.equal(client.snapshot().tactics.state.marker, 0);
+  busy = false;
+  await client.refresh();
+  assert.equal(client.snapshot().companion.state.marker, 3);
+  assert.equal(client.snapshot().tactics.state.marker, 3);
+  client.dispose();
+});
+
 test("a partial refresh failure preserves the last complete match snapshot", async () => {
   let failing = false;
   const client = clientWith(async url => {

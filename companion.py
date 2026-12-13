@@ -88,6 +88,7 @@ class CompanionSession:
         self.game_executable = ""
         self.path_error = False
         self._installation = InstallationProbe()
+        self.launch_scan_lock = asyncio.Lock()
         # Shared by chat tools, the observation timer, and the Windows mouse monitor.
         self.lock = Lock()
         self.mode = "idle"

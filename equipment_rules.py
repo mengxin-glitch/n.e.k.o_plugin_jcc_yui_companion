@@ -235,7 +235,7 @@ def equipment_fit(champion: Champion, item: Item, equipped: list[Item], team_uti
             if utility in team_utility:
                 score -= 3
                 reasons.insert(0, f"已知装备已有{utility}，覆盖可能重叠")
-            elif (utility == "重伤" or champion.role == FRONTLINE
+            elif (utility == "重伤"
                   or (utility == "护甲击碎" and champion.damage == "physical")
                   or (utility == "魔抗击碎" and champion.damage == "magic")):
                 score += 2

@@ -157,16 +157,19 @@ class BoardObservation:
             if narration_decision.action == "ready" and session.event_narration.settings.preview:
                 session.event_narration.mark_previewed(narration_decision, now)
             narrating = session.event_narration.begin_submission(narration_decision)
-            if narrating:
-                text = self._narration_text(narration_decision)
-            elif request is None:
+            if not narrating and request is None:
                 if session.mode != "watching" or now < session.next_watch:
                     return
                 if player_busy:
                     self._postpone_automatic_watch(now)
                     return
         if narrating:
-            submitted = self._send(role, text, "jcc-event-narration")
+            try:
+                text = self._narration_text(narration_decision)
+                submitted = self._send(role, text, "jcc-event-narration")
+            except Exception as error:
+                self.host.logger.warning(f"金铲铲播报准备失败（{type(error).__name__}）")
+                submitted = False
             submitted_at = time.monotonic()
             with session.lock:
                 session.event_narration.mark_submitted(narration_decision, submitted, submitted_at)
@@ -210,6 +213,12 @@ class BoardObservation:
                 else:
                     prompt += "玩家请你看一下这轮，指出画面上最值得关注的一件事。"
                 text = session.reply_guide(live=True) + prompt
+                previous_observation = session.screen_observation
+                previous_look = session.look_result, session.look_ack_deadline
+                # The host may invoke the coach while push_message is still returning.
+                session.screen_observation = observation
+                if request is not None:
+                    session.mark_look_sent(time.monotonic())
             accepted = self._send(role, text, "jcc-watch" if request is None else "jcc-look", image=image)
             with session.lock:
                 session.expire_watch(time.monotonic())
@@ -221,14 +230,16 @@ class BoardObservation:
                     session.pending_look = None
                     session.last_frame = frame.fingerprint
                     session.next_watch = time.monotonic() + session.watch_interval
-                    session.screen_observation = observation
                     if request is not None:
-                        session.mark_look_sent(time.monotonic())
                         self.host.logger.info("金铲铲看图已将画面提交给角色会话")
-                elif request:
-                    request.status = LookStatus.DELIVERY_ERROR
                 else:
-                    session.next_watch = time.monotonic() + AUTOMATIC_RETRY_SECONDS
+                    if session.screen_observation is observation:
+                        session.screen_observation = previous_observation
+                        session.look_result, session.look_ack_deadline = previous_look
+                    if request:
+                        request.status = LookStatus.DELIVERY_ERROR
+                    else:
+                        session.next_watch = time.monotonic() + AUTOMATIC_RETRY_SECONDS
         except MouseBusy:
             with session.lock:
                 if request and self._still_wanted(key, request):

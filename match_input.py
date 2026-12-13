@@ -61,7 +61,7 @@ EQUIPMENT_UPDATE_SCHEMA = {
         "location": MEMBER_LOCATION,
         "equipment": {
             **MEMBER_SCHEMA["properties"]["equipment"],
-            "description": "变动后确认还穿着的装备。确定空装时填 [] 并将 equipment_complete 设为 true。",
+            "description": "只报普通装备时保留原纹章。报全套时包含纹章并设 equipment_complete=true，确认空装填 [] 并设为 true。",
         },
         "emblems": {
             **MEMBER_SCHEMA["properties"]["emblems"],
@@ -208,7 +208,10 @@ def clean_round(value: object) -> str | None:
     match = ROUND_PATTERN.fullmatch(unicodedata.normalize("NFKC", value))
     if not match:
         return None
-    return f"{match[1]}-{match[2]}".translate(SPOKEN_DIGITS)
+    stage, step = (int(part.translate(SPOKEN_DIGITS)) for part in match.groups())
+    if step > 7:
+        return None
+    return f"{stage}-{step}"
 
 
 def clean_member_updates(value: object, schema: dict, changes: tuple[str, ...]) -> tuple[dict, ...]:

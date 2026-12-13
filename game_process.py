@@ -16,6 +16,7 @@ from .capture import RENDERER_EXECUTABLE, is_pc_launcher, launcher_renderer_path
 from .game_profiles import JCC_PROFILE, GameProfile
 
 INSTALLATION_REFRESH_SECONDS = 15.0
+PROBE_WAIT_SECONDS = 0.75
 
 
 class InstallationProbe:
@@ -23,18 +24,37 @@ class InstallationProbe:
 
     def __init__(self):
         self._lock = asyncio.Lock()
+        self._pending: asyncio.Task | None = None
         self._path: str | None = None
         self._status = ""
         self._expires = 0.0
 
     async def status(self, path: str) -> str:
         async with self._lock:
-            if path != self._path or time.monotonic() >= self._expires:
-                result = await asyncio.to_thread(jcc_installation_status, path)
-                self._status = result["status"]
+            if path == self._path and self._expires > time.monotonic():
+                return self._status
+            if path != self._path or self._pending is None:
                 self._path = path
+                self._expires = 0.0
+                self._pending = asyncio.create_task(self._probe(path))
+            task = self._pending
+        done, _ = await asyncio.wait({task}, timeout=PROBE_WAIT_SECONDS)
+        return task.result() if done and self._path == path else "checking"
+
+    async def _probe(self, path: str) -> str:
+        try:
+            try:
+                result = await asyncio.to_thread(jcc_installation_status, path)
+                status = result["status"]
+            except OSError:
+                status = "unavailable"
+            if self._pending is asyncio.current_task():
+                self._status = status
                 self._expires = time.monotonic() + INSTALLATION_REFRESH_SECONDS
-            return self._status
+            return status
+        finally:
+            if self._pending is asyncio.current_task():
+                self._pending = None
 
 
 class ProcessEntry(ctypes.Structure):

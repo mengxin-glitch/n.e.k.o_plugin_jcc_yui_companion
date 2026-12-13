@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import http.client
 import json
 import time
 import urllib.error
@@ -387,6 +388,26 @@ def test_video_search_falls_back_to_the_search_page():
             "keyword": "金铲铲 羊刀", "search_url": bilibili.search_page("金铲铲 羊刀"),
             "status": "unavailable", "videos": [],
         }
+
+    asyncio.run(check())
+
+
+def test_video_search_shares_queries_and_retries_after_a_short_failure_cache():
+    search, calls = make_search(http.client.IncompleteRead(b"partial"))
+    now = 100.0
+    search.clock = lambda: now
+
+    async def check():
+        nonlocal now
+        first, other = await asyncio.gather(search.search("羊刀"), search.search(" 金铲铲 羊刀 "))
+        assert first == other and first["status"] == "unavailable"
+        assert len(calls) == 3 and not search._pending
+        now += 44
+        assert (await search.search("羊刀"))["status"] == "unavailable"
+        assert len(calls) == 3
+        now += 2
+        assert (await search.search("羊刀"))["status"] == "unavailable"
+        assert len(calls) > 3
 
     asyncio.run(check())
 

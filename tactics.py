@@ -481,24 +481,24 @@ class TacticsPanel:
     async def refresh_catalogue(self) -> dict:
         """Re-download the season index and the main tables, keeping the old copy if the site is down."""
         catalogue = self.references.catalogue
-        if not catalogue.expire_all():
+        if (self.catalogue_refresh or {}).get("status") == "refreshing" or not catalogue.expire_all():
             return {"status": "too_soon"}
         self.catalogue_refresh = {"status": "refreshing"}
+        refresh = {"status": "unavailable"}
         try:
             async with asyncio.timeout(12):
                 season, tables, result = await catalogue.tables(REFRESH_RESOURCES)
-        except TimeoutError:
-            season, tables, result = None, {}, {"status": "unavailable"}
-        if season is None:
-            refresh = {"status": "unavailable"}
-        else:
-            missing = [resource for resource in REFRESH_RESOURCES if resource in season.urls and resource not in tables]
-            refresh = {
-                "status": "stale" if result.get("stale") or missing else "current",
-                "version": season.version,
-                "checked_at": result.get("version_checked_at"),
-            }
-        self.catalogue_refresh = refresh
+            if season is not None:
+                missing = [resource for resource in REFRESH_RESOURCES if resource in season.urls and resource not in tables]
+                refresh = {
+                    "status": "stale" if result.get("stale") or missing else "current",
+                    "version": season.version,
+                    "checked_at": result.get("version_checked_at"),
+                }
+        except Exception as error:
+            self.session.host.logger.warning(f"金铲铲资料刷新失败（{type(error).__name__}）")
+        finally:
+            self.catalogue_refresh = refresh
         if refresh["status"] == "current":
             self._preview_retry_at = 0.0
         await self.refresh_equipment()

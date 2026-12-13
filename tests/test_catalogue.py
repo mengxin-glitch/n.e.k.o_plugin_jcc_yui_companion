@@ -1,7 +1,7 @@
 import asyncio
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from plugin.plugins.jcc_yui_companion import YuiJccCompanion, catalogue
@@ -14,6 +14,19 @@ INDEX_ROW = {
 HERO_TABLE = {"setId": 19, "season": "S20", "version": "19.19.1", "data": {
     "101": {"name": "测试弈子"}, "invalid": "unexpected response row",
 }}
+
+
+def test_download_caps_the_body_and_disallows_redirects(monkeypatch):
+    opener = MagicMock()
+    stream = opener.open.return_value.__enter__.return_value
+    stream.read.return_value = b"x" * (catalogue.MAX_DOWNLOAD + 1)
+    build = MagicMock(return_value=opener)
+    monkeypatch.setattr(catalogue.urllib.request, "build_opener", build)
+    with pytest.raises(catalogue.SourceUnavailable):
+        catalogue.download(catalogue.VERSIONS)
+    stream.read.assert_called_once_with(4 * 1024 * 1024 + 1)
+    handler, = build.call_args.args
+    assert handler.redirect_request(None, None, 302, "Found", {}, "https://example.invalid/") is None
 
 
 def test_season_index_chooses_the_cn_entry_and_rejects_external_paths():

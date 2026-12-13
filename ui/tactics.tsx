@@ -96,7 +96,7 @@ type TacticsState = {
     pending_count: number
     deferred_count: number
     dropped_duplicates: number
-    last_outcome?: { status: "previewed" | "submitted" | "retry_wait"; summaries: string[] } | null
+    last_outcome?: { status: "previewed" | "submitted" | "retry_wait" | "failed"; summaries: string[] } | null
   }
   match_fact_provenance?: Partial<Record<Metric, { source: string; age_seconds: number }>>
 }
@@ -1260,7 +1260,7 @@ function MatchupSection({ result, action, checkingMatch, t, onResult, onError }:
                 <Tile key={`${threat.champion}-${threat.stars ?? 0}`}>
                   <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
                     <strong>{threat.champion}</strong>
-                    {threat.stars && <Chip>{t("tactics.stars", { count: threat.stars })}</Chip>}
+                    {threat.stars != null && threat.stars > 0 && <Chip>{t("tactics.stars", { count: threat.stars })}</Chip>}
                     {threat.role && <Chip>{threat.role}</Chip>}
                     {threat.damage && <Chip>{threat.damage}</Chip>}
                   </div>
@@ -1324,19 +1324,139 @@ function MatchupSection({ result, action, checkingMatch, t, onResult, onError }:
 const advisorTopics = ["craft", "loadout", "strength", "augments", "emblems", "stars"] as const
 type AdvisorTopic = typeof advisorTopics[number]
 
+type AdvisorEntry<K extends keyof AdvisorResult> = NonNullable<AdvisorResult[K]> extends (infer Entry)[] ? Entry : never
+type AdvisorRow = Partial<AdvisorEntry<"entries"> & AdvisorEntry<"champions"> & AdvisorEntry<"plan">
+  & AdvisorEntry<"craftable"> & AdvisorEntry<"candidates"> & AdvisorEntry<"options"> & AdvisorEntry<"levels">>
+  & { stats?: string; detail?: string; notes?: string[] }
+
+function advisorRows(topic: AdvisorTopic, result: AdvisorResult): AdvisorRow[] {
+  switch (topic) {
+    case "craft": return result.plan?.length ? result.plan : result.craftable ?? []
+    case "loadout": return result.champions ?? []
+    case "strength": return result.entries ?? []
+    case "augments": return result.candidates ?? []
+    case "emblems": return result.options ?? []
+    case "stars": return result.levels ?? []
+  }
+}
+
+function AdvisorTile({ row, index, topic, t }: {
+  key?: string; row: AdvisorRow; index: number; topic: AdvisorTopic; t: Translate
+}) {
+  const title = row.item ?? row.champion ?? row.name ?? row.emblem ?? row.trait ?? (
+    row.stars != null ? t("tactics.stars", { count: row.stars }) : t("tactics.analysisEntry", { index: index + 1 })
+  )
+  const score = row.score ?? row.fit ?? row.popularity
+  const pairing = topic === "augments" ? row.pairing : undefined
+  const detail = row.timing ?? row.detail ?? row.effect ?? row.ability_effect ?? row.note
+  const tags = [
+    row.fit_grade,
+    row.role,
+    row.to_tier != null ? t("tactics.emblemTier", { tier: row.to_tier }) : "",
+    ...(Array.isArray(row.tags) ? row.tags : []),
+  ].filter((tag): tag is string => Boolean(tag))
+  const statFields = [
+    "health", "starting_mana", "max_mana", "attack_damage", "attack_speed",
+    "armor", "magic_resist", "attack_range", "crit_chance",
+  ] as const
+  const stats = statFields
+    .filter((key) => row[key] != null)
+    .map((key) => t(`tactics.starStat.${key}`, { value: row[key] }))
+  const secondary = row.reasons ?? row.notes ?? []
+  const items = Array.isArray(row.items)
+    ? row.items.map((item) => typeof item === "string" ? item : `${item.item ?? ""}${item.fit != null ? ` ${item.fit}` : ""}`).filter(Boolean)
+    : []
+  const recipe = Array.isArray(row.recipe) ? row.recipe : Array.isArray(row.components_used) ? row.components_used : []
+  const holders = Array.isArray(row.holders) ? row.holders.filter((holder) => holder.champion) : []
+  return (
+    <Tile key={`${String(title)}-${index}`}>
+      <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
+        <strong>{String(title)}</strong>
+        {tags.map((tag: string) => <Chip key={tag}>{tag}</Chip>)}
+        {score != null || pairing != null ? (
+          <Chip tone="accent">
+            {t(pairing != null ? "tactics.scoreSynergy" : "tactics.scoreValue")}{" "}
+            {pairing != null ? `${pairing > 0 ? "+" : ""}${pairing}` : score}
+          </Chip>
+        ) : null}
+      </div>
+      {detail && <Text>{String(detail)}</Text>}
+      {topic === "strength" && row.guide_uses != null && (
+        <Text>{t("tactics.guideItemEvidence", {
+          count: row.guide_uses,
+          carries: row.carry_uses ?? 0,
+        })}</Text>
+      )}
+      {topic === "strength" && row.guide_mentions != null && (
+        <Text>{t("tactics.guideAugmentEvidence", { count: row.guide_mentions })}</Text>
+      )}
+      {topic === "loadout" && row.location && (
+        <Chip>{t(`tactics.location.${row.location}`, { defaultValue: row.location })}</Chip>
+      )}
+      {topic === "loadout" && row.free_slots != null && (
+        <Text>{t("tactics.freeSlots", { count: row.free_slots })}</Text>
+      )}
+      {topic === "loadout" && !!row.guide_items_missing?.length && (
+        <Text>{t("tactics.guideItemsMissing", { items: row.guide_items_missing.join(" · ") })}</Text>
+      )}
+      {topic === "emblems" && row.emblems_needed != null && (
+        <Text>{t("tactics.emblemsNeeded", {
+          count: row.emblems_needed,
+          from: row.from_tier ?? "—",
+          to: row.to_tier ?? "—",
+        })}</Text>
+      )}
+      {topic === "emblems" && row.next_effect && <Text>{row.next_effect}</Text>}
+      {topic === "emblems" && row.trait && <Text>{t("tactics.emblemTrait", { trait: row.trait })}</Text>}
+      {topic === "emblems" && row.is_target && <Chip tone="accent">{t("tactics.targetTrait")}</Chip>}
+      {topic === "emblems" && row.ready && <Chip tone="good">{t("tactics.itemReady")}</Chip>}
+      {topic === "emblems" && !row.ready && row.craftable_now && <Chip tone="accent">{t("tactics.itemCraftable")}</Chip>}
+      {topic === "augments" && row.status === "unresolved" && (
+        <Text>{t("tactics.unresolvedAugment", { variants: row.variants?.join(" · ") ?? "" })}</Text>
+      )}
+      {topic === "augments" && !!row.pairs_well?.length && (
+        <Text>{t("tactics.augmentPairsWell", { reasons: row.pairs_well.join(" · ") })}</Text>
+      )}
+      {topic === "augments" && !!row.conflicts?.length && (
+        <Text>{t("tactics.augmentConflicts", { reasons: row.conflicts.join(" · ") })}</Text>
+      )}
+      {topic === "craft" && row.stats && <Text>{row.stats}</Text>}
+      {topic === "loadout" && !!row.items?.length && (
+        <Stack gap={5}>
+          {row.items.map((item, itemIndex) => (
+            <div key={`${item.item}-${itemIndex}`} style={{ paddingLeft: "8px", borderLeft: `2px solid ${theme.line}` }}>
+              <Inline gap={6} wrap align="center">
+                <strong>{item.item}</strong>
+                <Chip tone="accent">{t("tactics.scoreFit")} {item.fit}</Chip>
+                {item.fit_grade && <Chip>{item.fit_grade}</Chip>}
+              </Inline>
+              {!!item.reasons?.length && <Text>{item.reasons.join(" · ")}</Text>}
+            </div>
+          ))}
+        </Stack>
+      )}
+      {!!stats.length && <Text>{stats.join(" · ")}</Text>}
+      {!!recipe.length && <Inline gap={5} wrap>{recipe.map((item: string, itemIndex: number) => <Chip key={`${item}-${itemIndex}`}>{item}</Chip>)}</Inline>}
+      {topic !== "loadout" && !!items.length && <Text>{items.join(" · ")}</Text>}
+      {!!holders.length && (
+        <Inline gap={5} wrap>
+          <Text>{t("tactics.possibleHolders")}</Text>
+          {holders.map((holder) => (
+            <Chip key={holder.champion}>
+              {holder.champion}
+              {holder.free_slots != null ? ` · ${t("tactics.freeSlots", { count: holder.free_slots })}` : ""}
+            </Chip>
+          ))}
+        </Inline>
+      )}
+      {!!secondary.length && <Text>{secondary.join(" · ")}</Text>}
+    </Tile>
+  )
+}
+
 function AdvisorResultCard({ topic, result, t }: { topic: AdvisorTopic; result?: AdvisorResult; t: Translate }) {
   if (!result) return null
-  const rows: Record<string, any>[] = topic === "craft"
-    ? (result.plan?.length ? result.plan : result.craftable ?? []) as Record<string, any>[]
-    : topic === "loadout"
-      ? result.champions as Record<string, any>[] ?? []
-      : topic === "strength"
-        ? result.entries as Record<string, any>[] ?? []
-        : topic === "augments"
-          ? result.candidates as Record<string, any>[] ?? []
-          : topic === "emblems"
-            ? result.options as Record<string, any>[] ?? []
-            : result.levels as Record<string, any>[] ?? []
+  const rows = advisorRows(topic, result)
   const craftAlternatives = topic === "craft"
     ? (result.craftable ?? []).filter((entry) => !result.plan?.some((planned) => planned.item === entry.item)).slice(0, 6)
     : []
@@ -1427,117 +1547,9 @@ function AdvisorResultCard({ topic, result, t }: { topic: AdvisorTopic; result?:
             names: result.unresolved.map((entry) => entry.name).join(" · "),
           })} />
         )}
-        {rows.map((row, index) => {
-          const title = row.item ?? row.champion ?? row.name ?? row.emblem ?? row.trait ?? (
-            row.stars != null ? t("tactics.stars", { count: row.stars }) : t("tactics.analysisEntry", { index: index + 1 })
-          )
-          const score = row.score ?? row.fit ?? row.popularity
-          const pairing = topic === "augments" ? row.pairing : undefined
-          const detail = row.timing ?? row.detail ?? row.effect ?? row.ability_effect ?? row.note
-          const tags = [
-            row.fit_grade,
-            row.role,
-            row.to_tier != null ? t("tactics.emblemTier", { tier: row.to_tier }) : "",
-            ...(Array.isArray(row.tags) ? row.tags : []),
-          ].filter(Boolean)
-          const statFields = [
-            "health", "starting_mana", "max_mana", "attack_damage", "attack_speed",
-            "armor", "magic_resist", "attack_range", "crit_chance",
-          ] as const
-          const stats = statFields
-            .filter((key) => row[key] != null)
-            .map((key) => t(`tactics.starStat.${key}`, { value: row[key] }))
-          const secondary = row.reasons ?? row.notes ?? row.pairs_well ?? row.conflicts ?? []
-          const items = Array.isArray(row.items)
-            ? row.items.map((item: any) => typeof item === "string" ? item : `${item.item ?? ""}${item.fit != null ? ` ${item.fit}` : ""}`).filter(Boolean)
-            : []
-          const recipe = Array.isArray(row.recipe) ? row.recipe : Array.isArray(row.components_used) ? row.components_used : []
-          const holders = Array.isArray(row.holders) ? row.holders.filter((holder: any) => holder.champion) : []
-          return (
-            <Tile key={`${String(title)}-${index}`}>
-              <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
-                <strong>{String(title)}</strong>
-                {tags.map((tag: string) => <Chip key={tag}>{tag}</Chip>)}
-                {score != null || pairing != null ? (
-                  <Chip tone="accent">
-                    {t(pairing != null ? "tactics.scoreSynergy" : "tactics.scoreValue")}{" "}
-                    {pairing != null ? `${pairing > 0 ? "+" : ""}${pairing}` : score}
-                  </Chip>
-                ) : null}
-              </div>
-              {detail && <Text>{String(detail)}</Text>}
-              {topic === "strength" && row.guide_uses != null && (
-                <Text>{t("tactics.guideItemEvidence", {
-                  count: row.guide_uses,
-                  carries: row.carry_uses ?? 0,
-                })}</Text>
-              )}
-              {topic === "strength" && row.guide_mentions != null && (
-                <Text>{t("tactics.guideAugmentEvidence", { count: row.guide_mentions })}</Text>
-              )}
-              {topic === "loadout" && row.location && (
-                <Chip>{t(`tactics.location.${row.location}`, { defaultValue: row.location })}</Chip>
-              )}
-              {topic === "loadout" && row.free_slots != null && (
-                <Text>{t("tactics.freeSlots", { count: row.free_slots })}</Text>
-              )}
-              {topic === "loadout" && !!row.guide_items_missing?.length && (
-                <Text>{t("tactics.guideItemsMissing", { items: row.guide_items_missing.join(" · ") })}</Text>
-              )}
-              {topic === "emblems" && row.emblems_needed != null && (
-                <Text>{t("tactics.emblemsNeeded", {
-                  count: row.emblems_needed,
-                  from: row.from_tier ?? "—",
-                  to: row.to_tier ?? "—",
-                })}</Text>
-              )}
-              {topic === "emblems" && row.next_effect && <Text>{row.next_effect}</Text>}
-              {topic === "emblems" && row.trait && <Text>{t("tactics.emblemTrait", { trait: row.trait })}</Text>}
-              {topic === "emblems" && row.is_target && <Chip tone="accent">{t("tactics.targetTrait")}</Chip>}
-              {topic === "emblems" && row.ready && <Chip tone="good">{t("tactics.itemReady")}</Chip>}
-              {topic === "emblems" && !row.ready && row.craftable_now && <Chip tone="accent">{t("tactics.itemCraftable")}</Chip>}
-              {topic === "augments" && row.status === "unresolved" && (
-                <Text>{t("tactics.unresolvedAugment", { variants: row.variants?.join(" · ") ?? "" })}</Text>
-              )}
-              {topic === "augments" && !!row.pairs_well?.length && (
-                <Text>{t("tactics.augmentPairsWell", { reasons: row.pairs_well.join(" · ") })}</Text>
-              )}
-              {topic === "augments" && !!row.conflicts?.length && (
-                <Text>{t("tactics.augmentConflicts", { reasons: row.conflicts.join(" · ") })}</Text>
-              )}
-              {topic === "craft" && row.stats && <Text>{row.stats}</Text>}
-              {topic === "loadout" && !!row.items?.length && (
-                <Stack gap={5}>
-                  {row.items.map((item: any, itemIndex: number) => (
-                    <div key={`${item.item}-${itemIndex}`} style={{ paddingLeft: "8px", borderLeft: `2px solid ${theme.line}` }}>
-                      <Inline gap={6} wrap align="center">
-                        <strong>{item.item}</strong>
-                        <Chip tone="accent">{t("tactics.scoreFit")} {item.fit}</Chip>
-                        {item.fit_grade && <Chip>{item.fit_grade}</Chip>}
-                      </Inline>
-                      {!!item.reasons?.length && <Text>{item.reasons.join(" · ")}</Text>}
-                    </div>
-                  ))}
-                </Stack>
-              )}
-              {!!stats.length && <Text>{stats.join(" · ")}</Text>}
-              {!!recipe.length && <Inline gap={5} wrap>{recipe.map((item: string, itemIndex: number) => <Chip key={`${item}-${itemIndex}`}>{item}</Chip>)}</Inline>}
-              {topic !== "loadout" && !!items.length && <Text>{items.join(" · ")}</Text>}
-              {!!holders.length && (
-                <Inline gap={5} wrap>
-                  <Text>{t("tactics.possibleHolders")}</Text>
-                  {holders.map((holder: any) => (
-                    <Chip key={holder.champion}>
-                      {holder.champion}
-                      {holder.free_slots != null ? ` · ${t("tactics.freeSlots", { count: holder.free_slots })}` : ""}
-                    </Chip>
-                  ))}
-                </Inline>
-              )}
-              {!!secondary.length && <Text>{secondary.join(" · ")}</Text>}
-            </Tile>
-          )
-        })}
+        {rows.map((row, index) => (
+          <AdvisorTile key={`${topic}-${index}`} row={row} index={index} topic={topic} t={t} />
+        ))}
         {craftAlternatives.length > 0 && (
           <Stack gap={5}>
             <Text>{t("tactics.craftableAlternatives")}</Text>

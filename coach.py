@@ -42,7 +42,7 @@ from .shop import completing_offers, price_offers
 from .turn_advice import confirm_number, turn_advice
 
 if TYPE_CHECKING:
-    from .companion import CompanionSession
+    from .companion import CompanionSession, ScreenObservation
     from .reference_queries import ReferenceQueries
 
 LOOKUP_TIMEOUT = "图鉴查询超时，稍后可以再问。"
@@ -74,6 +74,11 @@ class MatchCoach:
 
         persona = PERSONAS[session.persona_id]
         reply_guide = session.reply_guide(live=True, persona=persona)
+        if isinstance(snapshot, dict) and snapshot.get("round") and not clean_round(snapshot["round"]):
+            return {
+                "status": "clarify",
+                "rules": {"priority": "clarify", "question": "回合没听清，能再说一次吗？比如四杠二。"},
+            }
         snapshot = clean_snapshot(snapshot)
         screen = clean_screen_context(screen_context) if source == "screen" else None
         now = time.monotonic()
@@ -87,6 +92,7 @@ class MatchCoach:
         with session.lock:
             match = MatchContext() if example else session.match
             match.name_key = name_key
+            match.prune(now)
             remembered, observations = match.view(now)
             round_corrected = source == "player" and snapshot.get("round_corrected") is True
             resolving_round = (
@@ -133,34 +139,9 @@ class MatchCoach:
                     screen = extend_screen_context(observation.screen, screen, name_key=name_key)
                     observation.screen = screen
                     snapshot = {}
-                if rules := clarification_rules(screen, focus, requested=observation.requested):
-                    if observation.requested:
-                        self.logger.info("金铲铲看图等待玩家确认棋子归属")
-                    return {
-                        "status": "view_required", "screen": screen, "rules": rules,
-                        "answer_guide": reply_guide + SCREEN_ANSWER_GUIDE,
-                    }
-                if screen["view"] == "own_result":
-                    if match.round_recorded_after(observation.observed_at):
-                        return {"status": "expired", "message": "已有更新的回合，请核对当前结算页。"}
-                    if session.match_outcome in ("match_loss", "zero_health") or remembered.get("health") == 0:
-                        return {
-                            "status": "view_required", "screen": {"view": "unknown"},
-                            "rules": {"priority": "clarify", "question": "结算名次和本局记录有出入，这是你刚打完的那局吗？"},
-                        }
-                    observation.screen = screen
-                    observation.match_round = match.current_round
-                    return self._victory_result(screen, observation.requested, now, reply_guide)
-                if screen["view"] == "opponent_board":
-                    observation.screen = screen
-                    observation.match_round = match.current_round
-                    if observation.requested:
-                        self.logger.info("金铲铲看图已核对为对手棋盘")
-                    return {
-                        "status": "ok", "screen": screen, "facts": remembered, "observations": observations,
-                        "answer_guide": reply_guide + SCREEN_ANSWER_GUIDE,
-                        "rules": {"priority": "scouting", "next": "这是对手棋盘。按画面里确认的对手棋子回答。"},
-                    }
+                response = self._screen_reply(observation, screen, focus, remembered, observations, now, reply_guide)
+                if response is not None:
+                    return response
                 if first_screen_read:
                     snapshot, preserve_board = screen_facts(screen, snapshot, remembered, name_key=name_key)
                 observed_at = observation.observed_at
@@ -270,22 +251,7 @@ class MatchCoach:
         if equipment_question:
             return {**result, "rules": {"priority": "clarify", "question": equipment_question}}
         if focus == "augment_observation":
-            options = snapshot.get("augment_options", ())
-            match_round = facts.get("round")
-            if options and not match_round:
-                rules = {"priority": "clarify", "question": "你看到这些强化时是哪个回合？"}
-            elif options:
-                names = "、".join(option["name"] for option in options)
-                rules = {"priority": "augment_observed", "next": f"记下 {match_round} 看到的{names}。"}
-            elif snapshot.get("augment_refreshed") or "augment_options" in snapshot:
-                rules = {"priority": "augment_panel_cleared", "next": "你可以接着告诉我新面板上的候选。"}
-            elif match_round and snapshot.get("augment_offer_rarity"):
-                rules = {"priority": "augment_observed", "next": f"记下了，{match_round} 是{snapshot['augment_offer_rarity']}面板。"}
-            elif match_round and facts.get("augment_options"):
-                rules = {"priority": "augment_observed", "next": f"我记下 {match_round} 的强化候选了。"}
-            else:
-                rules = {"priority": "clarify", "question": "这一轮你看到了哪条强化？"}
-            return {**result, "rules": rules}
+            return {**result, "rules": self._augment_observation(snapshot, facts)}
         if focus == "equipment":
             result["answer_guide"] = reply_guide + EQUIPMENT_GUIDE + (SCREEN_ANSWER_GUIDE if screen else "")
             result["equipment_request"] = equipment_request
@@ -359,6 +325,60 @@ class MatchCoach:
                 match.review.advice(confirmed, result["rules"], persona_name=persona.label)
         return result
 
+    def _screen_reply(self, observation: ScreenObservation, screen: dict, focus: str, remembered: dict,
+                      observations: dict, now: float, reply_guide: str) -> dict | None:
+        """Resolve scouting, ambiguous views and personal results before writing board facts."""
+        session = self.session
+        match = session.match
+        if rules := clarification_rules(screen, focus, requested=observation.requested):
+            if observation.requested:
+                self.logger.info("金铲铲看图等待玩家确认棋子归属")
+            return {
+                "status": "view_required", "screen": screen, "rules": rules,
+                "answer_guide": reply_guide + SCREEN_ANSWER_GUIDE,
+            }
+        if screen["view"] == "own_result":
+            if match.round_recorded_after(observation.observed_at):
+                return {"status": "expired", "message": "已有更新的回合，请核对当前结算页。"}
+            if session.match_outcome in ("match_loss", "zero_health") or remembered.get("health") == 0:
+                return {
+                    "status": "view_required", "screen": {"view": "unknown"},
+                    "rules": {"priority": "clarify", "question": "结算名次和本局记录有出入，这是你刚打完的那局吗？"},
+                }
+            observation.screen = screen
+            observation.match_round = match.current_round
+            return self._victory_result(screen, observation.requested, now, reply_guide)
+        if screen["view"] == "opponent_board":
+            observation.screen = screen
+            observation.match_round = match.current_round
+            if observation.requested:
+                self.logger.info("金铲铲看图已核对为对手棋盘")
+            return {
+                "status": "ok", "screen": screen, "facts": remembered, "observations": observations,
+                "answer_guide": reply_guide + SCREEN_ANSWER_GUIDE,
+                "rules": {"priority": "scouting", "next": "这是对手棋盘。按画面里确认的对手棋子回答。"},
+            }
+        return None
+
+    @staticmethod
+    def _augment_observation(snapshot: dict, facts: dict) -> dict:
+        options = snapshot.get("augment_options", ())
+        match_round = facts.get("round")
+        if options and not match_round:
+            rules = {"priority": "clarify", "question": "你看到这些强化时是哪个回合？"}
+        elif options:
+            names = "、".join(option["name"] for option in options)
+            rules = {"priority": "augment_observed", "next": f"记下 {match_round} 看到的{names}。"}
+        elif snapshot.get("augment_refreshed") or "augment_options" in snapshot:
+            rules = {"priority": "augment_panel_cleared", "next": "你可以接着告诉我新面板上的候选。"}
+        elif match_round and snapshot.get("augment_offer_rarity"):
+            rules = {"priority": "augment_observed", "next": f"记下了，{match_round} 是{snapshot['augment_offer_rarity']}面板。"}
+        elif match_round and facts.get("augment_options"):
+            rules = {"priority": "augment_observed", "next": f"我记下 {match_round} 的强化候选了。"}
+        else:
+            rules = {"priority": "clarify", "question": "这一轮你看到了哪条强化？"}
+        return rules
+
     def _victory_result(self, screen: dict, requested: bool, now: float, reply_guide: str) -> dict:
         """Record a verified personal first-place screen under the session lock."""
         session = self.session
@@ -418,15 +438,21 @@ class MatchCoach:
             lookups["shop_prices"] = _lookup(deadline, self.references.shop_prices, shop_price_names)
 
         if lookups:
-            references = await asyncio.gather(*lookups.values())
+            references = await asyncio.gather(*lookups.values(), return_exceptions=True)
             for key, reference in zip(lookups, references):
-                if reference is not None:
+                if isinstance(reference, asyncio.CancelledError):
+                    raise reference
+                failed = isinstance(reference, Exception)
+                if failed:
+                    self.logger.warning(f"金铲铲官网资料查询失败（{key}，{type(reference).__name__}）")
+                elif reference is not None:
                     result[key] = coach_lineups(reference) if key == "official_lineups" else reference
                     continue
-                result["message"] = LOOKUP_TIMEOUT
+                message = "部分图鉴资料暂时查不到，先按已确认的信息判断。" if failed else LOOKUP_TIMEOUT
+                result["message"] = message
                 if key == "shop_prices":
                     continue
-                result[key] = {"status": "unavailable", "message": LOOKUP_TIMEOUT}
+                result[key] = {"status": "unavailable", "message": message}
                 if key == "official_augments":
                     result[key]["entries"] = [
                         resolve_option(option, [], False) for option in facts.get("augment_options", ())

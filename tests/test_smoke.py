@@ -14,6 +14,7 @@ from plugin.plugins.jcc_yui_companion.advisor import STAR_FIELDS
 from plugin.plugins.jcc_yui_companion.capture import is_game_window, normalize_executable
 from plugin.plugins.jcc_yui_companion.event_narration import NARRATION_EVENT_TYPES
 from plugin.plugins.jcc_yui_companion.game_chat import CHAT_MODES
+from plugin.plugins.jcc_yui_companion.live_dialogue import LiveDialogue
 from plugin.plugins.jcc_yui_companion.look_feedback import LOOK_TEXT, VISION_NOTICE, LookStatus
 from plugin.plugins.jcc_yui_companion.personas import PERSONAS
 from plugin.plugins.jcc_yui_companion.reactions import OUTCOMES
@@ -48,16 +49,20 @@ def test_manifest_lists_panel_actions_when_the_host_falls_back_from_package_meta
         "jcc_coach",
     }
     assert all(callable(getattr(YuiJccCompanion, entry, None)) for entry in entries)
+    assert all(entry["metadata"]["agent_auto"] is False for entry in plugin["entries"])
 
 
 def test_legacy_coach_entry_forwards_to_the_canonical_handler() -> None:
     coach = AsyncMock(return_value={"status": "ok", "rules": {"next": "继续稳血"}})
-    plugin = SimpleNamespace(match_coach=SimpleNamespace(coach=coach))
+    live = LiveDialogue()
+    plugin = SimpleNamespace(match_coach=SimpleNamespace(coach=coach), session=SimpleNamespace(live=live))
 
     result = asyncio.run(YuiJccCompanion.jcc_coach(plugin, focus="auto"))
 
     assert result.unwrap() == {"status": "ok", "rules": {"next": "继续稳血"}}
     coach.assert_awaited_once_with(focus="auto")
+    assert live.view(live.clock())["recent"][0]["tool"] == "jcc_coach"
+    assert live.player_recently_spoke(live.clock())
 
 
 def test_review_permissions_and_defaults() -> None:
@@ -149,13 +154,13 @@ def test_all_surface_translation_keys_and_dynamic_key_families_exist():
         "mouse.{}": ("host_layout", "failed"),
         "panel.equipmentCatalogue.{}": ("checking", "current", "stale", "unavailable"),
         "panel.focusResult.{}": ("declined", "cancelled", "unsupported", "busy", "failed"),
-        "panel.installation.{}": ("board_available", "launcher_only", "not_found", "configured_missing"),
+        "panel.installation.{}": ("board_available", "launcher_only", "not_found", "configured_missing", "checking", "unavailable"),
         "panel.metric.{}": metrics,
         "panel.tool.{}": ("jcc_companion", "jcc_knowledge", "jcc_coach", "jcc_pool", "jcc_augment_pool", "jcc_advisor"),
         "panel.eventPriority.{}": ("critical", "normal"),
         "panel.eventNarration.{}": ("idle", "deferred", "ready", "blocked"),
         "panel.narrationEvent.{}": NARRATION_EVENT_TYPES,
-        "panel.narrationOutcome.{}": ("previewed", "submitted", "retry_wait"),
+        "panel.narrationOutcome.{}": ("previewed", "submitted", "retry_wait", "failed"),
         "panel.source.{}": ("screen", "player", "example", "mixed"),
         "tactics.{}": ("early_game", "leveling", "positioning", "augments"),
         "tactics.analysis.{}": ("craft", "loadout", "strength", "augments", "emblems", "stars"),

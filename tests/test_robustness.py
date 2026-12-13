@@ -140,9 +140,14 @@ def test_unexpected_error_in_input_thread_is_shown_as_failed(monkeypatch):
     guard.update.side_effect = TypeError("unexpected")
     monkeypatch.setattr(desktop_input.GameMousePassthrough, "for_current_host", staticmethod(lambda _exe: guard))
 
-    desktop_input.GameInputMonitor(session, logger)._watch_game_input()
+    monitor = desktop_input.GameInputMonitor(session, logger)
+    delays = []
+    monkeypatch.setattr(monitor._shutdown, "wait", delays.append)
+    monitor._watch_game_input()
 
     assert session.input_issue == "failed"
+    assert delays == [0.5, 1.0, 2.0]
+    assert guard.update.call_count == 4
     guard.restore.assert_called_once()
     logger.warning.assert_called()
 

@@ -7,6 +7,7 @@ import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from urllib.parse import unquote, urlsplit
 
 from .catalogue import WEBSITE, Season, clean
 from .catalogue_entries import (
@@ -38,7 +39,12 @@ OFFICIAL_ASSET_ROOT = "https://game.gtimg.cn/images/lol/act/jkzlk/"
 def official_asset(value: object) -> str:
     """Keep lineup images on the official game asset host."""
     url = clean(value)
-    return url if url.startswith(OFFICIAL_ASSET_ROOT) else ""
+    if not url.startswith(OFFICIAL_ASSET_ROOT):
+        return ""
+    path = unquote(urlsplit(url).path)
+    if "\\" in path or "%" in path or any(part in (".", "..") for part in path.split("/")):
+        return ""
+    return url
 
 
 def _position_numbers(value) -> tuple[int, int] | None:

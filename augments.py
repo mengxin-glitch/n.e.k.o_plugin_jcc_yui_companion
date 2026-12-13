@@ -128,7 +128,9 @@ def rate_option(entry: dict, facts: dict, active_traits: list[str], skill_crit: 
     conditional = bool(CONDITIONAL_COMBAT.search(effect))
     delayed = bool(DELAYED.search(effect))
     health = facts.get("health")
-    stage = int(facts.get("round", "0-0").split("-", 1)[0])
+    round_value = facts.get("round")
+    stage_text = round_value.partition("-")[0] if isinstance(round_value, str) else ""
+    stage = int(stage_text) if stage_text.isdecimal() else 0
     under_pressure = _under_pressure(facts, stage)
     early_healthy = health is not None and health >= 60 and 0 < stage <= 3
     score = int(combat and not conditional)

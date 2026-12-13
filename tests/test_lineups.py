@@ -6,8 +6,21 @@ import pytest
 from plugin.plugins.jcc_yui_companion.catalogue import Season
 from plugin.plugins.jcc_yui_companion.catalogue_entries import name_key_for
 from plugin.plugins.jcc_yui_companion.knowledge import OfficialKnowledge
-from plugin.plugins.jcc_yui_companion.lineups import coach_lineups, fit_lineups, lineup_records
+from plugin.plugins.jcc_yui_companion.lineups import (
+    OFFICIAL_ASSET_ROOT,
+    coach_lineups,
+    fit_lineups,
+    lineup_records,
+    official_asset,
+)
 from plugin.plugins.jcc_yui_companion.turn_advice import turn_advice
+
+
+def test_guide_images_stay_inside_the_official_asset_directory():
+    valid = OFFICIAL_ASSET_ROOT + "heroes/abc.png?v=1"
+    assert official_asset(valid) == valid
+    for path in ("../other", "%2e%2e/other", "sub/%2e%2e%2fother", "%252e%252e/other", "..\\other"):
+        assert official_asset(OFFICIAL_ASSET_ROOT + path) == ""
 
 
 def champion(name, species="-1"):

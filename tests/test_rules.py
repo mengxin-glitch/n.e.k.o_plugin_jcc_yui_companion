@@ -7,6 +7,31 @@ from plugin.plugins.jcc_yui_companion.equipment import analyze as plan_equipment
 from plugin.plugins.jcc_yui_companion.equipment_rules import BASIC, NORMAL, Item, item_supply
 from plugin.plugins.jcc_yui_companion.personas import PERSONAS
 from plugin.plugins.jcc_yui_companion.synergies import analyze as analyze_traits
+from plugin.plugins.jcc_yui_companion.turn_advice import pace_advice
+
+
+@pytest.mark.parametrize(("facts", "priority"), [
+    ({"health": 0}, "ended"),
+    ({"health": 38, "last_loss_damage": 19, "gold": 80}, "survive"),
+    ({"health": 24, "round": "4-2", "pairs": ["甲"]}, "stabilize"),
+    ({"health": 24, "round": "4-2", "upgraded": ["甲"]}, "recheck_after_upgrade"),
+    ({"health": 70, "gold": 55, "level_up_cost": 30}, "level_if_useful"),
+    ({"health": 70, "gold": 54, "level_up_cost": 30}, "save"),
+    ({"gold": 40}, "clarify"),
+])
+def test_tempo_respects_survival_and_confirmed_gold(facts, priority):
+    assert pace_advice(facts, "tempo")["priority"] == priority
+
+
+def test_confirmed_level_gate_prevents_refreshes_until_reachable():
+    plan = {"champion": "甲", "target_stars": 2, "min_shop_level": 7}
+    facts = {"health": 65, "gold": 52, "chase": plan}
+    pool = {"needed_for_target": 1, "remaining_at_most": 4, "cost": 4}
+    pace = {"priority": "save"}
+    assert chase_advice(facts, pool, {}, pace)["priority"] == "clarify"
+    blocked = chase_advice({**facts, "level": 6}, pool, {}, pace)
+    assert blocked["priority"] == "level_required" and "first_search_gold" not in blocked
+    assert chase_advice({**facts, "level": 7}, pool, {}, pace)["priority"] == "bounded_roll"
 
 
 @pytest.mark.parametrize(("persona", "limit"), [("original", 10), ("strategist", 6), ("reroll", 14)])

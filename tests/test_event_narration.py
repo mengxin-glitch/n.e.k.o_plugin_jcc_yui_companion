@@ -181,6 +181,41 @@ def test_match_generation_change_blocks_and_clears_old_events():
     assert arbiter.view()["pending_count"] == 0
 
 
+def test_busy_player_only_hears_new_events_even_when_the_same_type_is_merged():
+    arbiter = EventNarrationArbiter()
+    options = dict(mode="watching", match_needs_confirmation=False, match_generation=1)
+    arbiter.offer([event(summary="旧掉血")], 0, 1)
+    assert arbiter.tick(10, user_busy=True, **options).action == "deferred"
+    arbiter.offer([event(summary="新掉血")], 70, 1)
+    assert arbiter.tick(75, user_busy=False, **options).reason == "merge_window"
+    decision = arbiter.tick(80, user_busy=False, **options)
+    assert decision.action == "ready"
+    assert [item["summary"] for item in decision.events] == ["新掉血"]
+    arbiter.mark_submitted(decision, False, 80)
+    assert arbiter.tick(150, user_busy=False, **options).action == "idle"
+    assert arbiter.view()["last_outcome"]["status"] == "failed"
+
+
+def test_result_stops_after_three_retries_without_dropping_a_new_batch():
+    arbiter = EventNarrationArbiter()
+    options = dict(mode="watching", match_needs_confirmation=False, match_generation=2, user_busy=False)
+    arbiter.offer([event("match_win", summary="第一名", key="result")], 0, 2)
+    for attempt in range(4):
+        now = 90 + attempt * 10
+        decision = arbiter.tick(now, **options)
+        assert arbiter.begin_submission(decision)
+        if attempt == 3:
+            arbiter.offer([event("level_up", summary="刚升级", key="level")], now, 2)
+        arbiter.mark_submitted(decision, False, now)
+    assert arbiter.delivery_status("match_win") == "failed"
+    assert arbiter.delivery_status("level_up") == "pending"
+    assert arbiter.view()["submission_failures"] == 4
+    fresh = arbiter.tick(130, **options)
+    assert [item["type"] for item in fresh.events] == ["level_up"]
+    arbiter.mark_submitted(fresh, True, 130)
+    assert arbiter.tick(200, **options).action == "idle"
+
+
 def test_session_narration_settings_persist_and_reload():
     host = Mock()
     host.config.set = AsyncMock()

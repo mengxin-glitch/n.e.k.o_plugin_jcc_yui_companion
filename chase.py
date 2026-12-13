@@ -17,10 +17,24 @@ CHASE_TTL = {
     "match_gold_floor": None,
     "purchase_cost": 180,
     "shop_unlocked": 180,
+    "min_shop_level": None,
 }
 ROUND_BOUND_CHASE_FACTS = ("own", "opponents", "gold_floor")
 MIN_REFRESH_BUDGET = 2
 FIRST_SEARCH_BUDGET = 10
+
+
+def minimum_gold_floor(facts: dict, *, pressure: bool) -> int:
+    plan = facts.get("chase", {})
+    if plan.get("gold_floor") is not None:
+        return plan["gold_floor"]
+    if plan.get("match_gold_floor") is not None:
+        return plan["match_gold_floor"]
+    if pressure:
+        return 10
+    return 30 if (facts.get("health") or 0) >= 50 else 20
+
+
 SCHEMA = {
     "type": "object",
     "properties": {
@@ -61,6 +75,10 @@ SCHEMA = {
         "shop_unlocked": {
             "type": "boolean", "description": "玩家明确确认目标牌已解锁或还没解锁时填写。",
         },
+        "min_shop_level": {
+            "type": "integer", "minimum": 1, "maximum": 20,
+            "description": "仅在玩家明确报出本局此牌最早能刷到的人口时填。不要按其他游戏、赛季或费用猜。",
+        },
         "clear": {"type": "boolean", "description": "玩家明确表示放弃当前追牌目标时填 true。"},
     },
     "additionalProperties": False,
@@ -95,6 +113,7 @@ def clean_chase(raw: dict) -> dict:
         ("gold_floor", 0, 999),
         ("match_gold_floor", 0, 999),
         ("purchase_cost", 1, 20),
+        ("min_shop_level", 1, 20),
     ):
         value = raw.get(field)
         if type(value) is int and low <= value <= high:
@@ -193,6 +212,17 @@ def chase_advice(
             "next": immediate or f"先做{name}的解锁条件，完成后再考虑刷商店。",
             "recheck": "商店开始能刷到这张牌后，再看金币和追牌差额。",
         }
+    minimum = plan.get("min_shop_level")
+    if minimum is not None:
+        level = facts.get("level")
+        if level is None:
+            return {"priority": "clarify", "question": f"你说{name}要 {minimum} 人口才出，现在几人口了？"}
+        if level < minimum:
+            return {
+                "priority": "level_required",
+                "next": f"现在 {level} 人口，先别花钱刷{name}。按你报的条件，至少要 {minimum} 人口才出。",
+                "recheck": "到对应人口后再按持有量、血量和金币重新算。",
+            }
 
     pressure = pace["priority"] in ("survive", "stabilize", "improve_board", "recheck_after_upgrade")
     if immediate or (pressure and (target == 3 or needed > 1)):
@@ -212,12 +242,7 @@ def chase_advice(
     if pool.get("unlock_conditions") and plan.get("shop_unlocked") is None and pool.get("own_known") == 0:
         return {"priority": "clarify", "question": f"{name}在你这局解锁了吗？"}
 
-    floor = plan.get("gold_floor", plan.get("match_gold_floor"))
-    if floor is None:
-        if pressure:
-            floor = 10
-        else:
-            floor = 30 if health >= 50 else 20
+    floor = minimum_gold_floor(facts, pressure=pressure)
     cost = plan.get("purchase_cost") or (None if pool.get("stale") else pool.get("cost"))
     buying = needed * cost if cost is not None else None
     budget = max(0, gold - floor)

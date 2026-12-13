@@ -21,6 +21,7 @@ READ_ONLY_BUDGET_SECONDS = 6.0
 FINISHED_RESULT_SECONDS = 90.0
 # A player turn this recent means Yui is probably still answering; hold automatic cues.
 FLOOR_SECONDS = 10.0
+REPLY_GRACE_SECONDS = 3.0
 SLOW_SECONDS = 5.0
 RECENT_TURNS = 6
 
@@ -59,8 +60,18 @@ class LiveDialogue:
         self.slow = 0
         self.deferred = 0
         self.last_heard: float | None = None
+        self._reply_until = float("-inf")
         self._pending: dict[str, asyncio.Task] = {}
         self._finished: dict[str, tuple[float, Any, Any]] = {}
+
+    async def close(self) -> None:
+        tasks = list(self._pending.values())
+        self._pending.clear()
+        self._finished.clear()
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     def wrap(self, tool: str, handler: Callable[..., Awaitable[Any]], *, budget: float | None = None,
              parameters: dict | None = None, cache_context: Callable[[dict], Any | None] | None = None,
@@ -126,15 +137,19 @@ class LiveDialogue:
     def _keep(self, key: str, task: asyncio.Task, arguments: dict,
               cache_context: Callable[[dict], Any | None] | None, context: Any,
               cache_version: Callable[[dict], Any] | None) -> None:
-        if self._pending.get(key) is task:
-            del self._pending[key]
+        if self._pending.get(key) is not task:
+            return
+        del self._pending[key]
         if task.cancelled() or task.exception() is not None:
+            return
+        answer = task.result()
+        if isinstance(answer, dict) and answer.get("status") in ("unavailable", "expired", "error", "still_working"):
             return
         if cache_context and cache_context(arguments) != context:
             return
         # The lookup itself can populate the catalogue. Only reuse a finished answer for that version.
         version = cache_version(arguments) if cache_version else None
-        self._finished[key] = (self.clock(), task.result(), version)
+        self._finished[key] = (self.clock(), answer, version)
 
     def _start(self, tool: str) -> Turn:
         now = self.clock()
@@ -147,13 +162,18 @@ class LiveDialogue:
 
     def _finish(self, turn: Turn, status: str) -> None:
         self._running -= 1
-        turn.seconds = round(self.clock() - turn.started, 1)
+        now = self.clock()
+        turn.seconds = round(now - turn.started, 1)
         turn.status = status
+        if status not in ("cancelled", "error"):
+            self._reply_until = now + REPLY_GRACE_SECONDS
         if turn.seconds >= SLOW_SECONDS or status == "still_working":
             self.slow += 1
 
     def player_recently_spoke(self, now: float) -> bool:
-        return self._running > 0 or (self.last_heard is not None and now - self.last_heard < FLOOR_SECONDS)
+        return self._running > 0 or now < self._reply_until or (
+            self.last_heard is not None and now - self.last_heard < FLOOR_SECONDS
+        )
 
     def note_deferred(self) -> None:
         self.deferred += 1
@@ -163,6 +183,7 @@ class LiveDialogue:
         return {
             "turns": self.total,
             "in_progress": self._running,
+            "background_queries": len(self._pending),
             "last_tool_call_seconds_ago": None if self.last_heard is None else round(now - self.last_heard),
             "last_reply_seconds": finished[-1].seconds if finished else None,
             "slow_turns": self.slow,

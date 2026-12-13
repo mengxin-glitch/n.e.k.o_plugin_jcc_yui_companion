@@ -12,6 +12,14 @@ from plugin.plugins.jcc_yui_companion.shop import compare_turn, completing_offer
 SAVE = {"priority": "save"}
 
 
+def test_shop_and_chase_share_default_savings_but_a_visible_upgrade_can_be_unlocked_by_the_player():
+    facts = {"gold": 32, "health": 65, "pairs": ["甲"], "shop": [{"name": "甲", "cost": 4}]}
+    offers = price_offers(completing_offers(facts), {})
+    assert compare_turn(facts, {}, offers, SAVE, SAVE)["priority"] == "hold_shop_offer"
+    facts["chase"] = {"gold_floor": 0}
+    assert compare_turn(facts, {}, offers, SAVE, SAVE)["priority"] == "buy_upgrade"
+
+
 def test_shop_counts_neither_same_name_wrong_form_nor_unconfirmed_price_as_a_match():
     facts = {
         "gold": 30,

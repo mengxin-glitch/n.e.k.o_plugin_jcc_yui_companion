@@ -15,6 +15,7 @@ from plugin.plugins.jcc_yui_companion.desktop_input import (
     MOUSE_PASSTHROUGH,
     PET_CLASS,
     PET_TITLE,
+    TOUCH_TITLE,
     WS_EX_LAYERED,
     WS_EX_TOPMOST,
     DesktopWindows,
@@ -131,11 +132,12 @@ def test_unrecognized_host_layout_is_visible_and_chat_still_works(tmp_path, monk
     assert "mouse_passthrough" not in state
 
 
-def test_mouse_monitor_recovers_after_a_temporary_window_failure(monkeypatch):
+@pytest.mark.parametrize("error", [OSError("window is being recreated"), RuntimeError("window not ready")])
+def test_mouse_monitor_recovers_after_a_temporary_window_failure(monkeypatch, error):
     session = CompanionSession(Mock())
     session.input_enabled = True
     guard = Mock(game=BOARD)
-    guard.update.side_effect = [OSError("window is being recreated"), True]
+    guard.update.side_effect = [error, True]
     monkeypatch.setattr(GameMousePassthrough, "for_current_host", lambda _: guard)
     monitor = GameInputMonitor(session, session.host.logger)
 
@@ -237,6 +239,31 @@ def test_console_overlay_is_discovered_without_a_touch_window():
     overlay.belongs_to_host = lambda window: window != other_chat
 
     assert overlay.visible_overlays(BOARD) == {PET, CHAT}
+
+
+@pytest.mark.parametrize("owner_overlaps", [False, True])
+def test_touch_layer_has_its_own_bounds_and_stays_bound_to_the_verified_owner(owner_overlaps):
+    desktop = Desktop()
+    foreign_touch = Window(6, UNRELATED.process_id)
+    foreign_owner = Window(7, UNRELATED.process_id)
+    overlay = DesktopWindows.__new__(DesktopWindows)
+    overlay.capture = SimpleNamespace(window={PET.handle: PET, foreign_owner.handle: foreign_owner}.get)
+    overlay.host_windows = lambda: iter([PET])
+    overlay.windows_by_class = lambda name, title: [TOUCH, foreign_touch]
+    overlay.style = lambda window: 0
+    overlay.overlaps = lambda window, game: window != PET or owner_overlaps
+    overlay.get_window = lambda handle, kind: PET.handle
+    desktop.visible_overlays = overlay.visible_overlays
+    guard = GameMousePassthrough(desktop, "")
+    assert guard.update(True, 1)
+    assert guard.overlays == {TOUCH}
+    assert desktop.styles[TOUCH] == MOUSE_PASSTHROUGH
+    assert desktop.styles[PET] == WS_EX_TOPMOST
+
+    overlay.get_window = lambda handle, kind: foreign_owner.handle
+    assert not guard.update(True, 2)
+    assert desktop.styles[TOUCH] == WS_EX_LAYERED
+    assert not desktop.saved
 
 
 def test_mouse_passthrough_can_be_enabled_before_starting_companion():
@@ -376,6 +403,62 @@ def test_native_chat_overlay_passes_mouse_to_board_and_restores(monkeypatch):
         assert native.style(chat) == before
         assert win32gui.WindowFromPoint((45, 45)) == chat.handle
         assert api.foreground() == foreground_before
+    finally:
+        if guard is not None:
+            guard.restore()
+        for handle in reversed(handles):
+            win32gui.DestroyWindow(handle)
+        win32gui.UnregisterClass(atom, 0)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Uses native Windows hit testing")
+def test_native_host_touch_surface_is_tracked_outside_the_character_bounds(monkeypatch):
+    win32gui = pytest.importorskip("win32gui")
+    window_class = win32gui.WNDCLASS()
+    window_class.lpszClassName = "JccTouchBoundsTest"
+    window_class.lpfnWndProc = win32gui.DefWindowProc
+    atom = win32gui.RegisterClass(window_class)
+    api = windows_api()
+    handles = []
+    guard = None
+    try:
+        for title, x, size in (
+            ("Jcc touch test board", 40, 64),
+            (PET_TITLE, 114, 18),
+            (TOUCH_TITLE, 62, 18),
+        ):
+            handle = win32gui.CreateWindowEx(
+                WS_EX_TOPMOST | WS_EX_LAYERED | 0x08000000,
+                atom, title, 0x80000000, x, 40, size, size, handles[1] if title == TOUCH_TITLE else 0, 0, 0, None,
+            )
+            handles.append(handle)
+            win32gui.SetLayeredWindowAttributes(handle, 0, 255, 2)
+            win32gui.ShowWindow(handle, 4)
+        board, pet_handle, touch_handle = handles
+        board_window = api.window(board)
+        pet = api.window(pet_handle)
+        touch = api.window(touch_handle)
+        assert board_window and pet and touch
+        capture = SimpleNamespace(
+            window=api.window,
+            title=lambda window: "jkchess_hd" if window == board_window else api.title(window),
+            executable=lambda window: r"C:\Games\jkchess_hd.exe" if window == board_window else api.executable(window),
+            foreground=lambda: board_window,
+        )
+        monkeypatch.setattr(desktop_input, "PET_CLASS", window_class.lpszClassName)
+        monkeypatch.setattr(desktop_input, "TOUCH_CLASS", window_class.lpszClassName)
+        native = DesktopWindows(capture, Path(api.executable(pet)))
+        guard = GameMousePassthrough(native, "")
+        touch_before = native.style(touch)
+        assert not native.overlaps(pet, board_window)
+        assert win32gui.WindowFromPoint((65, 45)) == touch_handle
+        assert guard.update(True, 1)
+        assert win32gui.WindowFromPoint((65, 45)) == board
+        assert guard.overlays == {touch}
+
+        assert not guard.update(False, 2)
+        assert native.style(touch) == touch_before
+        assert win32gui.WindowFromPoint((65, 45)) == touch_handle
     finally:
         if guard is not None:
             guard.restore()

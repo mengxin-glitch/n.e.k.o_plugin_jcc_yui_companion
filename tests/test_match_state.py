@@ -4,6 +4,51 @@ from unittest.mock import Mock
 from plugin.plugins.jcc_yui_companion.coach import MatchCoach
 from plugin.plugins.jcc_yui_companion.companion import CompanionSession
 from plugin.plugins.jcc_yui_companion.match_state import MatchContext
+from plugin.plugins.jcc_yui_companion.synergies import member_emblems
+
+
+def test_panel_reads_do_not_erase_match_state_and_spoken_numbers_last_until_the_next_round():
+    match = MatchContext()
+    assert match.update({"round": "3-2", "health": 42, "gold": 37, "level": 6}, "player", 1)
+    assert match.update({"board": ({"name": "金克丝"},)}, "screen", 2)
+    assert match.view(62)[0] == {"round": "3-2", "health": 42, "gold": 37, "level": 6}
+    assert match.view(90)[0] == {}
+    assert match.current_round == "3-2"
+    assert match.view(62)[0]["health"] == 42
+    assert match.update({"round": "3-3"}, "player", 63)
+    assert match.view(63)[0] == {"round": "3-3"}
+    match.prune(180)
+    assert match.current_round is None
+
+
+def test_misheard_round_cannot_change_gold_or_erase_current_shop():
+    session = CompanionSession(Mock())
+    references = Mock()
+    references.catalogue.cached_season.return_value = None
+    coach = MatchCoach(session, references, Mock())
+
+    async def check():
+        first = await coach.coach(focus="position", snapshot={"round": "4-2", "gold": 42, "shop": ["甲"]})
+        wrong = await coach.coach(snapshot={"round": "四杠九", "gold": 0, "shop_changed": True})
+        assert wrong["status"] == "clarify"
+        assert (await coach.coach(focus="position"))["facts"] == first["facts"]
+
+    asyncio.run(check())
+
+
+def test_partial_equipment_update_keeps_emblems_until_explicit_removal_or_full_inventory():
+    for original in ({"emblems": ["乐队纹章"]}, {"equipment": ["乐队纹章"]}):
+        match = MatchContext()
+        assert match.update({"board": ({"name": "甲", "equipment_complete": True, **original},)}, "player", 1)
+        match.update_equipment(({"name": "甲", "equipment": ["羊刀"]},), carry_reported=False)
+        member = match.view(2)[0]["board"][0]
+        assert member["equipment"] == ["羊刀"] and "equipment_complete" not in member
+        assert member_emblems(member) == {"乐队": "乐队纹章"}
+        match.update_equipment(({"name": "甲", "emblems": []},), carry_reported=False)
+        assert not member_emblems(match.view(3)[0]["board"][0])
+        match.update_equipment(({"name": "甲", "emblems": ["乐队纹章"]},), carry_reported=False)
+        match.update_equipment(({"name": "甲", "equipment": [], "equipment_complete": True},), carry_reported=False)
+        assert match.view(4)[0]["board"] == [{"name": "甲", "equipment": [], "equipment_complete": True}]
 
 
 def test_older_round_requires_confirmation_and_correction_preserves_completed_rounds():

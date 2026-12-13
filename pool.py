@@ -119,7 +119,11 @@ def report(
     patch = rules_for(season)
     name_key = name_key_for(season)
     roster = catalogue_roster(data["herourl"])
-    counts = Counter(catalogue_cost(row) for row in roster.values())
+    tier_names = {
+        (catalogue_cost(row), name_key(champion_name_and_form(row["name"])[0]))
+        for row in roster.values()
+    }
+    counts = Counter(price for price, _ in tier_names)
     result = {
         "status": "ok",
         "answer_guide": POOL_GUIDE,

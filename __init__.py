@@ -67,6 +67,7 @@ class YuiJccCompanion(NekoPluginBase):
             task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
+        await self.session.live.close()
         self.session.game_chat.close(self.session.role)
         await self.game_input.stop()
         with self.session.lock:
@@ -139,6 +140,7 @@ class YuiJccCompanion(NekoPluginBase):
             "required": ["mode"],
             "additionalProperties": False,
         },
+        metadata={"agent_auto": False},
         persist=False,
         timeout=14,
     )
@@ -158,6 +160,7 @@ class YuiJccCompanion(NekoPluginBase):
             "properties": {"lineup_id": {"type": "string", "maxLength": 40}},
             "additionalProperties": False,
         },
+        metadata={"agent_auto": False},
         persist=False,
         timeout=5,
     )
@@ -180,6 +183,7 @@ class YuiJccCompanion(NekoPluginBase):
             },
             "additionalProperties": False,
         },
+        metadata={"agent_auto": False},
         persist=False,
         timeout=5,
     )
@@ -200,6 +204,7 @@ class YuiJccCompanion(NekoPluginBase):
             "required": ["query"],
             "additionalProperties": False,
         },
+        metadata={"agent_auto": False},
         persist=False,
         timeout=14,
     )
@@ -212,6 +217,7 @@ class YuiJccCompanion(NekoPluginBase):
     @plugin_entry(
         id="tactics_matchup",
         input_schema={"type": "object", "additionalProperties": False},
+        metadata={"agent_auto": False},
         persist=False,
         timeout=14,
     )
@@ -231,6 +237,7 @@ class YuiJccCompanion(NekoPluginBase):
             },
             "additionalProperties": False,
         },
+        metadata={"agent_auto": False},
         persist=False,
         timeout=14,
     )
@@ -252,6 +259,7 @@ class YuiJccCompanion(NekoPluginBase):
             "required": ["query"],
             "additionalProperties": False,
         },
+        metadata={"agent_auto": False},
         persist=False,
         timeout=14,
     )
@@ -272,6 +280,7 @@ class YuiJccCompanion(NekoPluginBase):
             "required": ["topic"],
             "additionalProperties": False,
         },
+        metadata={"agent_auto": False},
         persist=False,
         timeout=14,
     )
@@ -287,6 +296,7 @@ class YuiJccCompanion(NekoPluginBase):
     @plugin_entry(
         id="tactics_refresh_catalogue",
         input_schema={"type": "object", "additionalProperties": False},
+        metadata={"agent_auto": False},
         persist=False,
         timeout=14,
     )
@@ -305,6 +315,7 @@ class YuiJccCompanion(NekoPluginBase):
             "required": ["outcome"],
             "additionalProperties": False,
         },
+        metadata={"agent_auto": False},
         persist=False,
         timeout=5,
     )
@@ -316,7 +327,13 @@ class YuiJccCompanion(NekoPluginBase):
         return Ok({"reaction": result["reaction"], "response_submitted": submitted})
 
     @ui.action(label=tr("tactics.ask", default="Ask the companion to react"), refresh_context=True)
-    @plugin_entry(id="tactics_ask_reaction", input_schema={"type": "object", "additionalProperties": False}, persist=False, timeout=5)
+    @plugin_entry(
+        id="tactics_ask_reaction",
+        input_schema={"type": "object", "additionalProperties": False},
+        metadata={"agent_auto": False},
+        persist=False,
+        timeout=5,
+    )
     async def tactics_ask_reaction(self, **_):
         if not self.tactics.ask_for_reaction():
             return Err(SdkError("这次没有把结果送到角色聊天，可以稍后再试。"))
@@ -327,12 +344,14 @@ class YuiJccCompanion(NekoPluginBase):
         name="金铲铲对局教练兼容入口",
         description="兼容旧宿主把金铲铲教练误路由成普通插件入口。正式模型工具仍使用 jcc_coach。",
         input_schema=COACH_PARAMETERS,
+        metadata={"agent_auto": False},
         persist=False,
         timeout=14,
     )
     async def jcc_coach(self, **request):
         """Forward the legacy unprefixed route to the canonical coach handler."""
-        return Ok(await self.match_coach.coach(**request))
+        handler = self.session.live.wrap("jcc_coach", self.match_coach.coach)
+        return Ok(await handler(**request))
 
     @ui.action(label=tr("panel.look", default="Look at the board"), refresh_context=True)
     @plugin_entry(
@@ -346,6 +365,7 @@ class YuiJccCompanion(NekoPluginBase):
             "required": ["action", "token"],
             "additionalProperties": False,
         },
+        metadata={"agent_auto": False},
         persist=False,
         timeout=5,
     )
@@ -366,6 +386,7 @@ class YuiJccCompanion(NekoPluginBase):
             "required": ["action"],
             "additionalProperties": False,
         },
+        metadata={"agent_auto": False},
         persist=False,
         timeout=5,
     )
@@ -387,6 +408,7 @@ class YuiJccCompanion(NekoPluginBase):
             "required": ["enabled"],
             "additionalProperties": False,
         },
+        metadata={"agent_auto": False},
         persist=False,
         timeout=6,
     )
@@ -405,6 +427,7 @@ class YuiJccCompanion(NekoPluginBase):
             "required": ["setting", "enabled"],
             "additionalProperties": False,
         },
+        metadata={"agent_auto": False},
         persist=False,
         timeout=6,
     )
@@ -420,6 +443,7 @@ class YuiJccCompanion(NekoPluginBase):
             "required": ["game_mode"],
             "additionalProperties": False,
         },
+        metadata={"agent_auto": False},
         persist=False,
         timeout=6,
     )
@@ -437,6 +461,7 @@ class YuiJccCompanion(NekoPluginBase):
             "required": ["persona"],
             "additionalProperties": False,
         },
+        metadata={"agent_auto": False},
         persist=False,
         timeout=6,
     )
@@ -457,6 +482,7 @@ class YuiJccCompanion(NekoPluginBase):
             "required": ["token", "decision"],
             "additionalProperties": False,
         },
+        metadata={"agent_auto": False},
         persist=False,
         timeout=5,
     )

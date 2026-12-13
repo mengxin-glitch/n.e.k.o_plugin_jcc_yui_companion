@@ -1,4 +1,4 @@
-# Runs the test suite without a N.E.K.O. checkout, using the SDK stand-in in tests/conftest.py.
+# Python tests use the SDK stand-in. Only the UI rebuild needs the pinned host checkout.
 name: Standalone tests
 
 on:
@@ -10,6 +10,32 @@ permissions:
   contents: read
 
 jobs:
+  rebuild-panel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: companion
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Project-N-E-K-O/N.E.K.O
+          ref: f9b1f7ad18e05d534f7e3632dfb68bf1158df679
+          path: host
+          persist-credentials: false
+          sparse-checkout: |
+            frontend/plugin-manager
+            static/plugin-ui-sdk
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: host/frontend/plugin-manager
+      - run: node companion/scripts/build-desktop.mjs host
+      - run: git -C companion diff --exit-code -- static/
+      - run: node host/frontend/plugin-manager/node_modules/playwright/cli.js install chromium --only-shell
+      - run: node companion/tests/render-panel.mjs host
+
   pytest:
     strategy:
       fail-fast: false

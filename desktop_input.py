@@ -33,6 +33,7 @@ STYLE_PROPERTY = "jcc_yui_companion.mouse.original_style.v1"
 SAVED_STYLE = 1
 ERROR_INVALID_WINDOW_HANDLE = 1400
 INPUT_RETRY_SECONDS = 0.5
+MAX_UNEXPECTED_FAILURES = 4
 HWND_BOTTOM = 1
 HWND_TOPMOST = -1
 POSITION_WITHOUT_ACTIVATING = 0x0001 | 0x0002 | 0x0010 | 0x0200
@@ -194,11 +195,13 @@ class DesktopWindows:
         return owners.union(self.touch_windows(owners))
 
     def visible_overlays(self, game: Window, managed: Collection[Window] = ()) -> set[Window]:
-        owners = {
-            window for window in self.host_windows()
+        owners = set(self.host_windows())
+        visible = {
+            window for window in owners
             if self.overlaps(window, game) and (window in managed or (self.style(window) or 0) & WS_EX_TOPMOST)
         }
-        return owners.union(touch for touch in self.touch_windows(owners) if self.overlaps(touch, game))
+        # The host positions its touch surface independently of the character window.
+        return visible.union(touch for touch in self.touch_windows(owners) if self.overlaps(touch, game))
 
 
 class GameMousePassthrough:
@@ -329,6 +332,7 @@ class GameInputMonitor:
                 return
             self.logger.info("金铲铲桌宠鼠标穿透已就绪")
             recovered = False
+            unexpected_failures = 0
             while not self._shutdown.is_set():
                 now = time.monotonic()
                 with session.lock:
@@ -338,7 +342,11 @@ class GameInputMonitor:
                         guard.recover()
                         recovered = True
                     current = guard.update(active, now)
-                except OSError as error:
+                except Exception as error:
+                    if not isinstance(error, OSError):
+                        unexpected_failures += 1
+                        if unexpected_failures >= MAX_UNEXPECTED_FAILURES:
+                            raise
                     with session.lock:
                         first_failure = session.input_issue != "failed"
                         session.input_issue = "failed"
@@ -347,8 +355,9 @@ class GameInputMonitor:
                         detail = getattr(error, "winerror", None) or type(error).__name__
                         self.logger.warning(f"金铲铲桌宠鼠标放行遇到临时错误，正在重试（{detail}）")
                     protected = False
-                    self._shutdown.wait(INPUT_RETRY_SECONDS)
+                    self._shutdown.wait(INPUT_RETRY_SECONDS * 2 ** max(0, unexpected_failures - 1))
                     continue
+                unexpected_failures = 0
                 if current != protected:
                     self.logger.info("金铲铲桌宠正在放行鼠标" if current else "金铲铲桌宠已恢复鼠标交互")
                     protected = current

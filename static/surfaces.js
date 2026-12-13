@@ -92,6 +92,7 @@ const chatModes = ["auto", "game", "daily"]
 
 
 
+
  function Panel(props) {
   const { state, actions, t } = props
   const [error, setError] = _pluginui.useState.call(void 0, "")
@@ -105,6 +106,20 @@ const chatModes = ["auto", "game", "daily"]
   const changeNarration = actions.find((action) => action.id === "set_event_narration")
   const narration = _optionalChain([state, 'optionalAccess', _ => _.event_narration])
   const narrationSettings = _optionalChain([narration, 'optionalAccess', _2 => _2.settings])
+  const toolStatus = {
+    running: t("panel.toolStatus.running"),
+    ok: t("panel.toolStatus.ok"),
+    still_working: t("panel.toolStatus.still_working"),
+    cancelled: t("panel.toolStatus.cancelled"),
+    error: t("panel.toolStatus.error"),
+    unavailable: t("panel.toolStatus.unavailable"),
+    expired: t("panel.toolStatus.expired"),
+    vision_confirmation: t("panel.toolStatus.vision_confirmation"),
+    match_confirmation: t("panel.toolStatus.match_confirmation"),
+    round_confirmation: t("panel.toolStatus.match_confirmation"),
+    view_required: t("panel.toolStatus.view_required"),
+    waiting_for_window: t("panel.toolStatus.waiting_for_window"),
+  }
   const personas = _nullishCoalesce(_optionalChain([state, 'optionalAccess', _3 => _3.personas]), () => ( []))
   const currentPersona = personas.find((persona) => persona.id === _optionalChain([state, 'optionalAccess', _4 => _4.persona]))
   const equipment = _optionalChain([state, 'optionalAccess', _5 => _5.equipment_catalogue])
@@ -427,10 +442,13 @@ const chatModes = ["auto", "game", "daily"]
               , state.live.recent.slice().reverse().map((turn, index) => (
                 h(_pluginui.Inline, { key: `${turn.tool}-${index}`, gap: 8, align: "center", wrap: true,}
                   , h('strong', null, t(`panel.tool.${turn.tool}`, { defaultValue: turn.tool }))
-                  , h(_pluginui.Text, null, turn.status)
+                  , h(_pluginui.Text, null, _nullishCoalesce(toolStatus[turn.status], () => ( turn.status)))
                   , turn.seconds != null && h(_pluginui.Text, null, t("panel.toolDuration", { seconds: turn.seconds }))
                 )
               ))
+              , Boolean(state.live.background_queries) && (
+                h(_pluginui.Text, null, t("panel.toolBackground", { count: state.live.background_queries }))
+              )
               , h(_pluginui.Text, null, t("panel.toolBoundary"))
             )
           )
@@ -1886,7 +1904,7 @@ function MatchupSection({ result, action, checkingMatch, t, onResult, onError }
                 h(Tile, { key: `${threat.champion}-${_nullishCoalesce(threat.stars, () => ( 0))}`,}
                   , h('div', { style: { display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" },}
                     , h('strong', null, threat.champion)
-                    , threat.stars && h(Chip, null, t("tactics.stars", { count: threat.stars }))
+                    , threat.stars != null && threat.stars > 0 && h(Chip, null, t("tactics.stars", { count: threat.stars }))
                     , threat.role && h(Chip, null, threat.role)
                     , threat.damage && h(Chip, null, threat.damage)
                   )
@@ -1950,21 +1968,141 @@ function MatchupSection({ result, action, checkingMatch, t, onResult, onError }
 const advisorTopics = ["craft", "loadout", "strength", "augments", "emblems", "stars"]
 
 
+
+
+
+
+
+function advisorRows(topic, result) {
+  switch (topic) {
+    case "craft": return _optionalChain([result, 'access', _128 => _128.plan, 'optionalAccess', _129 => _129.length]) ? result.plan : _nullishCoalesce(result.craftable, () => ( []))
+    case "loadout": return _nullishCoalesce(result.champions, () => ( []))
+    case "strength": return _nullishCoalesce(result.entries, () => ( []))
+    case "augments": return _nullishCoalesce(result.candidates, () => ( []))
+    case "emblems": return _nullishCoalesce(result.options, () => ( []))
+    case "stars": return _nullishCoalesce(result.levels, () => ( []))
+  }
+}
+
+function AdvisorTile({ row, index, topic, t }
+
+) {
+  const title = _nullishCoalesce(_nullishCoalesce(_nullishCoalesce(_nullishCoalesce(_nullishCoalesce(row.item, () => ( row.champion)), () => ( row.name)), () => ( row.emblem)), () => ( row.trait)), () => ( (
+    row.stars != null ? t("tactics.stars", { count: row.stars }) : t("tactics.analysisEntry", { index: index + 1 })
+  )))
+  const score = _nullishCoalesce(_nullishCoalesce(row.score, () => ( row.fit)), () => ( row.popularity))
+  const pairing = topic === "augments" ? row.pairing : undefined
+  const detail = _nullishCoalesce(_nullishCoalesce(_nullishCoalesce(_nullishCoalesce(row.timing, () => ( row.detail)), () => ( row.effect)), () => ( row.ability_effect)), () => ( row.note))
+  const tags = [
+    row.fit_grade,
+    row.role,
+    row.to_tier != null ? t("tactics.emblemTier", { tier: row.to_tier }) : "",
+    ...(Array.isArray(row.tags) ? row.tags : []),
+  ].filter((tag) => Boolean(tag))
+  const statFields = [
+    "health", "starting_mana", "max_mana", "attack_damage", "attack_speed",
+    "armor", "magic_resist", "attack_range", "crit_chance",
+  ]
+  const stats = statFields
+    .filter((key) => row[key] != null)
+    .map((key) => t(`tactics.starStat.${key}`, { value: row[key] }))
+  const secondary = _nullishCoalesce(_nullishCoalesce(row.reasons, () => ( row.notes)), () => ( []))
+  const items = Array.isArray(row.items)
+    ? row.items.map((item) => typeof item === "string" ? item : `${_nullishCoalesce(item.item, () => ( ""))}${item.fit != null ? ` ${item.fit}` : ""}`).filter(Boolean)
+    : []
+  const recipe = Array.isArray(row.recipe) ? row.recipe : Array.isArray(row.components_used) ? row.components_used : []
+  const holders = Array.isArray(row.holders) ? row.holders.filter((holder) => holder.champion) : []
+  return (
+    h(Tile, { key: `${String(title)}-${index}`,}
+      , h('div', { style: { display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" },}
+        , h('strong', null, String(title))
+        , tags.map((tag) => h(Chip, { key: tag,}, tag))
+        , score != null || pairing != null ? (
+          h(Chip, { tone: "accent",}
+            , t(pairing != null ? "tactics.scoreSynergy" : "tactics.scoreValue"), " "
+            , pairing != null ? `${pairing > 0 ? "+" : ""}${pairing}` : score
+          )
+        ) : null
+      )
+      , detail && h(_pluginui.Text, null, String(detail))
+      , topic === "strength" && row.guide_uses != null && (
+        h(_pluginui.Text, null, t("tactics.guideItemEvidence", {
+          count: row.guide_uses,
+          carries: _nullishCoalesce(row.carry_uses, () => ( 0)),
+        }))
+      )
+      , topic === "strength" && row.guide_mentions != null && (
+        h(_pluginui.Text, null, t("tactics.guideAugmentEvidence", { count: row.guide_mentions }))
+      )
+      , topic === "loadout" && row.location && (
+        h(Chip, null, t(`tactics.location.${row.location}`, { defaultValue: row.location }))
+      )
+      , topic === "loadout" && row.free_slots != null && (
+        h(_pluginui.Text, null, t("tactics.freeSlots", { count: row.free_slots }))
+      )
+      , topic === "loadout" && !!_optionalChain([row, 'access', _130 => _130.guide_items_missing, 'optionalAccess', _131 => _131.length]) && (
+        h(_pluginui.Text, null, t("tactics.guideItemsMissing", { items: row.guide_items_missing.join(" · ") }))
+      )
+      , topic === "emblems" && row.emblems_needed != null && (
+        h(_pluginui.Text, null, t("tactics.emblemsNeeded", {
+          count: row.emblems_needed,
+          from: _nullishCoalesce(row.from_tier, () => ( "—")),
+          to: _nullishCoalesce(row.to_tier, () => ( "—")),
+        }))
+      )
+      , topic === "emblems" && row.next_effect && h(_pluginui.Text, null, row.next_effect)
+      , topic === "emblems" && row.trait && h(_pluginui.Text, null, t("tactics.emblemTrait", { trait: row.trait }))
+      , topic === "emblems" && row.is_target && h(Chip, { tone: "accent",}, t("tactics.targetTrait"))
+      , topic === "emblems" && row.ready && h(Chip, { tone: "good",}, t("tactics.itemReady"))
+      , topic === "emblems" && !row.ready && row.craftable_now && h(Chip, { tone: "accent",}, t("tactics.itemCraftable"))
+      , topic === "augments" && row.status === "unresolved" && (
+        h(_pluginui.Text, null, t("tactics.unresolvedAugment", { variants: _nullishCoalesce(_optionalChain([row, 'access', _132 => _132.variants, 'optionalAccess', _133 => _133.join, 'call', _134 => _134(" · ")]), () => ( "")) }))
+      )
+      , topic === "augments" && !!_optionalChain([row, 'access', _135 => _135.pairs_well, 'optionalAccess', _136 => _136.length]) && (
+        h(_pluginui.Text, null, t("tactics.augmentPairsWell", { reasons: row.pairs_well.join(" · ") }))
+      )
+      , topic === "augments" && !!_optionalChain([row, 'access', _137 => _137.conflicts, 'optionalAccess', _138 => _138.length]) && (
+        h(_pluginui.Text, null, t("tactics.augmentConflicts", { reasons: row.conflicts.join(" · ") }))
+      )
+      , topic === "craft" && row.stats && h(_pluginui.Text, null, row.stats)
+      , topic === "loadout" && !!_optionalChain([row, 'access', _139 => _139.items, 'optionalAccess', _140 => _140.length]) && (
+        h(_pluginui.Stack, { gap: 5,}
+          , row.items.map((item, itemIndex) => (
+            h('div', { key: `${item.item}-${itemIndex}`, style: { paddingLeft: "8px", borderLeft: `2px solid ${theme.line}` },}
+              , h(_pluginui.Inline, { gap: 6, wrap: true, align: "center",}
+                , h('strong', null, item.item)
+                , h(Chip, { tone: "accent",}, t("tactics.scoreFit"), " " , item.fit)
+                , item.fit_grade && h(Chip, null, item.fit_grade)
+              )
+              , !!_optionalChain([item, 'access', _141 => _141.reasons, 'optionalAccess', _142 => _142.length]) && h(_pluginui.Text, null, item.reasons.join(" · "))
+            )
+          ))
+        )
+      )
+      , !!stats.length && h(_pluginui.Text, null, stats.join(" · "))
+      , !!recipe.length && h(_pluginui.Inline, { gap: 5, wrap: true,}, recipe.map((item, itemIndex) => h(Chip, { key: `${item}-${itemIndex}`,}, item)))
+      , topic !== "loadout" && !!items.length && h(_pluginui.Text, null, items.join(" · "))
+      , !!holders.length && (
+        h(_pluginui.Inline, { gap: 5, wrap: true,}
+          , h(_pluginui.Text, null, t("tactics.possibleHolders"))
+          , holders.map((holder) => (
+            h(Chip, { key: holder.champion,}
+              , holder.champion
+              , holder.free_slots != null ? ` · ${t("tactics.freeSlots", { count: holder.free_slots })}` : ""
+            )
+          ))
+        )
+      )
+      , !!secondary.length && h(_pluginui.Text, null, secondary.join(" · "))
+    )
+  )
+}
+
 function AdvisorResultCard({ topic, result, t }) {
   if (!result) return null
-  const rows = topic === "craft"
-    ? (_optionalChain([result, 'access', _128 => _128.plan, 'optionalAccess', _129 => _129.length]) ? result.plan : _nullishCoalesce(result.craftable, () => ( [])))
-    : topic === "loadout"
-      ? _nullishCoalesce(result.champions , () => ( []))
-      : topic === "strength"
-        ? _nullishCoalesce(result.entries , () => ( []))
-        : topic === "augments"
-          ? _nullishCoalesce(result.candidates , () => ( []))
-          : topic === "emblems"
-            ? _nullishCoalesce(result.options , () => ( []))
-            : _nullishCoalesce(result.levels , () => ( []))
+  const rows = advisorRows(topic, result)
   const craftAlternatives = topic === "craft"
-    ? (_nullishCoalesce(result.craftable, () => ( []))).filter((entry) => !_optionalChain([result, 'access', _130 => _130.plan, 'optionalAccess', _131 => _131.some, 'call', _132 => _132((planned) => planned.item === entry.item)])).slice(0, 6)
+    ? (_nullishCoalesce(result.craftable, () => ( []))).filter((entry) => !_optionalChain([result, 'access', _143 => _143.plan, 'optionalAccess', _144 => _144.some, 'call', _145 => _145((planned) => planned.item === entry.item)])).slice(0, 6)
     : []
   return (
     h(_pluginui.Card, null
@@ -1985,16 +2123,16 @@ function AdvisorResultCard({ topic, result, t }) {
         , topic === "stars" && result.champion && (
           h(_pluginui.Text, null, result.ability ? `${result.champion} · ${result.ability}` : result.champion)
         )
-        , topic === "augments" && !!_optionalChain([result, 'access', _133 => _133.picked, 'optionalAccess', _134 => _134.length]) && (
+        , topic === "augments" && !!_optionalChain([result, 'access', _146 => _146.picked, 'optionalAccess', _147 => _147.length]) && (
           h(_pluginui.Inline, { gap: 6, wrap: true,}
             , h(_pluginui.Text, null, t("tactics.pickedAugments"))
             , result.picked.map((pick) => h(Chip, { key: pick.name,}, pick.name))
           )
         )
-        , topic === "augments" && !!_optionalChain([result, 'access', _135 => _135.notes, 'optionalAccess', _136 => _136.length]) && (
+        , topic === "augments" && !!_optionalChain([result, 'access', _148 => _148.notes, 'optionalAccess', _149 => _149.length]) && (
           h(_pluginui.Stack, { gap: 4,}, result.notes.map((note, index) => h(_pluginui.Text, { key: index,}, note)))
         )
-        , topic === "augments" && !!_optionalChain([result, 'access', _137 => _137.lineup_augments, 'optionalAccess', _138 => _138.length]) && (
+        , topic === "augments" && !!_optionalChain([result, 'access', _150 => _150.lineup_augments, 'optionalAccess', _151 => _151.length]) && (
           h(_pluginui.Stack, { gap: 4,}
             , h(_pluginui.Text, null, t("tactics.guideAugments"))
             , result.lineup_augments.map((guide) => (
@@ -2004,27 +2142,27 @@ function AdvisorResultCard({ topic, result, t }) {
             ))
           )
         )
-        , topic === "craft" && !!_optionalChain([result, 'access', _139 => _139.leftover_components, 'optionalAccess', _140 => _140.length]) && (
+        , topic === "craft" && !!_optionalChain([result, 'access', _152 => _152.leftover_components, 'optionalAccess', _153 => _153.length]) && (
           h(_pluginui.Text, null, t("tactics.remainingComponents", { items: result.leftover_components.join(" · ") }))
         )
-        , topic === "craft" && !!_optionalChain([result, 'access', _141 => _141.components, 'optionalAccess', _142 => _142.length]) && (
+        , topic === "craft" && !!_optionalChain([result, 'access', _154 => _154.components, 'optionalAccess', _155 => _155.length]) && (
           h(_pluginui.Inline, { gap: 6, wrap: true,}
             , h(_pluginui.Text, null, t("tactics.componentsAvailable"))
             , result.components.map((item, index) => h(Chip, { key: `${item}-${index}`,}, item))
           )
         )
-        , topic === "craft" && !!_optionalChain([result, 'access', _143 => _143.ready_items, 'optionalAccess', _144 => _144.length]) && (
+        , topic === "craft" && !!_optionalChain([result, 'access', _156 => _156.ready_items, 'optionalAccess', _157 => _157.length]) && (
           h(_pluginui.Inline, { gap: 6, wrap: true,}
             , h(_pluginui.Text, null, t("tactics.readyItems"))
             , result.ready_items.map((item, index) => h(Chip, { key: `${item}-${index}`,}, item))
           )
         )
-        , topic === "craft" && !!_optionalChain([result, 'access', _145 => _145.one_away, 'optionalAccess', _146 => _146.length]) && (
+        , topic === "craft" && !!_optionalChain([result, 'access', _158 => _158.one_away, 'optionalAccess', _159 => _159.length]) && (
           h(_pluginui.Text, null, t("tactics.oneAway", { items: result.one_away.map((entry) => t("tactics.oneAwayItem", {
             item: entry.item, missing: entry.missing,
           })).join(" · ") }))
         )
-        , topic === "loadout" && !!_optionalChain([result, 'access', _147 => _147.swaps, 'optionalAccess', _148 => _148.length]) && (
+        , topic === "loadout" && !!_optionalChain([result, 'access', _160 => _160.swaps, 'optionalAccess', _161 => _161.length]) && (
           h(_pluginui.Stack, { gap: 4,}
             , h(_pluginui.Text, null, t("tactics.loadoutSwapHint"))
             , result.swaps.map((swap) => (
@@ -2043,127 +2181,19 @@ function AdvisorResultCard({ topic, result, t }) {
               .join(" · "),
           }))
         )
-        , !!_optionalChain([(_nullishCoalesce(result.unmatched, () => ( result.unmatched_champions))), 'optionalAccess', _149 => _149.length]) && (
+        , !!_optionalChain([(_nullishCoalesce(result.unmatched, () => ( result.unmatched_champions))), 'optionalAccess', _162 => _162.length]) && (
           h(_pluginui.Alert, { tone: "warning", message: t("tactics.unmatchedChampions", {
             units: (_nullishCoalesce(_nullishCoalesce(result.unmatched, () => ( result.unmatched_champions)), () => ( []))).join(" · "),
           }),} )
         )
-        , !!_optionalChain([result, 'access', _150 => _150.unresolved, 'optionalAccess', _151 => _151.length]) && (
+        , !!_optionalChain([result, 'access', _163 => _163.unresolved, 'optionalAccess', _164 => _164.length]) && (
           h(_pluginui.Alert, { tone: "info", message: t("tactics.unresolvedAugments", {
             names: result.unresolved.map((entry) => entry.name).join(" · "),
           }),} )
         )
-        , rows.map((row, index) => {
-          const title = _nullishCoalesce(_nullishCoalesce(_nullishCoalesce(_nullishCoalesce(_nullishCoalesce(row.item, () => ( row.champion)), () => ( row.name)), () => ( row.emblem)), () => ( row.trait)), () => ( (
-            row.stars != null ? t("tactics.stars", { count: row.stars }) : t("tactics.analysisEntry", { index: index + 1 })
-          )))
-          const score = _nullishCoalesce(_nullishCoalesce(row.score, () => ( row.fit)), () => ( row.popularity))
-          const pairing = topic === "augments" ? row.pairing : undefined
-          const detail = _nullishCoalesce(_nullishCoalesce(_nullishCoalesce(_nullishCoalesce(row.timing, () => ( row.detail)), () => ( row.effect)), () => ( row.ability_effect)), () => ( row.note))
-          const tags = [
-            row.fit_grade,
-            row.role,
-            row.to_tier != null ? t("tactics.emblemTier", { tier: row.to_tier }) : "",
-            ...(Array.isArray(row.tags) ? row.tags : []),
-          ].filter(Boolean)
-          const statFields = [
-            "health", "starting_mana", "max_mana", "attack_damage", "attack_speed",
-            "armor", "magic_resist", "attack_range", "crit_chance",
-          ]
-          const stats = statFields
-            .filter((key) => row[key] != null)
-            .map((key) => t(`tactics.starStat.${key}`, { value: row[key] }))
-          const secondary = _nullishCoalesce(_nullishCoalesce(_nullishCoalesce(_nullishCoalesce(row.reasons, () => ( row.notes)), () => ( row.pairs_well)), () => ( row.conflicts)), () => ( []))
-          const items = Array.isArray(row.items)
-            ? row.items.map((item) => typeof item === "string" ? item : `${_nullishCoalesce(item.item, () => ( ""))}${item.fit != null ? ` ${item.fit}` : ""}`).filter(Boolean)
-            : []
-          const recipe = Array.isArray(row.recipe) ? row.recipe : Array.isArray(row.components_used) ? row.components_used : []
-          const holders = Array.isArray(row.holders) ? row.holders.filter((holder) => holder.champion) : []
-          return (
-            h(Tile, { key: `${String(title)}-${index}`,}
-              , h('div', { style: { display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" },}
-                , h('strong', null, String(title))
-                , tags.map((tag) => h(Chip, { key: tag,}, tag))
-                , score != null || pairing != null ? (
-                  h(Chip, { tone: "accent",}
-                    , t(pairing != null ? "tactics.scoreSynergy" : "tactics.scoreValue"), " "
-                    , pairing != null ? `${pairing > 0 ? "+" : ""}${pairing}` : score
-                  )
-                ) : null
-              )
-              , detail && h(_pluginui.Text, null, String(detail))
-              , topic === "strength" && row.guide_uses != null && (
-                h(_pluginui.Text, null, t("tactics.guideItemEvidence", {
-                  count: row.guide_uses,
-                  carries: _nullishCoalesce(row.carry_uses, () => ( 0)),
-                }))
-              )
-              , topic === "strength" && row.guide_mentions != null && (
-                h(_pluginui.Text, null, t("tactics.guideAugmentEvidence", { count: row.guide_mentions }))
-              )
-              , topic === "loadout" && row.location && (
-                h(Chip, null, t(`tactics.location.${row.location}`, { defaultValue: row.location }))
-              )
-              , topic === "loadout" && row.free_slots != null && (
-                h(_pluginui.Text, null, t("tactics.freeSlots", { count: row.free_slots }))
-              )
-              , topic === "loadout" && !!_optionalChain([row, 'access', _152 => _152.guide_items_missing, 'optionalAccess', _153 => _153.length]) && (
-                h(_pluginui.Text, null, t("tactics.guideItemsMissing", { items: row.guide_items_missing.join(" · ") }))
-              )
-              , topic === "emblems" && row.emblems_needed != null && (
-                h(_pluginui.Text, null, t("tactics.emblemsNeeded", {
-                  count: row.emblems_needed,
-                  from: _nullishCoalesce(row.from_tier, () => ( "—")),
-                  to: _nullishCoalesce(row.to_tier, () => ( "—")),
-                }))
-              )
-              , topic === "emblems" && row.next_effect && h(_pluginui.Text, null, row.next_effect)
-              , topic === "emblems" && row.trait && h(_pluginui.Text, null, t("tactics.emblemTrait", { trait: row.trait }))
-              , topic === "emblems" && row.is_target && h(Chip, { tone: "accent",}, t("tactics.targetTrait"))
-              , topic === "emblems" && row.ready && h(Chip, { tone: "good",}, t("tactics.itemReady"))
-              , topic === "emblems" && !row.ready && row.craftable_now && h(Chip, { tone: "accent",}, t("tactics.itemCraftable"))
-              , topic === "augments" && row.status === "unresolved" && (
-                h(_pluginui.Text, null, t("tactics.unresolvedAugment", { variants: _nullishCoalesce(_optionalChain([row, 'access', _154 => _154.variants, 'optionalAccess', _155 => _155.join, 'call', _156 => _156(" · ")]), () => ( "")) }))
-              )
-              , topic === "augments" && !!_optionalChain([row, 'access', _157 => _157.pairs_well, 'optionalAccess', _158 => _158.length]) && (
-                h(_pluginui.Text, null, t("tactics.augmentPairsWell", { reasons: row.pairs_well.join(" · ") }))
-              )
-              , topic === "augments" && !!_optionalChain([row, 'access', _159 => _159.conflicts, 'optionalAccess', _160 => _160.length]) && (
-                h(_pluginui.Text, null, t("tactics.augmentConflicts", { reasons: row.conflicts.join(" · ") }))
-              )
-              , topic === "craft" && row.stats && h(_pluginui.Text, null, row.stats)
-              , topic === "loadout" && !!_optionalChain([row, 'access', _161 => _161.items, 'optionalAccess', _162 => _162.length]) && (
-                h(_pluginui.Stack, { gap: 5,}
-                  , row.items.map((item, itemIndex) => (
-                    h('div', { key: `${item.item}-${itemIndex}`, style: { paddingLeft: "8px", borderLeft: `2px solid ${theme.line}` },}
-                      , h(_pluginui.Inline, { gap: 6, wrap: true, align: "center",}
-                        , h('strong', null, item.item)
-                        , h(Chip, { tone: "accent",}, t("tactics.scoreFit"), " " , item.fit)
-                        , item.fit_grade && h(Chip, null, item.fit_grade)
-                      )
-                      , !!_optionalChain([item, 'access', _163 => _163.reasons, 'optionalAccess', _164 => _164.length]) && h(_pluginui.Text, null, item.reasons.join(" · "))
-                    )
-                  ))
-                )
-              )
-              , !!stats.length && h(_pluginui.Text, null, stats.join(" · "))
-              , !!recipe.length && h(_pluginui.Inline, { gap: 5, wrap: true,}, recipe.map((item, itemIndex) => h(Chip, { key: `${item}-${itemIndex}`,}, item)))
-              , topic !== "loadout" && !!items.length && h(_pluginui.Text, null, items.join(" · "))
-              , !!holders.length && (
-                h(_pluginui.Inline, { gap: 5, wrap: true,}
-                  , h(_pluginui.Text, null, t("tactics.possibleHolders"))
-                  , holders.map((holder) => (
-                    h(Chip, { key: holder.champion,}
-                      , holder.champion
-                      , holder.free_slots != null ? ` · ${t("tactics.freeSlots", { count: holder.free_slots })}` : ""
-                    )
-                  ))
-                )
-              )
-              , !!secondary.length && h(_pluginui.Text, null, secondary.join(" · "))
-            )
-          )
-        })
+        , rows.map((row, index) => (
+          h(AdvisorTile, { key: `${topic}-${index}`, row: row, index: index, topic: topic, t: t,} )
+        ))
         , craftAlternatives.length > 0 && (
           h(_pluginui.Stack, { gap: 5,}
             , h(_pluginui.Text, null, t("tactics.craftableAlternatives"))

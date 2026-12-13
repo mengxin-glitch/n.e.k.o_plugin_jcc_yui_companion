@@ -137,6 +137,24 @@ def test_refresh_catalogue_when_site_is_down():
     asyncio.run(check())
 
 
+@pytest.mark.parametrize("error", [RuntimeError("bad table"), asyncio.CancelledError()])
+def test_catalogue_refresh_releases_busy_state_and_can_retry(error):
+    _, references, panel = make_panel()
+    references.catalogue.expire_all = Mock(return_value=True)
+    references.catalogue.tables = AsyncMock(side_effect=[error, (SEASON, {"equipurl": {}}, {})])
+
+    async def check():
+        if isinstance(error, asyncio.CancelledError):
+            with pytest.raises(asyncio.CancelledError):
+                await panel.refresh_catalogue()
+        else:
+            assert (await panel.refresh_catalogue())["status"] == "unavailable"
+        assert panel.catalogue_refresh["status"] == "unavailable"
+        assert (await panel.refresh_catalogue())["status"] == "current"
+
+    asyncio.run(check())
+
+
 def test_search_entry_requires_a_query_and_refresh_entry_reports_rate_limit():
     tactics = SimpleNamespace(
         search_catalogue=AsyncMock(return_value={"status": "ok", "count": 0}),

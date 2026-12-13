@@ -12,6 +12,33 @@ from plugin.plugins.jcc_yui_companion.companion import CompanionSession
 from plugin.plugins.jcc_yui_companion.personas import PERSONAS
 from plugin.plugins.jcc_yui_companion.reference_queries import ReferenceQueries
 from plugin.plugins.jcc_yui_companion.tool_registration import register_tools
+from plugin.sdk.plugin import NekoPluginBase
+
+
+def test_slow_installation_check_is_shared_without_blocking_chat(monkeypatch):
+    gate = threading.Event()
+    calls = []
+
+    def probe(path):
+        calls.append(path)
+        gate.wait(timeout=2)
+        return {"status": "board_available"}
+
+    monkeypatch.setattr(game_process, "PROBE_WAIT_SECONDS", 0.02)
+    monkeypatch.setattr(game_process, "jcc_installation_status", probe)
+    session = CompanionSession(Mock())
+
+    async def check():
+        try:
+            first, second = await asyncio.gather(*(session.companion(action="status") for _ in range(2)))
+            assert first["game_installation"] == second["game_installation"] == {"status": "checking"}
+        finally:
+            gate.set()
+        await session._installation._pending
+        assert (await session.companion(action="status"))["game_installation"] == {"status": "board_available"}
+        assert calls == [""]
+
+    asyncio.run(check())
 
 
 def test_chat_status_returns_only_installation_state_and_never_blocks_the_session(monkeypatch):
@@ -61,6 +88,8 @@ def test_registered_tools_match_their_descriptions_and_handler_parameters():
     }
     assert set(tools) == set(descriptions)
     for name, tool in tools.items():
+        if hasattr(NekoPluginBase, "register_llm_tool"):
+            signature(NekoPluginBase.register_llm_tool).bind(host, **tool)
         assert tool["description"] == descriptions[name]
         schema = tool["parameters"]
         handler_parameters = signature(tool["handler"]).parameters

@@ -29,7 +29,7 @@ def slow_coach(monkeypatch):
 
 def test_legacy_equipment_timeout_keeps_confirmed_facts(slow_coach):
     coach, _ = slow_coach
-    plugin = SimpleNamespace(match_coach=coach)
+    plugin = SimpleNamespace(match_coach=coach, session=coach.session)
 
     async def check():
         result = await asyncio.wait_for(YuiJccCompanion.jcc_coach(
@@ -42,6 +42,23 @@ def test_legacy_equipment_timeout_keeps_confirmed_facts(slow_coach):
         assert not coach.session.match.review.entries()
 
     asyncio.run(check())
+
+
+def test_one_failed_source_preserves_other_lineup_advice(slow_coach):
+    coach, tools = slow_coach
+    coach.references.synergy_reference = AsyncMock(side_effect=ValueError("malformed trait table"))
+    coach.references.catalogue.lookup = AsyncMock(return_value={
+        "status": "ok", "options": [{"name": "金克丝攻略", "lineup_id": "100", "fit": {
+            "carry": "金克丝", "carry_in_hand": True, "equipped_items": [], "ready_items": [], "craftable_items": [],
+        }}],
+    })
+    result = asyncio.run(tools["jcc_coach"](
+        source="example", focus="lineup", snapshot={"board": [{"name": "金克丝"}], "health": 65},
+    ))
+    assert result["official_synergies"]["status"] == "unavailable"
+    assert result["official_lineups"]["options"][0]["name"] == "金克丝攻略"
+    assert "超时" not in result["message"]
+    assert "malformed" not in str(result)
 
 
 def test_pool_timeout_keeps_the_local_count_and_records_a_purchase_once(slow_coach):

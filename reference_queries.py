@@ -222,7 +222,7 @@ class ReferenceQueries:
             return {**reference, "status": "unavailable"}, {
                 "priority": "equipment_reference", "next": "暂时读不到本赛季的弈子与装备图鉴。",
             }
-        evaluation, rules = analyze_equipment(season, data, facts, request)
+        evaluation, rules = await asyncio.to_thread(analyze_equipment, season, data, facts, request)
         return {**reference, **evaluation}, rules
 
     async def advise(self, *, topic: str, category: str | None = None, cost: int | None = None,
@@ -275,5 +275,5 @@ class ReferenceQueries:
                 **reference, "status": "unavailable", "topic": request["topic"],
                 "message": reference.get("message") or "暂时读不到本赛季需要的官网资料。",
             }
-        result = run_advisor(season, data, facts, request)
+        result = await asyncio.to_thread(run_advisor, season, data, facts, request)
         return {**reference, **result, "topic": request["topic"]}

@@ -104,6 +104,7 @@ def test_historical_panel_tier_conflict_without_catalogue():
 
 @pytest.mark.parametrize(("spoken", "expected"), [
     ("三杠二", "3-2"), ("４－２", "4-2"), ("两 杠 1", "2-1"), ("一二杠一", None), ("4-2 或 4-3", None),
+    ("4-8", None), ("四杠九", None), ("9-99", None), ("4-7", "4-7"),
 ])
 def test_round_accepts_spoken_digits_without_guessing_an_ambiguous_round(spoken, expected):
     assert clean_round(spoken) == expected

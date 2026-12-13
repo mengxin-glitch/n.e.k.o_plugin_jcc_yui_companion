@@ -142,7 +142,7 @@ export function createDesktopClient({
         // All waiting callers share the replacement read, including the action button.
         let main, tactics;
         let revision;
-        do {
+        for (let attempt = 0; attempt < 3; attempt++) {
           revision = actionRevision;
           try {
             [main, tactics] = await Promise.all(["main", "tactics"].map(id =>
@@ -151,8 +151,11 @@ export function createDesktopClient({
           } catch (problem) {
             if (disposed || revision === actionRevision) throw problem;
           }
-        } while (!disposed && revision !== actionRevision);
+          if (disposed || revision === actionRevision) break;
+        }
         if (disposed) return;
+        // During a burst of changes keep the last consistent pair until the next poll.
+        if (revision !== actionRevision) return snapshot();
         if (!Array.isArray(main.actions) || !main.actions.length || !Array.isArray(tactics.actions) || !tactics.actions.length) {
           throw new Error(translate("panel.startPlugin"));
         }

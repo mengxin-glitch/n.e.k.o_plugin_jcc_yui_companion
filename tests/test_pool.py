@@ -63,5 +63,6 @@ def test_pool_uses_only_the_requested_form_and_reserves_unknown_pool_counts():
         assert known["needed_for_target"] == 1 and known["total_status"] == "unverified"
     unknown = report(season, data, champion="阿卡丽", **args)
     assert unknown["forms_need_confirmation"] is True and unknown["cost_by_form"] == [5]
+    assert unknown["catalog_by_cost"] == [{"cost": 5, "entries": 1}]
     assert set(unknown["forms"]) == {"K/DA", "真实伤害"}
     assert "unlock_conditions" not in unknown and "remaining_at_most" not in unknown

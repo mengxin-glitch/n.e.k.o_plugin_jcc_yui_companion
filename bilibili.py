@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import html
+import http.client
 import json
 import re
 import time
@@ -31,6 +32,8 @@ USER_AGENT = (
 MAX_DOWNLOAD = 1024 * 1024
 RESULT_LIMIT = 8
 CACHE_SECONDS = 10 * 60
+FAILURE_SECONDS = 45
+SEARCH_TIMEOUT = 10
 KEY_SECONDS = 6 * 60 * 60
 QUERY_LIMIT = 40
 MIXIN = (
@@ -81,7 +84,10 @@ def play_count(value) -> int | None:
 def videos(payload: dict) -> list[dict]:
     if not isinstance(payload, dict) or payload.get("code") != 0:
         raise SearchUnavailable("search")
-    rows = (payload.get("data") or {}).get("result") or []
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        raise SearchUnavailable("format")
+    rows = data.get("result") or []
     found = []
     for row in rows if isinstance(rows, list) else []:
         if not isinstance(row, dict) or row.get("type", "video") != "video":
@@ -91,13 +97,19 @@ def videos(payload: dict) -> list[dict]:
         if not isinstance(bvid, str) or not BVID.fullmatch(bvid) or not title:
             continue
         pubdate = row.get("pubdate")
+        published = ""
+        if type(pubdate) is int:
+            try:
+                published = time.strftime("%Y-%m-%d", time.localtime(pubdate))
+            except (OSError, OverflowError, ValueError):
+                pass
         found.append({
             "title": title,
             "author": plain(row.get("author"))[:24],
             "url": VIDEO_PAGE + bvid,
             "duration": plain(row.get("duration"))[:8],
             "plays": play_count(row.get("play")),
-            "published": time.strftime("%Y-%m-%d", time.localtime(pubdate)) if isinstance(pubdate, int) else "",
+            "published": published,
             "description": plain(row.get("description"))[:120],
         })
         if len(found) == RESULT_LIMIT:
@@ -112,9 +124,9 @@ def fetch_json(url: str, cookie: str = "") -> dict:
     request = urllib.request.Request(url, headers=headers)
     opener = urllib.request.build_opener(RejectRedirects())
     try:
-        with opener.open(request, timeout=6) as response:
+        with opener.open(request, timeout=3) as response:
             body = response.read(MAX_DOWNLOAD + 1)
-    except OSError as error:
+    except (OSError, http.client.HTTPException) as error:
         raise SearchUnavailable("network") from error
     if len(body) > MAX_DOWNLOAD:
         raise SearchUnavailable("too large")
@@ -132,17 +144,22 @@ class BilibiliSearch:
         self.fetch = fetch
         self.clock = clock
         self._key: tuple[float, str, str] | None = None
-        self._cache: dict[str, tuple[float, list[dict]]] = {}
+        self._cache: dict[str, tuple[float, list[dict] | None]] = {}
+        self._pending: dict[str, asyncio.Task] = {}
 
     def _credentials(self) -> tuple[str, str]:
         now = self.clock()
         if self._key and now - self._key[0] < KEY_SECONDS:
             return self._key[1], self._key[2]
         nav = self.fetch(NAV_URL)
-        images = (nav.get("data") or {}).get("wbi_img") or {}
+        data = nav.get("data")
+        images = data.get("wbi_img") if isinstance(data, dict) else None
+        if not isinstance(images, dict):
+            raise SearchUnavailable("wbi key")
         key = mixin_key(str(images.get("img_url", "")), str(images.get("sub_url", "")))
         spi = self.fetch(SPI_URL)
-        buvid = (spi.get("data") or {}).get("b_3")
+        data = spi.get("data")
+        buvid = data.get("b_3") if isinstance(data, dict) else None
         if not isinstance(buvid, str) or not re.fullmatch(r"[0-9A-Za-z-]{8,64}", buvid):
             raise SearchUnavailable("buvid")
         cookie = f"buvid3={buvid}"
@@ -158,20 +175,37 @@ class BilibiliSearch:
             self._key = None
             raise
 
+    async def _load(self, keyword: str) -> list[dict] | None:
+        try:
+            found = await asyncio.to_thread(self._search, keyword)
+        except (SearchUnavailable, OSError, http.client.HTTPException):
+            found = None
+        finally:
+            self._pending.pop(keyword, None)
+        lifetime = FAILURE_SECONDS if found is None else CACHE_SECONDS
+        self._cache[keyword] = (self.clock() + lifetime, found)
+        if len(self._cache) > 32:
+            self._cache.pop(next(iter(self._cache)))
+        return found
+
     async def search(self, query: str) -> dict:
         keyword = search_keyword(query)
         if not keyword:
             return {"status": "query_required"}
         result = {"keyword": keyword, "search_url": search_page(keyword)}
         cached = self._cache.get(keyword)
-        if cached and self.clock() - cached[0] < CACHE_SECONDS:
-            return {**result, "status": "ok" if cached[1] else "not_found", "videos": cached[1]}
-        try:
-            async with asyncio.timeout(12):
-                found = await asyncio.to_thread(self._search, keyword)
-        except (SearchUnavailable, TimeoutError):
+        if cached and self.clock() < cached[0]:
+            found = cached[1]
+        else:
+            task = self._pending.get(keyword)
+            if task is None:
+                task = asyncio.create_task(self._load(keyword))
+                self._pending[keyword] = task
+            try:
+                # A cancelled panel request must not start another worker for the same search.
+                found = await asyncio.wait_for(asyncio.shield(task), timeout=SEARCH_TIMEOUT)
+            except TimeoutError:
+                found = None
+        if found is None:
             return {**result, "status": "unavailable", "videos": []}
-        self._cache[keyword] = (self.clock(), found)
-        if len(self._cache) > 32:
-            self._cache.pop(next(iter(self._cache)))
         return {**result, "status": "ok" if found else "not_found", "videos": found}

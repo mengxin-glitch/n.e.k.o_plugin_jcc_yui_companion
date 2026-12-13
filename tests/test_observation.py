@@ -64,6 +64,46 @@ def setup_observation(monkeypatch, captures):
     return clock, host, session, observation.BoardObservation(host, session)
 
 
+@pytest.mark.parametrize("accepted", [False, True])
+@pytest.mark.parametrize("requested", [False, True])
+def test_capture_is_visible_during_host_delivery_and_failed_delivery_restores_the_previous_image(
+    monkeypatch, accepted, requested,
+):
+    frame = Frame(b"board", bytes([50] * 336), BOARD)
+    clock, host, session, board = setup_observation(monkeypatch, Mock(return_value=frame))
+    previous = companion.ScreenObservation("previous", clock.now - 1)
+    seen = []
+
+    def respond(**message):
+        current = session.screen_observation
+        assert current is not None and current is not previous
+        assert current.token in message["parts"][0]["text"]
+        seen.append(current)
+        session.mark_look_read(current)
+        return {"submitted": accepted}
+
+    host.push_message.side_effect = respond
+
+    async def check():
+        await session.companion(action="look" if requested else "watch", from_panel=True)
+        session.screen_observation = previous
+        await board.observe_board()
+        assert len(seen) == 1
+        if accepted:
+            assert session.screen_observation is seen[0]
+            assert session.look_result == (LookStatus.READ if requested else None)
+            assert session.pending_look is None
+        else:
+            assert session.screen_observation is previous
+            if requested:
+                assert session.pending_look.status == LookStatus.DELIVERY_ERROR
+            else:
+                assert session.next_watch == clock.now + observation.AUTOMATIC_RETRY_SECONDS
+            assert session.look_result is None
+
+    asyncio.run(check())
+
+
 @pytest.mark.parametrize("setting", ["normal", "preview", "muted", "reported_first", "reported_after", "mute_after"])
 def test_first_place_is_delivered_once_per_match_and_respects_player_controls(monkeypatch, setting):
     from plugin.plugins.jcc_yui_companion import coach
@@ -320,6 +360,23 @@ def test_event_narration_flushes_without_starting_a_second_screenshot_turn(monke
     assert "简短安慰" in message["parts"][0]["text"]
     assert session.next_watch == 100.0 + session.watch_interval
     assert (asyncio.run(session.companion(action="status"))["event_narration"]["pending_count"]) == 0
+
+
+def test_narration_formatting_failure_does_not_strand_the_batch(monkeypatch):
+    clock, host, session, board = setup_observation(monkeypatch, Mock())
+    monkeypatch.setattr(board, "_narration_text", Mock(side_effect=[ValueError("bad cue"), "好耶！"]))
+
+    async def check():
+        await session.companion(action="watch", from_panel=True)
+        session.record_events([{"type": "match_win", "summary": "第一名"}], clock.now, narrate=True)
+        await board.observe_board()
+        assert session.event_narration.delivery_status("match_win") == "retry_wait"
+        clock.now += session.event_narration.retry_seconds
+        await board.observe_board()
+        assert session.event_narration.delivery_status("match_win") == "submitted"
+        host.push_message.assert_called_once()
+
+    asyncio.run(check())
 
 
 @pytest.mark.parametrize("outcome", ["success", "retry", "new_match"])

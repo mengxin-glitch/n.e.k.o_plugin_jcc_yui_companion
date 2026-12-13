@@ -4,7 +4,7 @@ from collections import defaultdict
 
 from .catalogue import clean
 from .catalogue_entries import NameKey, canonical_name, normalize, reported_champion
-from .chase import MIN_REFRESH_BUDGET, ready_bench_move
+from .chase import MIN_REFRESH_BUDGET, minimum_gold_floor, ready_bench_move
 
 SHOP_SIZE = 5
 SHOP_SCHEMA = {
@@ -120,8 +120,14 @@ def compare_turn(
         return fallback
 
     gold = facts.get("gold")
+    floor = minimum_gold_floor(
+        facts,
+        pressure=pace["priority"] in ("survive", "stabilize", "improve_board", "recheck_after_upgrade"),
+    )
+    # An already visible upgrade can save the board without risking a single refresh.
     plan = facts.get("chase", {})
-    floor = plan.get("gold_floor", plan.get("match_gold_floor", 0))
+    if offers and pace["priority"] == "survive" and plan.get("gold_floor", plan.get("match_gold_floor")) is None:
+        floor = 0
     budget = max(0, (gold or 0) - floor)
     affordable = []
     for offer in offers:
@@ -234,5 +240,5 @@ def compare_turn(
         floor and gold is not None and gold - floor < MIN_REFRESH_BUDGET
         and fallback["priority"] == "stabilize" and facts.get("pairs")
     ):
-        return {"priority": "hold_gold", "next": f"按你定的 {floor} 金底线先停搜，用手上的牌打一轮。"}
+        return {"priority": "hold_gold", "next": f"先守住 {floor} 金，停搜一轮，用手上的牌补战力。"}
     return fallback

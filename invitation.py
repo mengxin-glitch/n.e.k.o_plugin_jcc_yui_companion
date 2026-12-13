@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import sys
 import time
+from copy import copy
 from dataclasses import dataclass
 from secrets import token_hex
 from typing import TYPE_CHECKING
@@ -127,7 +129,28 @@ class LaunchInvitation:
     card_pending: bool = False
 
 
+async def _poll_launch(session: CompanionSession, now: float, *, enabled: bool) -> bool:
+    # Poll a private copy. Readers see the previous complete launch until enumeration finishes.
+    async with session.launch_scan_lock:
+        with session.lock:
+            launch = copy(session.launch)
+            path = session.game_executable
+        ready = await asyncio.to_thread(launch.poll, windows_api(), path, now, enabled=enabled)
+        with session.lock:
+            if path != session.game_executable or session.path_error:
+                return False
+            session.launch = launch
+        return ready
+
+
 async def answer_launch_invitation(session: CompanionSession, token: str, decision: str):
+    with session.lock:
+        if not session.invitation or session.invitation.token != token or decision not in INVITE_DECISIONS:
+            return Ok({"message": "这张邀请已结束。"})
+    try:
+        await _poll_launch(session, time.monotonic(), enabled=False)
+    except OSError:
+        return Ok({"message": "暂时读不到游戏窗口，请稍后再点一次。"})
     with session.lock:
         invitation = session.invitation
         if (
@@ -138,10 +161,6 @@ async def answer_launch_invitation(session: CompanionSession, token: str, decisi
         ):
             return Ok({"message": "这张邀请已结束。"})
         now = time.monotonic()
-        try:
-            session.launch.poll(windows_api(), session.game_executable, now, enabled=False)
-        except OSError:
-            return Ok({"message": "暂时读不到游戏窗口，请稍后再点一次。"})
         if invitation.launch != session.launch.number or not session.launch.tracking:
             invitation.resolution = "这次游戏邀请已结束。"
             return Ok({"message": invitation.resolution})
@@ -166,9 +185,9 @@ async def check_launch_invitation(host: NekoPluginBase, session: CompanionSessio
     if sys.platform != "win32" or session.path_error:
         return
     finished = None
+    foreground_ready = await _poll_launch(session, now, enabled=True)
     with session.lock:
         # The panel needs the foreground board even when launch invitations are off.
-        foreground_ready = session.launch.poll(windows_api(), session.game_executable, now, enabled=True)
         ready = foreground_ready and session.invite_on_launch
         match_changed = session.observe_launch() and session.invite_on_launch
         invitation = session.invitation

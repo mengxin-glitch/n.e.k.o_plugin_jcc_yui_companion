@@ -36,7 +36,7 @@ type EventNarrationState = {
   deferred_count: number
   dropped_duplicates: number
   last_decision?: { action: string } | null
-  last_outcome?: { status: "previewed" | "submitted" | "retry_wait"; summaries: string[] } | null
+  last_outcome?: { status: "previewed" | "submitted" | "retry_wait" | "failed"; summaries: string[] } | null
 }
 type ChatMode = typeof chatModes[number]
 type CatalogueIssue = { resource: string; status: "stale" | "unavailable"; checked_at?: string }
@@ -44,6 +44,7 @@ type DisplayMode = "normal" | "focus" | "fullscreen"
 type CompanionState = {
   live?: {
     in_progress: number
+    background_queries?: number
     last_tool_call_seconds_ago: number | null
     recent: { tool: string; status: string; seconds: number | null }[]
   }
@@ -68,7 +69,7 @@ type CompanionState = {
   game_chat?: { preference: ChatMode; active: boolean; detection_available: boolean; game?: { name: string } | null }
   board_window_available?: boolean
   game_installation?: {
-    status: "board_available" | "launcher_only" | "not_found" | "configured_missing" | "unsupported"
+    status: "board_available" | "launcher_only" | "not_found" | "configured_missing" | "unsupported" | "checking" | "unavailable"
   }
   match_facts?: { round?: string; health?: number; gold?: number; level?: number }
   match_fact_provenance?: Partial<Record<"round" | "health" | "gold" | "level", FactProvenance>>
@@ -96,6 +97,20 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
   const changeNarration = actions.find((action) => action.id === "set_event_narration")
   const narration = state?.event_narration
   const narrationSettings = narration?.settings
+  const toolStatus: Record<string, string> = {
+    running: t("panel.toolStatus.running"),
+    ok: t("panel.toolStatus.ok"),
+    still_working: t("panel.toolStatus.still_working"),
+    cancelled: t("panel.toolStatus.cancelled"),
+    error: t("panel.toolStatus.error"),
+    unavailable: t("panel.toolStatus.unavailable"),
+    expired: t("panel.toolStatus.expired"),
+    vision_confirmation: t("panel.toolStatus.vision_confirmation"),
+    match_confirmation: t("panel.toolStatus.match_confirmation"),
+    round_confirmation: t("panel.toolStatus.match_confirmation"),
+    view_required: t("panel.toolStatus.view_required"),
+    waiting_for_window: t("panel.toolStatus.waiting_for_window"),
+  }
   const personas = state?.personas ?? []
   const currentPersona = personas.find((persona) => persona.id === state?.persona)
   const equipment = state?.equipment_catalogue
@@ -418,10 +433,13 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
               {state.live.recent.slice().reverse().map((turn, index) => (
                 <Inline key={`${turn.tool}-${index}`} gap={8} align="center" wrap>
                   <strong>{t(`panel.tool.${turn.tool}`, { defaultValue: turn.tool })}</strong>
-                  <Text>{turn.status}</Text>
+                  <Text>{toolStatus[turn.status] ?? turn.status}</Text>
                   {turn.seconds != null && <Text>{t("panel.toolDuration", { seconds: turn.seconds })}</Text>}
                 </Inline>
               ))}
+              {Boolean(state.live.background_queries) && (
+                <Text>{t("panel.toolBackground", { count: state.live.background_queries })}</Text>
+              )}
               <Text>{t("panel.toolBoundary")}</Text>
             </Stack>
           </details>

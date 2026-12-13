@@ -7,7 +7,7 @@ import pytest
 from plugin.plugins.jcc_yui_companion import YuiJccCompanion, game_chat, game_process, game_profiles
 from plugin.plugins.jcc_yui_companion.capture import RENDERER_EXECUTABLE, normalize_executable
 from plugin.plugins.jcc_yui_companion.companion import CompanionSession
-from plugin.plugins.jcc_yui_companion.live_dialogue import STILL_WORKING, LiveDialogue
+from plugin.plugins.jcc_yui_companion.live_dialogue import REPLY_GRACE_SECONDS, STILL_WORKING, LiveDialogue
 from plugin.plugins.jcc_yui_companion.observation import BoardObservation
 from plugin.plugins.jcc_yui_companion.prompts import DAILY_CHAT_GUIDE
 
@@ -520,6 +520,71 @@ def test_running_tool_outlives_display_history_and_cancellation_releases_it():
         assert not live.player_recently_spoke(clock.now)
 
     asyncio.run(check())
+
+
+def test_voice_followup_retries_an_unavailable_background_lookup():
+    async def check():
+        live = LiveDialogue()
+        release = asyncio.Event()
+        calls = []
+
+        async def lookup():
+            calls.append(1)
+            if len(calls) == 1:
+                await release.wait()
+                return {"status": "unavailable"}
+            return {"status": "ok", "answer": "fresh"}
+
+        tool = live.wrap("jcc_knowledge", lookup, budget=0.02)
+        assert await tool() == STILL_WORKING
+        assert live.view(live.clock())["background_queries"] == 1
+        release.set()
+        await asyncio.gather(*live._pending.values())
+        assert await tool() == {"status": "ok", "answer": "fresh"}
+        assert live.view(live.clock())["background_queries"] == 0
+        assert len(calls) == 2
+
+    asyncio.run(check())
+
+
+def test_shutdown_retires_inflight_and_completed_background_lookups():
+    async def check():
+        live = LiveDialogue()
+        release = asyncio.Event()
+
+        async def lookup(*, query):
+            if query == "slow":
+                await release.wait()
+            else:
+                await asyncio.sleep(0.03)
+            return {"status": "ok"}
+
+        tool = live.wrap("jcc_knowledge", lookup, budget=0.01, parameters={"properties": {"query": {}}})
+        assert await tool(query="finished") == STILL_WORKING
+        await asyncio.gather(*live._pending.values())
+        assert live._finished
+        assert await tool(query="slow") == STILL_WORKING
+        pending, = live._pending.values()
+        await live.close()
+        assert pending.cancelled()
+        assert not live._pending and not live._finished
+        assert live.view(live.clock())["background_queries"] == 0
+
+    asyncio.run(check())
+
+
+def test_long_voice_answer_holds_the_floor_after_completion():
+    clock = SimpleNamespace(now=1.0)
+    live = LiveDialogue(clock=lambda: clock.now)
+
+    async def lookup():
+        clock.now += 13
+        return {"status": "ok"}
+
+    asyncio.run(live.wrap("jcc_coach", lookup)())
+    assert live.player_recently_spoke(clock.now + 1)
+    assert not live.player_recently_spoke(clock.now + REPLY_GRACE_SECONDS)
+    assert live.view(clock.now)["last_tool_call_seconds_ago"] == 13
 
 
 def test_voice_tool_cancel_is_visible_in_recent_turns():
