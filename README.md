@@ -12,7 +12,21 @@ In the companion panel, set **Chat mode** to **Auto** to follow the Golden Spatu
 
 Lanlan 实时语音回合恢复和离线思考请求的 17 张图片上限需要猫娘计划宿主集成相应补丁。实时云端的跨轮历史由服务端管理。
 
+## 让 Yui 讲讲
+
+点首页推荐或阵容、装备、对位、强化结果旁的「让 YUI 讲讲」，角色会话会收到这条建议和理由。打开猫娘计划的实时语音后，可以直接问「这把弓和大棒怎么合」「对面谁是主力」「这三个海克斯怎么选」。再问「那给谁呢」「换一个呢」「为什么呀」或「再说一次」，会沿用最近一次有效建议。普通追问最多保留 90 秒，换局、换人设或局面更新时提前失效。
+
+「自动讲解」默认关闭。开启陪伴后打开它，主动查询本局阵容、装备、对位或强化时会简短讲一次。连续查询会合并，后台刷新保持安静。想让 Yui 根据画面主动提醒，确认「边看边聊」，在陪伴页的自动事件播报里打开「战术提醒」。每次确认棋盘后最多选一条建议，优先考虑稳血、能立即升星的商店牌、可合装备和有来牌依据的转阵容机会。人设会调整可行选项的优先顺序。
+
+侦察时由你切到对手棋盘。画面能确认归属和弈子时，Yui 会估计对方主力、伤害类型和可用的反制装备。对位页可切换侦察结果和手动名单。侦察随截图、回合或对局变化失效，最多保留 55 秒。商店升星提醒最多保留 20 秒。
+
+面板向本机猫娘计划读取所选角色的语音连接状态。只有宿主提供相应信号，才会显示收音或播放中。支持会话事件的宿主还可单独授权 `plugin_sdk.main_agent.conversations:read`，让面板显示输入、回复和播放进度。该权限允许接收含正文的会话事件，插件只提取状态和临时编号。面板停止刷新约 20 秒后解除订阅。讲解已提交表示猫娘计划已接收请求，实际出声取决于当前语音会话。
+
+**English.** Choose **Ask YUI to explain** next to a result, then ask who should take the item, why, or what else could work. **Automatic explanations** are off by default. **Watch and chat** can suggest one move per confirmed board and analyze enemies you scout. The panel checks the local voice connection. Optional conversation access enables reply and playback indicators on supported hosts. Events can include message text. The plugin retains only short-lived status and identifiers for these indicators.
+
 ## 近期更新
+
+- 0.9.75 增加战术讲解、短追问、按人设排序的主动提醒、侦察分析和语音状态。面板与聊天共用同一套配装和对位规则。
 
 - 0.9.74 装备建议在聊天里用“羊刀”“青龙刀”等当前版本已核对的俗称，装备图鉴和结构化结果保留正式名称。第一次查询刚加载图鉴时也会应用对应赛季的叫法。陪伴页会用中英文显示需要补充信息、这回合没有常规强化等查询结果。
 - 0.9.73 修复桌宠主体移开棋盘后，单独覆盖棋盘的触摸层仍会拦住鼠标的问题。插件分别检查各层的位置，切出游戏时恢复原有窗口样式。

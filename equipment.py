@@ -247,6 +247,8 @@ def analyze(season: Season, data: dict[str, dict], facts: dict, request: dict) -
         for _, choice in ranked:
             best_per_item.setdefault(choice["item"], choice)
         others = [choice for _, choice in ranked if choice is not best_per_item[choice["item"]]]
+        for score, choice in ranked:
+            choice["recommended"] = choice["wearable"] and score >= 3
         info["comparisons"] = [*best_per_item.values(), *others][:6]
     actions = []
     if inventory or components:

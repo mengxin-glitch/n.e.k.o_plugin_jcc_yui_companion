@@ -22,6 +22,7 @@ from .season_rules import chat_names_for, spoken_advice
 from .synergies import TABLES as SYNERGY_TABLES
 from .synergies import analyze as analyze_synergies
 from .synergies import member_emblems
+from .tactical_dialogue import analysis_decision
 
 if TYPE_CHECKING:
     from .companion import CompanionSession
@@ -31,6 +32,13 @@ class ReferenceQueries:
     def __init__(self, session: CompanionSession):
         self.session = session
         self.catalogue = OfficialKnowledge()
+
+    def current_tables(self, result: dict) -> bool:
+        for key, revision in result.get("table_revisions", {}).items():
+            table = self.catalogue.resource_status(key)
+            if table.get("revision") != revision or table.get("status") != "current":
+                return False
+        return True
 
     async def warm(self) -> None:
         """Fetch the tables live questions use most, so the first answer does not wait on the site."""
@@ -236,6 +244,7 @@ class ReferenceQueries:
         if not request["topic"]:
             return {"status": "invalid_topic", "message": "请指定要看的资料库或建议类型。"}
         facts: dict = {}
+        scout = None
         uses_match = use_match is not False and request["topic"] in MATCH_FACT_TOPICS
         if uses_match:
             with self.session.lock:
@@ -243,21 +252,36 @@ class ReferenceQueries:
                     return {"status": "match_confirmation", "message": "请先确认已经开了新一局，还是继续刚才那局。"}
                 generation = self.session.match_generation
                 facts, _ = self.session.match.view(time.monotonic())
+                if topic == "matchup" and opponent is None:
+                    scout = self.session.current_scout(time.monotonic())
+                    if scout:
+                        request["opponent"] = scout.screen["opponent_units"]
         result = await self.advice(facts, request, include_revisions=True)
         if uses_match:
             with self.session.lock:
                 current, _ = self.session.match.view(time.monotonic())
                 keys = topic_facts(request)
                 if (self.session.match_needs_confirmation or generation != self.session.match_generation
+                        or (scout and (scout is not self.session.current_scout(time.monotonic())
+                                       or request["opponent"] != scout.screen["opponent_units"]))
                         or advice_facts(current, keys) != advice_facts(facts, keys)):
                     return {"status": "expired", "message": "这局的信息已经更新，请按最新局面再查一次。"}
-        revisions = result.pop("table_revisions", {})
+        revisions = result.get("table_revisions", {})
+        result = {key: value for key, value in result.items() if key != "table_revisions"}
         if any(self.catalogue.resource_status(key).get("revision") != value for key, value in revisions.items()):
             return {"status": "expired", "message": "图鉴刚刚更新，请按最新资料再查一次。"}
         guide = ADVISOR_GUIDE
+        if scout:
+            result["opponent_source"] = "screen"
         if self.session.persona_id != DEFAULT_PERSONA:
             guide = self.session.reply_guide() + guide
         chat_names = chat_names_for(self.catalogue.cached_season())
+        if uses_match and (decision := analysis_decision(topic, result)):
+            with self.session.lock:
+                self.session.remember_decision(
+                    decision.spoken(chat_names), time.monotonic(), scout_token=scout.token if scout else "",
+                    current=lambda: self.current_tables({"table_revisions": revisions}),
+                )
         return {**spoken_advice(result, chat_names), "chat_names": chat_names, "answer_guide": guide}
 
     async def advice(self, facts: dict, request: dict, *, include_revisions: bool = False) -> dict:

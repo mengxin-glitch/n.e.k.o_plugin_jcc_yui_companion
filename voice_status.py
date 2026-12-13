@@ -1,0 +1,188 @@
+"""Read the current role's voice connection and optional, short-lived host signals."""
+
+from __future__ import annotations
+
+import asyncio
+import http.client
+import json
+import time
+from collections import deque
+from urllib.parse import quote
+
+CONVERSATION_PERMISSION = "plugin_sdk.main_agent.conversations:read"
+EVENTS = ("input.submitted", "reply.started", "reply.closed", "playback.started", "playback.stopped")
+
+
+def read_connection(role: str) -> dict:
+    if not role or len(role) > 100 or role in (".", "..") or any(char in role for char in "/\\"):
+        return {}
+    try:
+        from config import MAIN_SERVER_PORT
+    except ImportError:
+        # Older desktop distributions ship the default main-server port.
+        MAIN_SERVER_PORT = 48911
+    if type(MAIN_SERVER_PORT) is not int or not 1 <= MAIN_SERVER_PORT <= 65535:
+        return {}
+    client = http.client.HTTPConnection("127.0.0.1", MAIN_SERVER_PORT, timeout=0.65)
+    try:
+        client.request("GET", f"/api/characters/catgirl/{quote(role, safe='')}/voice_mode_status")
+        response = client.getresponse()
+        if response.status != 200:
+            return {}
+        data = json.loads(response.read(4097))
+        return data if isinstance(data, dict) else {}
+    except (http.client.HTTPException, OSError, ValueError):
+        return {}
+    finally:
+        client.close()
+
+
+def connection_state(data: dict) -> str:
+    if data.get("is_current") is False:
+        return "other_role"
+    if data.get("is_current") is not True:
+        return "unknown"
+    if data.get("is_voice_starting") is True:
+        return "connecting"
+    if data.get("is_voice_mode") is True and data.get("is_active") is True:
+        return "connected"
+    if data.get("is_voice_mode") is False:
+        return "off"
+    return "unknown"
+
+
+class VoiceStatus:
+    def __init__(self, host):
+        self.host = host
+        self._watcher = None
+        self._role = ""
+        self._lock = asyncio.Lock()
+        self._connection = "unknown"
+        self._listening = False
+        self._next_read = 0.0
+        self._retry_watch = 0.0
+        self._last_panel = float("-inf")
+        self._closed = False
+        self.clear()
+
+    def clear(self):
+        self._reply = ""
+        self._input = ""
+        self._played: deque[tuple[str, str]] = deque(maxlen=12)
+        self._presentation = ""
+        self._activity = "idle"
+        self._until = 0.0
+
+    def _granted(self) -> bool:
+        try:
+            return self.host.ctx.permissions.get(CONVERSATION_PERMISSION).status == "granted"
+        except (AttributeError, ValueError, RuntimeError):
+            return False
+
+    def submitted(self, now: float):
+        if self._activity not in ("responding", "playing") or self._until <= now:
+            self._activity, self._until = "waiting", now + 20
+
+    def receive(self, kind: str, event, now: float):
+        if self._closed or not self._granted() or now - self._last_panel > 20:
+            return
+        if kind == "input.submitted":
+            submission = event.submission
+            if submission.character != self._role:
+                return
+            self._input = submission.id
+            self._reply = ""
+            self._presentation = ""
+            self._activity = "heard" if submission.input_source in ("audio", "voice", "speech", "microphone") else "waiting"
+            self._until = now + 12
+        elif kind.startswith("reply."):
+            reply = event.reply
+            if reply.character != self._role:
+                return
+            if kind == "reply.started":
+                if self._input and reply.input_id and reply.input_id != self._input and now < self._until:
+                    return
+                self._reply = reply.id
+                self._presentation = ""
+                self._activity, self._until = "responding", now + 35
+            elif reply.id == self._reply and self._activity == "responding":
+                self._activity = "awaiting_audio" if reply.audio_expected is True else "idle"
+                self._until = now + 12
+        elif self._reply and event.reply_id == self._reply:
+            presentation = event.presentation_id or event.turn_id or ""
+            identity = (self._reply, presentation)
+            if kind == "playback.started" and identity not in self._played and now < self._until:
+                self._presentation = presentation
+                self._activity, self._until = "playing", now + 60
+            elif kind == "playback.stopped":
+                self._played.append(identity)
+                if self._presentation == presentation or self._activity == "awaiting_audio":
+                    self._activity, self._until = "idle", now
+
+    async def _stop(self):
+        watcher, self._watcher = self._watcher, None
+        self.clear()
+        if watcher is not None:
+            try:
+                async with asyncio.timeout(2):
+                    await watcher.stop()
+            except Exception as error:
+                self.host.logger.debug(f"语音状态订阅已关闭（{type(error).__name__}）")
+
+    async def close(self):
+        self._closed = True
+        async with self._lock:
+            await self._stop()
+
+    async def expire(self):
+        if self._watcher and (time.monotonic() - self._last_panel > 20 or not self._granted()):
+            async with self._lock:
+                if time.monotonic() - self._last_panel > 20 or not self._granted():
+                    await self._stop()
+
+    async def refresh(self, role: str):
+        async with self._lock:
+            if self._closed:
+                return
+            now = self._last_panel = time.monotonic()
+            if self._role != role:
+                await self._stop()
+                self._role = role
+                self._next_read = self._retry_watch = 0
+            if now >= self._next_read:
+                self._next_read = now + 1.5
+                try:
+                    async with asyncio.timeout(1):
+                        data = await asyncio.to_thread(read_connection, role)
+                except (TimeoutError, OSError, ValueError, ImportError):
+                    data = {}
+                self._connection = connection_state(data)
+                self._listening = self._connection == "connected" and data.get("is_listening") is True
+            if not self._granted() or self._connection == "other_role":
+                if self._watcher:
+                    await self._stop()
+                return
+            if self._watcher or now < self._retry_watch:
+                return
+            self._retry_watch = now + 60
+            try:
+                watcher = self.host.bus.conversations_v2.watch(character=role, view_limit=1)
+                self._watcher = watcher
+                for kind in EVENTS:
+                    def callback(event, kind=kind):
+                        if self._watcher is watcher:
+                            self.receive(kind, event, time.monotonic())
+                    watcher.subscribe(on=kind)(callback)
+                async with asyncio.timeout(1.5):
+                    await watcher.start()
+            except Exception as error:
+                self.host.logger.debug(f"宿主语音回执暂不可用（{type(error).__name__}）")
+                await self._stop()
+
+    def view(self, live: dict, now: float) -> dict:
+        activity = self._activity if now < self._until else "idle"
+        if live.get("in_progress") or live.get("background_queries"):
+            activity = "analyzing"
+        elif activity == "idle" and self._listening:
+            activity = "listening"
+        return {"connection": self._connection, "activity": activity, "receipts": self._watcher is not None}

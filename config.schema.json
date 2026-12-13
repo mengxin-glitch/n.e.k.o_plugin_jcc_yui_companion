@@ -24,6 +24,12 @@
           "description": "游戏切到前台后，可以在角色聊天或陪伴面板回应邀请。在陪伴面板切换会立即生效，在这里修改后重新启动插件。",
           "default": true
         },
+        "auto_explain": {
+          "type": "boolean",
+          "title": "自动讲解战术分析",
+          "description": "开启后，陪伴中主动查询本局阵容、配装、对位或强化时，会把有效的新建议交给角色简短讲解。",
+          "default": false
+        },
         "game_chat_mode": {
           "type": "string",
           "title": "聊天模式",
@@ -94,7 +100,7 @@
               "title": "静音的事件",
               "items": {
                 "type": "string",
-                "enum": ["match_win", "match_loss", "health_drop", "star_up", "level_up", "augment_picked", "item_changed", "round_changed", "health_recovered"]
+                "enum": ["match_win", "match_loss", "health_drop", "star_up", "level_up", "augment_picked", "item_changed", "round_changed", "health_recovered", "tactical_tip"]
               },
               "uniqueItems": true,
               "default": []

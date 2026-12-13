@@ -8,10 +8,10 @@
     }
   },
   "sources": {
-    "ui/panel.tsx": "d91eb0d32d047494167b7d33807f4dda2fce874f9174e475299f994751da5c76",
-    "ui/tactics.tsx": "7d581dd4615aaefee0d91bb1697957b4bab44a1a73077a7935ec13e6418a1870",
-    "ui/desktop.tsx": "400f02fb11b357962d9631d1fb94c53518adeb58448c3a9e222177da74fcd6da",
-    "i18n/en.json": "bdbaa293680b86e971e15d1a8025b829afb9e02092f130ef08a516142ad79f90",
-    "i18n/zh-CN.json": "62f360af7c4454bad7168b7d14e635331e471d86007d8acfe59bafac90b72521"
+    "ui/panel.tsx": "c181d38149d86038e511a89b9ec4b00db4f8d33a1fc1ba03f002eb8bced5a661",
+    "ui/tactics.tsx": "d5af00c3cc210aded8fd8de600f96e55c196ada3459f1672e7d53d442a2bb293",
+    "ui/desktop.tsx": "e69df0a673e7f4ac1f19b6caefe5b9bc51d344a0a88556dd88f781d30048d65b",
+    "i18n/en.json": "5647f9b2a275d93f81f6da7e7e5231088da1d38ed49ade05cd1d4057128c842f",
+    "i18n/zh-CN.json": "699b0cd45b058d7b0839ebdf07b43bd2f31c681c13918b63e706f50ed60dae3f"
   }
 }

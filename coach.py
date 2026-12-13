@@ -8,6 +8,7 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
 from . import live_dialogue
+from .advisor import advice_facts, topic_facts
 from .augment_pool import conflicting_tier, previous_offer_round, reports_from_observations
 from .augment_pool import report as augment_pool_report
 from .augments import clean_options, clean_rarity, resolve_option, selection_rules
@@ -39,6 +40,8 @@ from .screen_context import (
 )
 from .season_rules import chat_names_for, rules_for, spoken_advice
 from .shop import completing_offers, price_offers
+from .tactical_cues import tactical_decision
+from .tactical_dialogue import analysis_decision, lineup_decision
 from .turn_advice import confirm_number, turn_advice
 
 if TYPE_CHECKING:
@@ -137,6 +140,9 @@ class MatchCoach:
                             "rules": {"priority": "clarify", "question": "这张图的归属有冲突，可以再看一眼当前棋盘吗？"},
                         }
                     screen = extend_screen_context(observation.screen, screen, name_key=name_key)
+                    if screen != observation.screen:
+                        observation.matchup = None
+                        observation.matchup_basis = None
                     observation.screen = screen
                     snapshot = {}
                 response = self._screen_reply(observation, screen, focus, remembered, observations, now, reply_guide)
@@ -185,6 +191,8 @@ class MatchCoach:
                 return {"status": "expired", "message": "已有更新的对局信息。请按最近一轮继续聊。"}
             elif snapshot and not example:
                 session.match_revision += 1
+            if not example and snapshot:
+                session.retire_tips()
             if resolving_round:
                 session.clear_match_confirmation()
             if source != "screen" and snapshot.get("star_updates") and purchase_status not in ("already_recorded", "recount"):
@@ -212,6 +220,11 @@ class MatchCoach:
                 observation.match_round = match.current_round
             conflicts = match.number_conflicts()
             revision = session.match_revision
+            automatic = bool(
+                screen and first_screen_read and not observation.requested and session.mode == "watching"
+                and screen["view"] == "own_board" and focus == "auto"
+                and not conflicts and not session.match_outcome and snapshot
+            )
             if focus == "equipment":
                 equipment_request, clarification = match.equipment_request(equipment_request, now)
 
@@ -233,7 +246,14 @@ class MatchCoach:
             result["answer_guide"] += SCREEN_ANSWER_GUIDE
             if observation.requested:
                 self.logger.info("金铲铲看图已核对画面视角")
-            if screen["view"] == "own_combat" and focus == "position":
+            if screen["view"] == "opponent_board" or (
+                screen["view"] == "own_combat" and (focus == "position" or screen.get("opponent_units"))
+            ):
+                if screen.get("opponent_units"):
+                    return await self._scout(result, observation, deadline)
+                if screen["view"] == "opponent_board":
+                    result["rules"] = {"priority": "scouting", "question": "对面哪几张牌和装备能看清？"}
+                    return result
                 result["rules"] = {"priority": "position", "next": "按已确认的敌我归属回应这张图。"}
                 return result
         if purchase_status:
@@ -273,6 +293,10 @@ class MatchCoach:
                     if remember_topic and (facts.get("health") != 0 or "health" in conflicts):
                         match.name_key = name_key_for(self.references.catalogue.cached_season())
                         match.remember_equipment(equipment_request, result["official_equipment"], now)
+                        decision = analysis_decision("equipment", result["official_equipment"], result["rules"])
+                        if decision:
+                            names = chat_names_for(self.references.catalogue.cached_season())
+                            session.remember_decision(decision.spoken(names), time.monotonic())
                     match.review.advice(facts, result["rules"], persona_name=persona.label)
             result["chat_names"] = chat_names_for(self.references.catalogue.cached_season())
             result["rules"] = spoken_advice(result["rules"], result["chat_names"])
@@ -312,8 +336,13 @@ class MatchCoach:
         if wants_augments:
             result["answer_guide"] = reply_guide + AUGMENT_GUIDE + (SCREEN_ANSWER_GUIDE if screen else "")
         wants_chase = focus == "chase" or (focus == "auto" and "chase" in snapshot)
+        changed_board = automatic and any(
+            key in snapshot and previous.get(key) != facts.get(key)
+            for key in ("board", "bench", "components", "items", "targets")
+        )
         result["rules"] = await self._turn_rules(
-            result, focus, conflicts, persona, name_key, deadline, wants_augments=wants_augments, wants_chase=wants_chase,
+            result, focus, conflicts, persona, name_key, deadline,
+            wants_augments=wants_augments, wants_chase=wants_chase, proactive=changed_board,
         )
         if conflicts:
             result["number_conflicts"] = {
@@ -323,8 +352,86 @@ class MatchCoach:
             with session.lock:
                 if revision != session.match_revision:
                     return {"status": "expired", "message": "这轮信息已经更新，请结合最新情况重新判断。"}
+                if automatic:
+                    checked = time.monotonic()
+                    if (session.mode != "watching" or checked >= session.watch_until
+                            or session.screen_observation is not observation or observation.screen != screen
+                            or not is_current_observation(observation, observation_id, checked)
+                            or session.match_needs_confirmation or session.match_outcome):
+                        return {"status": "expired", "message": "当前观察已结束。"}
+                    result["chat_names"] = chat_names_for(self.references.catalogue.cached_season())
+                    selected = tactical_decision(facts, previous, result, persona)
+                    if selected and persona is PERSONAS[session.persona_id]:
+                        decision, pressure = selected
+                        if cue := session.offer_tip(decision, observation, checked, pressure=pressure):
+                            result["events"].append(cue)
+                            result["event_response"] = AUTOMATIC_EVENT_RESPONSE
+                    result.pop("automatic_equipment", None)
                 confirmed = {key: value for key, value in facts.items() if key not in conflicts}
                 match.review.advice(confirmed, result["rules"], persona_name=persona.label)
+                if (source == "player" or observation.requested) and not conflicts:
+                    lineups = result.get("official_lineups", {})
+                    if wants_augments and result["rules"].get("option"):
+                        decision = analysis_decision("augments", result.get("official_augments", {}), result["rules"])
+                        session.remember_decision(decision, time.monotonic())
+                    elif (lineups.get("options") and not lineups.get("stale")
+                          and result["rules"].get("priority") == "match_board"):
+                        options = lineups["options"]
+                        decision = lineup_decision(options[0], options)
+                        if decision:
+                            session.remember_decision(decision.spoken(result["chat_names"]), time.monotonic())
+        return result
+
+    async def _scout(self, result: dict, observation: ScreenObservation, deadline: float) -> dict:
+        """Analyze confirmed enemies outside the session lock and publish only for this exact view."""
+        session = self.session
+        screen = result["screen"]
+        request = {"topic": "matchup", "opponent": screen["opponent_units"]}
+        keys = topic_facts(request)
+        basis = advice_facts(result["facts"], keys)
+        expired = {"status": "expired", "message": "棋盘或回合已经变化，请再看一眼当前对手。"}
+        with session.lock:
+            if session.current_scout(time.monotonic()) is not observation or screen != observation.screen:
+                return expired
+            cached = observation.matchup if observation.matchup_basis == basis else None
+        if cached and self.references.current_tables(cached):
+            report = cached
+        else:
+            try:
+                report = await _lookup(deadline, self.references.advice, result["facts"], request, include_revisions=True)
+            except Exception as error:
+                self.logger.warning(f"金铲铲对位查询失败（{type(error).__name__}）")
+                report = None
+        with session.lock:
+            now = time.monotonic()
+            if (session.current_scout(now) is not observation or screen != observation.screen
+                    or advice_facts(session.match.view(now)[0], keys) != basis):
+                return expired
+            if isinstance(report, dict) and report.get("status") == "ok" and not report.get("stale"):
+                if not self.references.current_tables(report):
+                    return expired
+                observation.matchup = report
+                observation.matchup_basis = basis
+                result["matchup"] = {key: value for key, value in report.items() if key != "table_revisions"}
+                result["chat_names"] = chat_names_for(self.references.catalogue.cached_season())
+                advice = report.get("next") or report.get("threat_summary") or "先看对面已经确认的带装弈子。"
+                result["rules"] = spoken_advice({"priority": "scouting", "next": advice}, result["chat_names"])
+                decision = analysis_decision("matchup", report)
+                if decision and observation.requested:
+                    session.remember_decision(
+                        decision.spoken(result["chat_names"]), now, scout_token=observation.token,
+                        current=lambda: observation.matchup is report and self.references.current_tables(report),
+                    )
+                elif decision and not observation.requested and (report.get("next") or report.get("likely_carry")):
+                    result["event_response"] = AUTOMATIC_EVENT_RESPONSE
+                    if report is not cached:
+                        session.retire_tips()
+                        cue = session.offer_tip(decision.spoken(result["chat_names"]), observation, now)
+                        if cue:
+                            result["events"].append(cue)
+            else:
+                question = report.get("question") if isinstance(report, dict) else None
+                result["rules"] = {"priority": "scouting", "question": question or "暂时没核实到对位资料，对面谁带了主力装备？"}
         return result
 
     def _screen_reply(self, observation: ScreenObservation, screen: dict, focus: str, remembered: dict,
@@ -355,11 +462,7 @@ class MatchCoach:
             observation.match_round = match.current_round
             if observation.requested:
                 self.logger.info("金铲铲看图已核对为对手棋盘")
-            return {
-                "status": "ok", "screen": screen, "facts": remembered, "observations": observations,
-                "answer_guide": reply_guide + SCREEN_ANSWER_GUIDE,
-                "rules": {"priority": "scouting", "next": "这是对手棋盘。按画面里确认的对手棋子回答。"},
-            }
+            return None
         return None
 
     @staticmethod
@@ -410,7 +513,7 @@ class MatchCoach:
         return result
 
     async def _turn_rules(self, result: dict, focus: str, conflicts: dict, persona, name_key, deadline: float,
-                          *, wants_augments: bool, wants_chase: bool) -> dict:
+                          *, wants_augments: bool, wants_chase: bool, proactive: bool = False) -> dict:
         facts = result["facts"]
         chase = facts.get("chase", {})
         eligible_offers = completing_offers(facts, name_key=name_key) if focus in ("auto", "tempo", "chase") else []
@@ -427,6 +530,14 @@ class MatchCoach:
             focus == "auto" and (facts.get("trait_targets") or facts.get("bench"))
         ) or ((focus == "tempo" or wants_chase) and facts.get("bench"))
         lookups = {}
+        if proactive and facts.get("board"):
+            if len(facts.get("components", [])) >= 2 or facts.get("components") and any(
+                member.get("equipment") for member in facts["board"]
+            ):
+                lookups["automatic_equipment"] = _lookup(deadline, self.references.equipment_reference, facts, {})
+            if len(facts["board"]) >= 2 and (facts.get("items") or facts.get("components")
+                                            or any(member.get("equipment") for member in facts["board"])):
+                wants_lineup = True
         if wants_augments:
             lookups["official_augments"] = _lookup(deadline, self.references.augment_reference, facts)
         else:
@@ -452,7 +563,7 @@ class MatchCoach:
                     continue
                 message = "部分图鉴资料暂时查不到，先按已确认的信息判断。" if failed else LOOKUP_TIMEOUT
                 result["message"] = message
-                if key == "shop_prices":
+                if key in ("shop_prices", "automatic_equipment"):
                     continue
                 result[key] = {"status": "unavailable", "message": message}
                 if key == "official_augments":

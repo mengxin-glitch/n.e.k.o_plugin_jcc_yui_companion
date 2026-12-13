@@ -2,6 +2,7 @@
 role_name = "YUI"
 persona = "original"
 invite_on_launch = true
+auto_explain = false
 game_chat_mode = "auto"
 game_chat_game = ""
 game_chat_executables = []

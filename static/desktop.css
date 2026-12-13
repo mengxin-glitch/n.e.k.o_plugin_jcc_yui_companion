@@ -206,3 +206,17 @@ button:focus-visible, a:focus-visible { outline: 2px solid #eac47b; outline-offs
 @media (prefers-reduced-motion: reduce) {
   .jcc-workspace *, .jcc-loader { animation: none !important; transition: none !important; }
 }
+.jcc-toolbar-voice, .jcc-voice-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.jcc-toolbar-voice { color: #bac5da; }
+.jcc-toolbar-voice[data-connection="connected"] span { color: #77ddbb; }
+.jcc-toolbar-voice strong { color: #ffd38c; }
+.jcc-explain-receipt { font-size: 13px; line-height: 1.5; }
+.jcc-explain-controls { min-height: 34px; }

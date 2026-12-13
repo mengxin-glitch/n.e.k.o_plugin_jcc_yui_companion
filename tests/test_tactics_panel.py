@@ -49,13 +49,21 @@ def test_home_previews_have_independent_search_state_and_follow_table_revisions(
         assert catalogue.lookup.await_count == 1
         state = panel.state()
         assert state["preview_lineups"] == [LINEUP] and state["lineups"]["query"] == "别的阵容"
+        token = state["explain_tokens"]["preview.7"]
+        assert panel.explain("preview.7", token)["status"] == "submitted"
+        assert "金克丝" in session.follow_up("recipient", time.monotonic())["next"]
         revisions["equipurl"] += 1
         assert not panel.state()["preview_lineups"]
+        assert panel.explain("preview.7", token)["status"] == "updated"
+        assert session.follow_up("recipient", time.monotonic())["status"] == "clarify"
         assert panel.pick_lineup("7")["status"] == "not_found"
         await panel.refresh_previews()
         assert catalogue.lookup.await_count == 2
         assert panel.pick_lineup("7")["status"] == "ok"
         assert panel.state()["target_lineup"]["lineup"] == LINEUP
+        assert "lineup.7" in panel.state()["explain_tokens"]
+        revisions["lineup"] += 1
+        assert "lineup.7" not in panel.state()["explain_tokens"]
         catalogue.season_status.return_value = {"version": "20.1"}
         assert panel.state()["target_lineup"] is None
         assert panel.state()["lineups"]["status"] == "updated"

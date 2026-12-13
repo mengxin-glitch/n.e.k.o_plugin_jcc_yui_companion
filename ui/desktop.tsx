@@ -100,6 +100,7 @@ export default function Desktop({ client }: { client: DesktopClient }) {
     : companion.state?.game_detected ? "panel.launcherDetected" : "panel.gameNotDetected"
   // The companion panel does not poll inside this window, so refresh faster while a prompt waits for the player.
   const pending = companion.state
+  const voice = pending?.voice
   const persona = pending?.personas?.find(item => item.id === pending.persona)
   const catalogue = pending?.catalogue
   const activePrompt = pending?.match_needs_confirmation || (mode === "idle" && pending?.launch_invitation)
@@ -108,6 +109,7 @@ export default function Desktop({ client }: { client: DesktopClient }) {
     : pending?.look_feedback
   const needsFastRefresh = Boolean(
     pending?.look_pending || pending?.look_status === "sent" || pending?.launch_invitation
+    || voice?.connection === "connected" || voice?.connection === "connecting" || (voice && voice.activity !== "idle")
     || pending?.match_needs_confirmation || pending?.waiting_for_board || pending?.event_narration?.pending_count,
   )
 
@@ -181,6 +183,12 @@ export default function Desktop({ client }: { client: DesktopClient }) {
         <header className="jcc-toolbar">
           <div>
             <h1>{label(section)}</h1>
+            {connected && voice && (
+              <div className="jcc-toolbar-voice" role="status" data-connection={voice.connection}>
+                <span>{t(`panel.voiceConnection.${voice.connection}`)}</span>
+                {voice.activity !== "idle" && <strong>{t(`panel.voiceActivity.${voice.activity}`)}</strong>}
+              </div>
+            )}
             {connected && catalogue && (
               <span className="jcc-toolbar-season">
                 {catalogue.season} · {catalogue.version}

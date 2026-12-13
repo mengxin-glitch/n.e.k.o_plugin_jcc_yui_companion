@@ -1,4 +1,4 @@
-import { ActionButton, Alert, Button, Card, FileDownload, Heading, Inline, Page, RefreshButton, Stack, StatusBadge, Text, useEffect, useState } from "@neko/plugin-ui"
+import { ActionButton, Alert, Button, Card, FileDownload, Heading, Inline, Page, RefreshButton, Stack, StatusBadge, Switch, Text, useEffect, useState } from "@neko/plugin-ui"
 import type { PluginSurfaceProps } from "@neko/plugin-ui"
 
 const metrics = ["round", "health", "gold", "level"] as const
@@ -53,6 +53,9 @@ type LineupResult = {
 }
 type TacticsState = {
   role?: string
+  auto_explain?: boolean
+  explain_tokens?: Record<string, string>
+  explanation?: { token: string; status: "sending" | "submitted" | "failed" } | null
   facts?: Partial<Record<Metric | "win_streak" | "loss_streak", string | number>>
   match_needs_confirmation?: boolean
   has_lineup_facts?: boolean
@@ -116,6 +119,8 @@ type VideoResult = {
   videos?: Video[]
 }
 type AdvisorResult = {
+  threat_summary?: string
+  opponent_source?: string
   status?: string
   message?: string
   question?: string
@@ -287,6 +292,35 @@ type EquipmentResult = {
 }
 type EquipmentAction = PluginSurfaceProps<TacticsState>["actions"][number]
 
+type ExplainProps = {
+  action?: EquipmentAction
+  state?: TacticsState
+  t: Translate
+  onResult: () => void
+  onError: (problem: Error) => void
+}
+
+function Explain({ details, topic }: { details: ExplainProps; topic: string }) {
+  const { action, state, t, onResult, onError } = details
+  const token = state?.explain_tokens?.[topic]
+  if (!action || !token) return null
+  const receipt = state?.explanation?.token === token ? state.explanation : null
+  const role = state?.role ?? "Yui"
+  return (
+    <Inline gap={8} wrap align="center">
+      <ActionButton action={action} values={{ key: topic, token }} onResult={onResult} onError={onError}>
+        {t("tactics.explain", { role })}
+      </ActionButton>
+      {receipt && (
+        <span role="status" className="jcc-explain-receipt">
+          {t(receipt.status === "failed" ? "tactics.responseNotSubmitted"
+            : receipt.status === "sending" ? "tactics.responsePending" : "tactics.responseSubmitted", { role })}
+        </span>
+      )}
+    </Inline>
+  )
+}
+
 function assignmentLabel(choice: EquipmentChoice, t: Translate) {
   return t("tactics.equipmentAssignment", {
     item: choice.item,
@@ -294,7 +328,8 @@ function assignmentLabel(choice: EquipmentChoice, t: Translate) {
   })
 }
 
-function EquipmentCard({ action, result, t, onResult, onError }: {
+function EquipmentCard({ action, result, t, onResult, onError, explain }: {
+  explain: ExplainProps
   action: EquipmentAction
   result?: EquipmentResult
   t: Translate
@@ -337,6 +372,7 @@ function EquipmentCard({ action, result, t, onResult, onError }: {
         {result?.stale && <Alert tone="warning" message={t("tactics.equipmentCache")} />}
         {result?.version && <Text>{t("tactics.equipmentVersion", { version: result.version })}</Text>}
         {result?.advice && <Text>{result.advice}</Text>}
+        <Explain details={explain} topic="equipment" />
         {result?.reason && !choices.length && <Text>{result.reason}</Text>}
         {result?.question && <Text>{result.question}</Text>}
         {!!result?.unmatched_items?.length && (
@@ -887,12 +923,14 @@ function BoardGrid({ units, t }: { units: BoardUnit[]; t: Translate }) {
 }
 
 type LineupActions = {
+  explain: ExplainProps
   pick?: EquipmentAction
   ask?: EquipmentAction
   videos?: EquipmentAction
 }
 
-function SeasonPicks({ entries, pick, t, onResult, onError }: {
+function SeasonPicks({ entries, pick, t, onResult, onError, explain }: {
+  explain: ExplainProps
   entries: Lineup[]
   pick: EquipmentAction
   t: Translate
@@ -947,6 +985,7 @@ function SeasonPicks({ entries, pick, t, onResult, onError }: {
               <ActionButton action={pick} values={{ lineup_id: lineup.lineup_id }} tone="default" onResult={onResult} onError={onError}>
                 {t("tactics.pickLineup")}
               </ActionButton>
+              <Explain details={explain} topic={`preview.${lineup.lineup_id}`} />
             </article>
           )
         })}
@@ -1028,7 +1067,8 @@ function LineupCard({ lineup, t, actions, targeted, onResult, onError, onVideos 
               {t("tactics.pickLineup")}
             </ActionButton>
           )}
-          {actions.ask && (
+          <Explain details={actions.explain} topic={`lineup.${lineup.lineup_id}`} />
+          {actions.ask && !actions.explain.action && (
             <ActionButton action={actions.ask} values={{ lineup_id: lineup.lineup_id }} onResult={onResult} onError={onError}>
               {t("tactics.askLineupDefault")}
             </ActionButton>
@@ -1079,6 +1119,7 @@ function TargetLineupCard({ target, question, actions, role, t, onResult, onErro
             {progress.missing.length > 0 && <Text>{t("tactics.missingUnits", { units: progress.missing.join(" · ") })}</Text>}
           </>
         ) : <Text>{t("tactics.targetNoBoard")}</Text>}
+        <Explain details={actions.explain} topic={`lineup.${lineup.lineup_id}`} />
         {actions.ask && (
           <Inline gap={8} wrap align="end">
             <label style={{ flex: 1, minWidth: "180px" }}>
@@ -1195,7 +1236,9 @@ function LineupSection({ state, find, actions, role, t, onResult, onError, onVid
   )
 }
 
-function MatchupSection({ result, action, checkingMatch, t, onResult, onError }: {
+function MatchupSection({ result, scout, action, checkingMatch, t, onResult, onError, explain }: {
+  scout?: AdvisorResult
+  explain: ExplainProps
   result?: AdvisorResult
   action?: EquipmentAction
   checkingMatch: boolean
@@ -1204,6 +1247,10 @@ function MatchupSection({ result, action, checkingMatch, t, onResult, onError }:
   onError: (problem: Error) => void
 }) {
   const [opponentText, setOpponentText] = useState("")
+  const [preferScout, setPreferScout] = useState(true)
+  const manual = result
+  const usingScout = Boolean(scout && (preferScout || !manual))
+  result = usingScout ? scout : manual
   const opponent = opponentText
     .split(/[、,，\n]+/)
     .map((name) => name.trim())
@@ -1214,6 +1261,18 @@ function MatchupSection({ result, action, checkingMatch, t, onResult, onError }:
     <Stack gap={12}>
       <Pane icon="⚔️" title={t("tactics.matchup")}>
         <Text>{t("tactics.matchupHint")}</Text>
+        {scout && (
+          <Inline gap={8} wrap>
+            <Button tone={usingScout ? "success" : "default"} onClick={() => { setPreferScout(true) }}>
+              {t("tactics.scouted")}
+            </Button>
+            {manual && (
+              <Button tone={!usingScout ? "success" : "default"} onClick={() => { setPreferScout(false) }}>
+                {t("tactics.manualOpponent")}
+              </Button>
+            )}
+          </Inline>
+        )}
         <label style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
           {t("tactics.matchupInput")}
           <textarea
@@ -1230,7 +1289,7 @@ function MatchupSection({ result, action, checkingMatch, t, onResult, onError }:
               action={action}
               values={{ topic: "matchup", opponent }}
               tone="primary"
-              onResult={onResult}
+              onResult={() => { setPreferScout(false); onResult() }}
               onError={onError}
             >
               {t("tactics.matchupRun")}
@@ -1240,6 +1299,8 @@ function MatchupSection({ result, action, checkingMatch, t, onResult, onError }:
         {checkingMatch && <Alert tone="info" message={t("tactics.confirmMatch")} />}
         {result?.message && <Text>{result.message}</Text>}
         {result?.question && <Text>{result.question}</Text>}
+        {result?.threat_summary && <Text>{result.threat_summary}</Text>}
+        <Explain details={explain} topic={usingScout ? "scout" : "matchup"} />
         {result?.next && <div style={{ borderLeft: "3px solid #7252d8", padding: "8px 10px", background: "rgba(114,82,216,0.06)" }}>{result.next}</div>}
         {result?.version && (
           <Text>{t("tactics.analysisSource", {
@@ -1575,7 +1636,8 @@ function AdvisorResultCard({ topic, result, t }: { topic: AdvisorTopic; result?:
   )
 }
 
-function AdvisorSection({ action, results, checkingMatch, t, onResult, onError }: {
+function AdvisorSection({ action, results, checkingMatch, t, onResult, onError, explain }: {
+  explain: ExplainProps
   action?: EquipmentAction
   results?: Record<string, AdvisorResult>
   checkingMatch: boolean
@@ -1643,6 +1705,7 @@ function AdvisorSection({ action, results, checkingMatch, t, onResult, onError }
         {checkingMatch && <Alert tone="info" message={t("tactics.confirmMatch")} />}
       </Pane>
       <AdvisorResultCard topic={topic} result={result} t={t} />
+      <Explain details={explain} topic={topic} />
     </Stack>
   )
 }
@@ -1727,11 +1790,15 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState> & {
   const askLineup = actions.find(({ id }) => id === "tactics_ask_lineup")
   const findVideos = actions.find(({ id }) => id === "tactics_videos")
   const analyze = actions.find(({ id }) => id === "tactics_analyze")
-  const lineupActions: LineupActions = { pick: pickLineup, ask: askLineup, videos: findVideos }
+  const explainAction = actions.find(({ id }) => id === "tactics_explain")
+  const autoExplain = actions.find(({ id }) => id === "tactics_auto_explain")
+  const [savingExplain, setSavingExplain] = useState(false)
   const enabled = Boolean(findLineups)
   const role = state?.role ?? "YUI"
   const showError = (problem: Error) => setError(problem.message || t("panel.actionFailed"))
   const clearError = () => setError("")
+  const explain = { action: explainAction, state: state ?? undefined, t, onResult: clearError, onError: showError }
+  const lineupActions: LineupActions = { pick: pickLineup, ask: askLineup, videos: findVideos, explain }
   const visibleMetrics = metrics.filter((key) => state?.facts?.[key] != null)
   const reaction = state?.reaction
   const reactionDelivery = state?.reaction_delivery
@@ -1755,6 +1822,20 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState> & {
   }
   const visibleSections = sections.filter((option) => available[option])
   const current = available[section] ? section : visibleSections[0]
+
+  async function toggleExplain(enabled: boolean) {
+    if (!autoExplain || savingExplain) return
+    setSavingExplain(true)
+    try {
+      await props.api.call(autoExplain.id, { enabled })
+      await props.api.refresh()
+      clearError()
+    } catch (problem) {
+      showError(problem instanceof Error ? problem : new Error(String(problem)))
+    } finally {
+      setSavingExplain(false)
+    }
+  }
 
   useEffect(() => {
     let mounted = true
@@ -1826,6 +1907,15 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState> & {
         )}
         {enabled && !props.workspace && <TabBar options={visibleSections} current={current} t={t} onSelect={setSection} />}
         {error && <Alert tone="danger" message={error} />}
+        {autoExplain && current !== "library" && current !== "videos" && (
+          <div className="jcc-explain-controls" style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" }}>
+            <Switch checked={state?.auto_explain === true} disabled={savingExplain}
+              label={t("tactics.autoExplain")} onChange={toggleExplain} />
+            {current === "match" && state?.analysis?.scout && (
+              <Button tone="primary" onClick={() => setSection("matchup")}>{t("tactics.scouted")}</Button>
+            )}
+          </div>
+        )}
         {current === "match" && (
           <>
             {!checkingMatch && !ended && (
@@ -1841,7 +1931,7 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState> & {
               </div>
             )}
             {!hasBoard && !checkingMatch && !ended && pickLineup && state?.preview_lineups?.length ? (
-              <SeasonPicks entries={state.preview_lineups} pick={pickLineup} t={t} onResult={clearError} onError={showError} />
+              <SeasonPicks entries={state.preview_lineups} pick={pickLineup} t={t} onResult={clearError} onError={showError} explain={explain} />
             ) : null}
             {ended && state?.recap?.length ? <MatchRecap rows={state.recap} role={role} t={t} /> : null}
             {!ended && state?.recent_events?.length ? (
@@ -1967,9 +2057,10 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState> & {
           <Stack gap={12}>
             {checkingMatch
               ? <Text>{t("tactics.confirmMatch")}</Text>
-              : <EquipmentCard action={loadEquipment} result={state?.equipment} t={t} onResult={clearError} onError={showError} />
+              : <EquipmentCard action={loadEquipment} result={state?.equipment} t={t} onResult={clearError} onError={showError} explain={explain} />
             }
             <AdvisorSection
+              explain={explain}
               action={analyze}
               results={state?.analysis}
               checkingMatch={checkingMatch}
@@ -1980,7 +2071,8 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState> & {
           </Stack>
         )}
         {current === "matchup" && (
-          <MatchupSection result={state?.analysis?.matchup} action={analyze} checkingMatch={checkingMatch} t={t} onResult={clearError} onError={showError} />
+          <MatchupSection result={state?.analysis?.matchup} scout={state?.analysis?.scout} explain={explain}
+            action={analyze} checkingMatch={checkingMatch} t={t} onResult={clearError} onError={showError} />
         )}
         {current === "videos" && findVideos && (
           <VideoSection

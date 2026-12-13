@@ -17,6 +17,7 @@ from .match_input import TOOL_PARAMETERS as COACH_PARAMETERS
 from .personas import PERSONA_PARAMETER
 from .pool import TOOL_PARAMETERS as POOL_PARAMETERS
 from .reactions import OUTCOME_PARAMETER
+from .tactical_dialogue import FOLLOW_UPS
 from .tool_copy import (
     ADVISOR_TOOL_DESCRIPTION,
     AUGMENT_POOL_TOOL_DESCRIPTION,
@@ -51,7 +52,7 @@ TOOL_PARAMETERS = {
             "type": "string",
             "enum": [
                 "start", "new_match", "resume_match", "look", "watch", "quiet", "review", "finish", "stop", "status",
-                "persona", "game_mode", "restore_mouse", "pass_mouse", "reaction",
+                "persona", "game_mode", "restore_mouse", "pass_mouse", "reaction", "follow_up",
             ],
             "description": COMPANION_ACTION_DESCRIPTION,
         },
@@ -59,6 +60,10 @@ TOOL_PARAMETERS = {
             "type": "string",
             "description": COMPANION_DETAILS_DESCRIPTION,
             "maxLength": 240,
+        },
+        "follow_up": {
+            "type": "string", "enum": list(FOLLOW_UPS),
+            "description": "追问刚才的建议。why 问理由，alternative 换个选择，recipient 给谁，repeat 再讲一遍。",
         },
         "confirm_vision": {
             "type": "boolean",
@@ -108,6 +113,9 @@ def register_tools(
                 facts, _ = session.match.view(time.monotonic())
                 context["generation"] = session.match_generation
                 context["facts"] = advice_facts(facts, topic_facts(request))
+                if request["topic"] == "matchup" and arguments.get("opponent") is None:
+                    scout = session.current_scout(time.monotonic())
+                    context["scout"] = (scout.token, scout.screen["opponent_units"]) if scout else None
             return context
 
     def advisor_cache_version(arguments: dict):

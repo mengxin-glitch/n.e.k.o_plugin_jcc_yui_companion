@@ -12,6 +12,8 @@ const { chromium } = host("playwright");
 const pluginPath = "/plugin/jcc_yui_companion/";
 const pageUrl = `http://127.0.0.1:48916${pluginPath}ui/`;
 const analysis = {
+  scout: { status: "ok", opponent_units: ["对手甲"], threat_summary: "侦察确认甲", next: "留意反甲。" },
+  matchup: { status: "ok", opponent_units: ["对手乙"], threat_summary: "手动确认乙", next: "留意魔抗。" },
   craft: { plan: [{ item: "合成甲", champion: "甲", components_used: ["弓", "棒"] }] },
   loadout: { champions: [{ champion: "适配乙", fit: 7, items: [{ item: "羊刀", fit: 8 }] }] },
   strength: { entries: [{ name: "强度丙", score: 8 }] },
@@ -24,9 +26,11 @@ function context(id, locale, messages) {
   const main = id === "main";
   const actions = main
     ? ["companion_control", "companion_vision", "set_event_narration", "set_game_chat_mode"]
-    : ["tactics_equipment", "tactics_analyze", "tactics_lineups", "tactics_search", "tactics_reaction"];
+    : ["tactics_equipment", "tactics_analyze", "tactics_lineups", "tactics_search", "tactics_reaction",
+      "tactics_explain", "tactics_auto_explain"];
   const state = main ? {
     role: "YUI", mode: "quiet", game_installation: { status: "checking" },
+    voice: { connection: "connected", activity: "analyzing", receipts: false },
     live: {
       in_progress: 0, background_queries: 1, last_tool_call_seconds_ago: 2,
       recent: [
@@ -35,7 +39,12 @@ function context(id, locale, messages) {
         { tool: "jcc_augment_pool", status: "no_offer", seconds: 0.5 },
       ],
     },
-  } : { role: "YUI", facts: {}, analysis };
+  } : {
+    role: "YUI", facts: {}, analysis,
+    lineups: { mode: "browse", status: "ok", entries: [{ lineup_id: "123", name: "射手阵容", units: ["甲"], carries: [] }] },
+    explain_tokens: { "lineup.123": "a".repeat(24), craft: "b".repeat(24), scout: "c".repeat(24),
+      matchup: "d".repeat(24), augments: "e".repeat(24) },
+  };
   return {
     plugin: { id: "jcc_yui_companion" }, state, actions: actions.map(id => ({ id, entry_id: id })),
     entries: [], i18n: { messages: { [locale]: messages } },
@@ -53,9 +62,33 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
       const page = await browser.newPage({ viewport: { width, height: 820 } });
       page.setDefaultTimeout(5000);
       const errors = [];
+      const submitted = [];
+      const states = { main: context("main", locale, messages), tactics: context("tactics", locale, messages) };
       page.on("pageerror", error => errors.push(error.message));
       await page.route("**/*", async route => {
         const url = new URL(route.request().url());
+        if (url.origin === new URL(pageUrl).origin && url.pathname === "/security/csrf-token") {
+          return route.fulfill({ json: { csrf_token: "fixture" } });
+        }
+        if (url.origin === new URL(pageUrl).origin && route.request().method() === "POST"
+            && url.pathname.startsWith(`${pluginPath}hosted-ui/action/`)) {
+          const body = route.request().postDataJSON();
+          const action = url.pathname.split("/").at(-1);
+          if (body.surface_id !== "tactics" || route.request().headers()["x-csrf-token"] !== "fixture") {
+            errors.push("Unexpected surface or missing token");
+          }
+          if (action === "tactics_auto_explain") {
+            states.tactics.state.auto_explain = body.args.enabled;
+          } else if (action === "tactics_explain") {
+            const { key, token } = body.args;
+            if (token !== states.tactics.state.explain_tokens[key]) errors.push("Stale explanation");
+            submitted.push(key);
+            states.tactics.state.explanation = { token, status: "submitted" };
+          } else {
+            errors.push(`Unexpected action ${action}`);
+          }
+          return route.fulfill({ json: { result: { status: "submitted" } } });
+        }
         if (url.origin !== new URL(pageUrl).origin || route.request().method() !== "GET") {
           errors.push("Unexpected request");
           return route.abort();
@@ -64,7 +97,7 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
           return route.fulfill({ json: { has_ui: true, explicitly_registered: true } });
         }
         if (url.pathname === `${pluginPath}hosted-ui/context`) {
-          return route.fulfill({ json: context(url.searchParams.get("id"), locale, messages) });
+          return route.fulfill({ json: states[url.searchParams.get("id")] });
         }
         const asset = url.pathname.slice(`${pluginPath}ui/`.length) || "index.html";
         if (!/^[\w.-]+\.(html|js|css|svg)$/.test(asset)) return route.abort();
@@ -72,6 +105,20 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
           contentType: { html: "text/html; charset=utf-8", js: "text/javascript", css: "text/css", svg: "image/svg+xml" }[asset.split(".").at(-1)] });
       });
       await page.goto(`${pageUrl}?locale=${locale}`);
+      await page.getByText(messages["panel.voiceConnection.connected"], { exact: true }).first().waitFor();
+      await page.getByText(messages["panel.voiceActivity.analyzing"], { exact: true }).first().waitFor();
+      const toggle = page.getByRole("checkbox", { name: messages["tactics.autoExplain"] });
+      await toggle.check();
+      await page.waitForFunction(() => window.__NEKO_PAYLOAD.state.auto_explain === true);
+      const explain = page.getByRole("button", { name: messages["tactics.explain"].replace("{role}", "YUI") });
+      const receipt = page.locator(".jcc-explain-receipt");
+      async function explainVisible() {
+        await explain.click();
+        await receipt.waitFor();
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+      }
+      await page.locator(".jcc-nav-button").filter({ hasText: messages["tactics.section.lineup"] }).click();
+      await explainVisible();
       await page.locator(".jcc-nav-button").filter({ hasText: messages["tactics.section.equipment"] }).click();
       const select = page.locator("select").filter({ has: page.locator('option[value="craft"]') });
       for (const [topic, label] of Object.entries({
@@ -79,9 +126,19 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
       })) {
         await select.selectOption(topic);
         await page.getByText(label, { exact: true }).first().waitFor();
+        if (topic === "craft" || topic === "augments") await explainVisible();
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), topic);
       }
+      await page.locator(".jcc-nav-button").filter({ hasText: messages["tactics.section.matchup"] }).click();
+      await page.getByText("侦察确认甲", { exact: true }).waitFor();
+      await explainVisible();
+      await page.getByRole("button", { name: messages["tactics.manualOpponent"] }).click();
+      await page.getByText("手动确认乙", { exact: true }).waitFor();
+      await explainVisible();
+      assert.deepEqual(submitted, ["lineup.123", "craft", "augments", "scout", "matchup"]);
+      assert.equal(await toggle.isChecked(), true);
       await page.locator(".jcc-nav-button").filter({ hasText: messages["desktop.companion"] }).click();
+      await page.getByText(messages["panel.noPlaybackReceipt"]).waitFor();
       await page.locator(".jcc-call-history summary").click();
       for (const status of ["still_working", "clarify", "no_offer"]) {
         await page.getByText(messages[`panel.toolStatus.${status}`], { exact: true }).waitFor();

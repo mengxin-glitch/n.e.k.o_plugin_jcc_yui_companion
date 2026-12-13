@@ -1,0 +1,138 @@
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+from plugin.plugins.jcc_yui_companion import voice_status
+from plugin.plugins.jcc_yui_companion.voice_status import VoiceStatus, connection_state, read_connection
+
+
+@pytest.mark.parametrize("data, expected", [
+    ({}, "unknown"),
+    ({"is_current": False, "is_active": True}, "other_role"),
+    ({"is_current": True, "is_voice_starting": True}, "connecting"),
+    ({"is_current": True, "is_voice_mode": True, "is_active": True}, "connected"),
+    ({"is_current": True, "is_voice_mode": False, "is_active": True}, "off"),
+    ({"is_current": True, "is_voice_mode": True, "is_active": False}, "unknown"),
+    ({"is_current": "true", "is_voice_mode": True}, "unknown"),
+])
+def test_connection_requires_explicit_host_flags(data, expected):
+    assert connection_state(data) == expected
+
+
+def test_connection_only_reads_a_local_role_status_and_rejects_redirects(monkeypatch):
+    client = Mock()
+    response = client.getresponse.return_value
+    response.status = 302
+    connect = Mock(return_value=client)
+    monkeypatch.setattr(voice_status.http.client, "HTTPConnection", connect)
+    assert read_connection("../other") == {}
+    connect.assert_not_called()
+    assert read_connection("角色 ?") == {}
+    assert connect.call_args.args[0] == "127.0.0.1"
+    client.request.assert_called_once_with("GET", "/api/characters/catgirl/%E8%A7%92%E8%89%B2%20%3F/voice_mode_status")
+    client.close.assert_called_once()
+    response.read.assert_not_called()
+
+
+def setup(monkeypatch, granted=True):
+    host = Mock()
+    permissions = host.ctx.permissions.get.return_value
+    permissions.status = "granted" if granted else "undecided"
+    clock = SimpleNamespace(now=100.0)
+    callbacks = {}
+    watcher = host.bus.conversations_v2.watch.return_value
+    watcher.subscribe.side_effect = lambda on: lambda callback: callbacks.update({on: callback})
+    watcher.start = AsyncMock()
+    watcher.stop = AsyncMock()
+    monkeypatch.setattr(voice_status, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    monkeypatch.setattr(voice_status, "read_connection", Mock(return_value={
+        "is_current": True, "is_active": True, "is_voice_mode": True,
+    }))
+    return VoiceStatus(host), watcher, clock, callbacks
+
+
+def test_missing_permission_does_not_open_a_watcher_or_invent_microphone_activity(monkeypatch):
+    status, watcher, clock, _ = setup(monkeypatch, granted=False)
+
+    async def check():
+        await status.refresh("YUI")
+        assert status.view({}, clock.now) == {"connection": "connected", "activity": "idle", "receipts": False}
+        status.submitted(clock.now)
+        assert status.view({}, clock.now)["activity"] == "waiting"
+        assert status.view({"in_progress": 1}, clock.now)["activity"] == "analyzing"
+        assert status.view({}, clock.now + 21)["activity"] == "idle"
+        watcher.start.assert_not_called()
+        await status.close()
+
+    asyncio.run(check())
+
+
+def test_role_and_reply_correlation_and_no_transcript_retention(monkeypatch):
+    status, watcher, clock, callbacks = setup(monkeypatch)
+
+    async def check():
+        await status.refresh("YUI")
+        watcher.start.assert_awaited_once()
+        assert set(callbacks) == set(voice_status.EVENTS)
+        submission = SimpleNamespace(character="YUI", id="one", input_source="voice", text="private test phrase")
+        callbacks["input.submitted"](SimpleNamespace(submission=submission))
+        assert status.view({}, clock.now)["activity"] == "heard"
+        assert "private test phrase" not in repr(vars(status))
+        reply = SimpleNamespace(character="YUI", id="answer", input_id="one", audio_expected=True)
+        callbacks["reply.started"](SimpleNamespace(reply=reply))
+        assert status.view({}, clock.now)["activity"] == "responding"
+        playback = SimpleNamespace(reply_id="unrelated", presentation_id="A", turn_id="turn")
+        callbacks["playback.started"](playback)
+        assert status.view({}, clock.now)["activity"] == "responding"
+        callbacks["reply.closed"](SimpleNamespace(reply=reply))
+        assert status.view({}, clock.now)["activity"] == "awaiting_audio"
+        playback.reply_id = "answer"
+        callbacks["playback.started"](playback)
+        assert status.view({}, clock.now)["activity"] == "playing"
+        callbacks["playback.stopped"](playback)
+        callbacks["playback.started"](playback)
+        assert status.view({}, clock.now)["activity"] == "idle"
+        await status.close()
+        watcher.stop.assert_awaited_once()
+        callbacks["reply.started"](SimpleNamespace(reply=reply))
+        assert status.view({}, clock.now)["activity"] == "idle"
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("change", ["revoke", "timeout", "role"])
+def test_voice_subscription_retires_when_context_changes(monkeypatch, change):
+    status, watcher, clock, callbacks = setup(monkeypatch)
+
+    async def check():
+        await status.refresh("YUI")
+        old = callbacks["reply.started"]
+        if change == "revoke":
+            status.host.ctx.permissions.get.return_value.status = "denied"
+        elif change == "role":
+            await status.refresh("Other")
+        else:
+            clock.now += 22
+        await status.expire()
+        watcher.stop.assert_awaited_once()
+        old(SimpleNamespace(reply=SimpleNamespace(character="YUI", id="old", input_id=None)))
+        assert status.view({}, clock.now)["activity"] == "idle"
+        await status.close()
+
+    asyncio.run(check())
+
+
+def test_unavailable_watcher_is_optional_and_uses_backoff(monkeypatch):
+    status, watcher, clock, _ = setup(monkeypatch)
+    watcher.start.side_effect = RuntimeError("unsupported")
+
+    async def check():
+        await status.refresh("YUI")
+        await status.refresh("YUI")
+        watcher.start.assert_awaited_once()
+        watcher.stop.assert_awaited_once()
+        assert not status.view({}, clock.now)["receipts"]
+        assert status.view({}, clock.now)["connection"] == "connected"
+
+    asyncio.run(check())

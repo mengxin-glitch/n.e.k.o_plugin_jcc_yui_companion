@@ -6,7 +6,7 @@ import asyncio
 import ntpath
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from secrets import token_hex
 from threading import Lock
 from typing import TYPE_CHECKING
@@ -30,7 +30,7 @@ from .look_feedback import (
     LookStatus,
 )
 from .match_input import clean_round
-from .match_state import MatchContext
+from .match_state import FACT_TTL, MatchContext
 from .personas import DEFAULT_PERSONA, PERSONAS, Persona
 from .prompts import (
     LIVE_REPLY_GUIDE,
@@ -41,6 +41,10 @@ from .prompts import (
     ROLE_GUIDE,
 )
 from .reactions import MATCH_OUTCOMES, OUTCOMES, REACTION_GUIDE, MatchReaction
+from .screen_context import SCREEN_OBSERVATION_SECONDS, is_current_observation
+from .tactical_cues import tactical_cue
+from .tactical_dialogue import FOLLOW_UP_SECONDS, Decision, RememberedDecision
+from .voice_status import VoiceStatus
 
 if TYPE_CHECKING:
     from plugin.sdk.plugin import NekoPluginBase
@@ -53,6 +57,7 @@ EVENT_DISPLAY_SECONDS = 45
 EVENT_MERGE_SECONDS = 8
 INVITE_SETTING = "companion.invite_on_launch"
 PERSONA_SETTING = "companion.persona"
+EXPLAIN_SETTING = "companion.auto_explain"
 
 
 @dataclass
@@ -77,6 +82,8 @@ class ScreenObservation:
     requested: bool = False
     screen: dict | None = None
     match_round: str | None = None
+    matchup: dict | None = None
+    matchup_basis: dict | None = None
 
 
 class CompanionSession:
@@ -131,15 +138,87 @@ class CompanionSession:
         self.invite_on_launch = True
         self.game_chat = GameChat(host)
         self.live = LiveDialogue()
+        self.voice = VoiceStatus(host)
         self._settings_lock = asyncio.Lock()
         self.launch = GameLaunch()
         self.handled_launch = 0
         self.invitation: LaunchInvitation | None = None
+        self.auto_explain = False
+        self.last_decision: RememberedDecision | None = None
+        self.pending_tip: RememberedDecision | None = None
+
+    def retire_tips(self):
+        self.pending_tip = None
+        self.event_narration.retire_tips()
+        self.recent_events = tuple(event for event in self.recent_events if event["type"] != "tactical_tip")
+
+    def offer_tip(self, decision: Decision, observation: ScreenObservation, now: float, *, pressure: bool = False) -> dict | None:
+        lifetime = FACT_TTL["shop"] if decision.topic == "upgrade" else SCREEN_OBSERVATION_SECONDS
+        expires = observation.observed_at + lifetime
+        if expires <= now or self.screen_observation is not observation or self.match_outcome:
+            return None
+        cue = tactical_cue(decision, pressure)
+        self.record_events([cue], now, narrate=True)
+        if self.event_narration.delivery_status("tactical_tip") == "pending":
+            self.pending_tip = RememberedDecision(decision, self.decision_context(), expires, observation.token)
+        return cue
+
+    def expire_tip(self, now: float):
+        pending = self.pending_tip
+        if not pending:
+            return
+        if (pending.context != self.decision_context() or now >= pending.expires_at
+                or not is_current_observation(self.screen_observation, pending.scout_token, now)):
+            self.retire_tips()
+
+    def settle_tip(self, events: tuple[dict, ...], now: float):
+        pending = self.pending_tip
+        if (not pending or pending.context != self.decision_context() or now >= pending.expires_at
+                or self.mode != "watching" or self.match_needs_confirmation or self.match_outcome):
+            return
+        if any(event["type"] == "tactical_tip" and event["summary"] == pending.decision.action[:220] for event in events):
+            self.last_decision = pending if pending.decision.topic == "matchup" else replace(pending, scout_token="")
+            self.pending_tip = None
+
+    def decision_context(self) -> tuple:
+        return self.role, self.persona_id, self.match_generation, self.match_revision, self.match.current_round
+
+    def remember_decision(self, decision: Decision | None, now: float, *, scout_token: str = "", current=None):
+        if decision and not self.match_needs_confirmation and not self.match_outcome:
+            self.last_decision = RememberedDecision(
+                decision, self.decision_context(), now + FOLLOW_UP_SECONDS, scout_token, current,
+            )
+
+    def follow_up(self, intent: str, now: float) -> dict:
+        latest = self.last_decision
+        scout = self.current_scout(now)
+        if (self.match_needs_confirmation or self.match_outcome or not latest
+                or now >= latest.expires_at or latest.context != self.decision_context()
+                or (latest.scout_token and (not scout or scout.token != latest.scout_token))
+                or (latest.current and not latest.current())):
+            self.last_decision = None
+            return {"status": "clarify", "question": "你想接着聊哪件装备、哪套阵容，还是刚才那个对手？"}
+        answer = latest.decision.answer(intent)
+        if intent == "alternative" and answer["status"] == "ok":
+            self.last_decision = replace(latest, decision=latest.decision.alternate())
+        return {**answer, "answer_guide": self.reply_guide(live=True) + "直接接上刚才的建议，保留适用条件。"}
+
+    def current_scout(self, now: float) -> ScreenObservation | None:
+        """Access the opponent through the current observation only, under the session lock."""
+        observed = self.screen_observation
+        if (not observed or self.match_needs_confirmation or self.match_outcome
+                or not is_current_observation(observed, observed.token, now)
+                or observed.match_round != self.match.current_round
+                or not observed.screen or not observed.screen.get("opponent_units")
+                or (not observed.requested and (self.mode != "watching" or now >= self.watch_until))):
+            return None
+        return observed
 
     async def load_settings(self):
         config = await self.host.config.dump()
         settings = config.get("companion")
         if isinstance(settings, dict):
+            self.auto_explain = settings.get("auto_explain") is True
             self.game_chat.configure(settings)
             self.event_narration.configure(NarrationSettings.from_config(settings.get("narration")))
             self.invite_on_launch = settings.get("invite_on_launch") is not False
@@ -190,6 +269,7 @@ class CompanionSession:
         self.next_watch = 0.0
 
     def clear_observation(self):
+        self.retire_tips()
         self.watch_revision += 1
         self.pending_look = None
         self.vision_confirmation = None
@@ -199,6 +279,10 @@ class CompanionSession:
         self.screen_observation = None
 
     def reset_match(self, *, keep_plan: bool = False):
+        self.pending_tip = None
+        self.voice.clear()
+        self.screen_observation = None
+        self.last_decision = None
         # A lineup picked in the lobby belongs to the first game. Explicit new
         # matches still discard it, and all old lookups are invalidated below.
         if not (keep_plan and self.mode == "idle" and not self.match_outcome
@@ -229,6 +313,7 @@ class CompanionSession:
 
     def require_match_confirmation(self, *, reported_round: str | None = None):
         if not self.match_needs_confirmation:
+            self.last_decision = None
             self.match_needs_confirmation = True
             self.match_confirmation_round = reported_round
             self.recent_events = ()
@@ -374,6 +459,7 @@ class CompanionSession:
 
     def expire_watch(self, now: float):
         if self.mode == "watching" and now >= self.watch_until:
+            self.retire_tips()
             self.mode = "quiet"
             self.event_narration.clear()
             self.match.clear_event_basis()
@@ -403,6 +489,18 @@ class CompanionSession:
                     self.mark_launch_handled("已关闭开游戏邀请。")
         return Ok({"invite_on_launch": enabled})
 
+    async def set_auto_explain(self, enabled: bool):
+        if type(enabled) is not bool:
+            return Err(SdkError("请选择开启或关闭自动讲解。"))
+        async with self._settings_lock:
+            try:
+                await self.host.config.set(EXPLAIN_SETTING, enabled, timeout=3.0)
+            except SdkError:
+                return Err(SdkError("自动讲解设置保存失败，请重试。"))
+            with self.lock:
+                self.auto_explain = enabled
+        return Ok({"auto_explain": enabled})
+
     async def set_event_narration(self, setting: str, enabled: bool):
         if type(enabled) is not bool or setting not in ("preview", *NARRATION_EVENT_TYPES):
             return Err(SdkError("请选择一个有效的播报设置。"))
@@ -420,6 +518,8 @@ class CompanionSession:
                     return Err(SdkError("这次没能保存播报设置，请再试一次。"))
                 with self.lock:
                     self.event_narration.configure(settings)
+                    if settings.preview != current.preview or "tactical_tip" in settings.muted_events:
+                        self.retire_tips()
             return Ok(settings.view())
 
     async def _change_persona(self, persona: str) -> dict:
@@ -434,6 +534,8 @@ class CompanionSession:
                     return {"status": "save_failed", "message": "这次没能保存陪玩人设，请再试一次。"}
                 with self.lock:
                     self.persona_id = persona
+                    self.last_decision = None
+                    self.retire_tips()
             label = PERSONAS[persona].label
             return {
                 "status": "ok",
@@ -472,18 +574,22 @@ class CompanionSession:
 
     async def companion(self, *, action: str, details: str = "", round: str | None = None, outcome: str | None = None,
                         review_topic: str = "", persona: str = "", confirm_vision: bool = False,
-                        from_panel: bool = False, game_mode: str = "", game: str = "", **_):
+                        from_panel: bool = False, game_mode: str = "", game: str = "", follow_up: str = "", **_):
         if action == "persona":
             return await self._change_persona(persona)
         if action == "game_mode":
             return await self.change_game_chat_mode(game_mode, game)
         if action == "status":
             installation_status = await self._installation.status(self.game_executable)
+            if from_panel:
+                await self.voice.refresh(self.role)
         now = time.monotonic()
         details = details.strip()[:240] if isinstance(details, str) else ""
 
         with self.lock:
             self.expire_watch(now)
+            if action == "follow_up":
+                return self.follow_up(follow_up, now)
             if self.match_needs_confirmation and action in ("start", "watch"):
                 return {"mode": self.mode, "message": "请先确认是继续本局，还是新开一局。"}
             if action == "start":
@@ -585,6 +691,7 @@ class CompanionSession:
                         for key, persona in PERSONAS.items()
                     ],
                     "invite_on_launch": self.invite_on_launch,
+                    "auto_explain": self.auto_explain,
                     "game_chat": self.game_chat.view(),
                     "live": self.live.view(now),
                     "event_narration": self.event_narration.view(now),
@@ -621,6 +728,8 @@ class CompanionSession:
                 invitation = self.invitation
                 if from_panel and not self.match_needs_confirmation:
                     result["vision_tokens"] = self._panel_tokens.copy()
+                if from_panel:
+                    result["voice"] = self.voice.view(result["live"], now)
                 if (
                     from_panel and self.mode == "idle" and pending is None and self.invite_on_launch and self.launch.is_open
                     and not self.match_needs_confirmation

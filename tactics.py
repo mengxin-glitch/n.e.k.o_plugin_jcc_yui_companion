@@ -13,7 +13,10 @@ from .bilibili import BilibiliSearch
 from .catalogue_entries import NameKey, canonical_name, name_key_for, normalize
 from .equipment import clean_request
 from .personas import PERSONAS
+from .prompts import EXPLANATION_GUIDE
 from .reactions import OUTCOME_LABELS, REACTION_GUIDE
+from .season_rules import chat_names_for
+from .tactical_dialogue import EXPLAIN_TOPICS, Decision, analysis_decision, lineup_decision
 
 if TYPE_CHECKING:
     from .companion import CompanionSession
@@ -113,6 +116,8 @@ class TacticsPanel:
         self._preview_retry_at = 0.0
         self._preview_loading = False
         self._target_version = ""
+        self._target_revisions: dict[str, int] = {}
+        self._lineup_revisions: dict[str, int] = {}
         self._fit_basis: tuple[int, dict] | None = None
         self._equipment: EquipmentView | None = None
         self._query_number = 0
@@ -131,6 +136,9 @@ class TacticsPanel:
         self.videos: dict | None = None
         self._video_number = 0
         self.video_search = BilibiliSearch()
+        self._explain_number = 0
+        self._receipt: tuple[str, str, float] | None = None
+        self._auto_sent: dict[str, float] = {}
 
     def _equipment_for_match(self, facts: dict) -> EquipmentView | None:
         view = self._equipment
@@ -158,7 +166,8 @@ class TacticsPanel:
         return view.result
 
     def _current_lineups(self, board: dict) -> dict | None:
-        if self.lineups and self._version_changed(self.lineups.get("version")):
+        if self.lineups and (self._version_changed(self.lineups.get("version"))
+                             or self._lineup_revisions and self._lineup_revisions != self._preview_stamp()):
             return {"mode": self.lineups["mode"], "status": "updated", "entries": [], "stale": True}
         if self.lineups and self.lineups["mode"] == "fit":
             if self.session.match_needs_confirmation:
@@ -206,7 +215,7 @@ class TacticsPanel:
     def _preview_stamp(self) -> dict[str, int]:
         catalogue = self.references.catalogue
         season = catalogue.cached_season()
-        if not season:
+        if not season or not isinstance(season.urls, dict):
             return {}
         revisions = {}
         for resource in PREVIEW_RESOURCES:
@@ -241,6 +250,115 @@ class TacticsPanel:
             return {**reaction.view(), "status": status or "recorded", "submitted": status == "submitted"}
         return None
 
+    def _current_analysis(self, facts: dict) -> dict:
+        session = self.session
+        analysis = {}
+        for topic, view in self._analysis.items():
+            if topic in MATCH_TOPICS and (
+                session.match_needs_confirmation or view.generation != session.match_generation
+                or view.facts != advice_facts(facts, view.keys)
+            ):
+                continue
+            stale = bool(view.result.get("stale"))
+            for resource, revision in view.table_revisions.items():
+                table = self.references.catalogue.resource_status(resource)
+                if table.get("revision") != revision:
+                    break
+                stale = stale or table.get("status") != "current"
+            else:
+                analysis[topic] = {**view.result, "stale": True} if stale else view.result
+        scout = session.current_scout(time.monotonic())
+        if (scout and scout.matchup and self.references.current_tables(scout.matchup)
+                and scout.matchup_basis == advice_facts(facts, topic_facts({"topic": "matchup"}))):
+            report = {k: v for k, v in scout.matchup.items() if k not in ANALYSIS_DROPPED_FIELDS}
+            analysis["scout"] = {**report, "opponent_source": "screen"}
+        return analysis
+
+    def _decisions(self, facts: dict, analysis: dict) -> dict[str, tuple[str, Decision]]:
+        session = self.session
+        if session.match_needs_confirmation or session.match_outcome:
+            return {}
+        decisions = {}
+        context = session.decision_context()
+        choices = self._current_lineups(lineup_facts(facts)) or {}
+        entries = [] if choices.get("stale") else list(choices.get("entries", []))
+        target = self._current_target()
+        if target and (not self._target_revisions or self._target_revisions == self._preview_stamp()):
+            entries.insert(0, target)
+        if not target and not lineup_facts(facts):
+            for entry in self._current_previews():
+                if decision := lineup_decision(entry, self._previews):
+                    key = "preview." + entry["lineup_id"]
+                    decisions[key] = (decision.token((*context, key, self._preview_revisions)), decision)
+        for entry in entries:
+            if entry.get("lineup_id") and (decision := lineup_decision(entry, entries, self._lineup_progress(entry, facts))):
+                key = "lineup." + entry["lineup_id"]
+                decisions[key] = (decision.token((*context, key, self._query_number)), decision)
+        if equipment := self._equipment_state(facts):
+            if decision := analysis_decision("equipment", equipment):
+                decisions["equipment"] = (decision.token((*context, self._equip_query_number)), decision)
+        for key, data in analysis.items():
+            topic = "matchup" if key == "scout" else key
+            if topic not in EXPLAIN_TOPICS or not (decision := analysis_decision(topic, data)):
+                continue
+            stamp = self._analysis_numbers.get(topic, 0)
+            if key == "scout":
+                stamp = session.screen_observation.token
+            decisions[key] = (decision.token((*context, stamp)), decision)
+        return decisions
+
+    def explain(self, key: str, token: str = "", *, automatic: bool = False) -> dict:
+        session = self.session
+        now = time.monotonic()
+        with session.lock:
+            settings = session.event_narration.settings
+            if automatic and (not session.auto_explain or session.mode == "idle" or settings.preview
+                              or "tactical_tip" in settings.muted_events or session.live.player_recently_spoke(now)):
+                return {"status": "quiet"}
+            facts, _ = session.match.view(now)
+            analysis = self._current_analysis(facts)
+            options = self._decisions(facts, analysis)
+            if automatic and key == "lineup":
+                entries = (self._current_lineups(lineup_facts(facts)) or {}).get("entries", [])
+                if not entries:
+                    return {"status": "updated"}
+                key = "lineup." + entries[0]["lineup_id"]
+            if key not in options or (not automatic and options[key][0] != token):
+                return {"status": "updated"}
+            token, decision = options[key]
+            fingerprint = decision.token(session.decision_context())
+            self._auto_sent = {k: at for k, at in self._auto_sent.items() if now - at < 45}
+            if automatic and (fingerprint in self._auto_sent or any(now - at < 8 for at in self._auto_sent.values())):
+                return {"status": "duplicate"}
+            if self._receipt and self._receipt[0] == token and self._receipt[1] in ("sending", "submitted") and now - self._receipt[2] < 3:
+                return {"status": "duplicate"}
+            decision = decision.spoken(chat_names_for(self.references.catalogue.cached_season()))
+            message = EXPLANATION_GUIDE.format(
+                action=decision.action, reason=decision.reason, recipient=decision.recipient,
+            )
+            self._explain_number += 1
+            number, context, role = self._explain_number, session.decision_context(), session.role
+            guide = session.reply_guide(live=True)
+            self._receipt = token, "sending", now
+            if automatic:
+                self._auto_sent[fingerprint] = now
+        submitted = self._ask(role, guide + message, "jcc-tactics-explanation", "战术讲解")
+        with session.lock:
+            now = time.monotonic()
+            if number != self._explain_number or context != session.decision_context():
+                return {"status": "updated"}
+            if not submitted:
+                self._auto_sent.pop(fingerprint, None)
+            self._receipt = token, "submitted" if submitted else "failed", now
+            if submitted:
+                def current():
+                    latest, _ = session.match.view(time.monotonic())
+                    return self._decisions(latest, self._current_analysis(latest)).get(key, (None,))[0] == token
+
+                if current():
+                    session.remember_decision(decision, now, current=current)
+        return {"status": "submitted" if submitted else "failed"}
+
     def state(self) -> dict:
         session = self.session
         with session.lock:
@@ -249,30 +367,19 @@ class TacticsPanel:
             board = lineup_facts(facts)
             generation = session.match_generation
             target = self._current_target()
-            analysis = {}
-            for topic, view in self._analysis.items():
-                if topic in MATCH_TOPICS and (
-                    checking_match
-                    or view.generation != generation
-                    or view.facts != advice_facts(facts, view.keys)
-                ):
-                    continue
-                stale = bool(view.result.get("stale"))
-                revisions_match = True
-                for resource, revision in view.table_revisions.items():
-                    table = self.references.catalogue.resource_status(resource)
-                    if table.get("revision") != revision:
-                        revisions_match = False
-                        break
-                    stale = stale or table.get("status") == "stale"
-                if not revisions_match:
-                    continue
-                analysis[topic] = {**view.result, "stale": stale} if stale else view.result
+            analysis = self._current_analysis(facts)
+            tokens = {key: row[0] for key, row in self._decisions(facts, analysis).items()}
+            receipt = None
+            if self._receipt and self._receipt[0] in tokens.values() and time.monotonic() - self._receipt[2] < 30:
+                receipt = {"token": self._receipt[0], "status": self._receipt[1]}
             recent_rounds = session.match.review.entries()
             latest = recent_rounds[-1] if recent_rounds and not checking_match else {}
             ended = bool(session.match_outcome) and not checking_match
             return {
                 "role": session.role,
+                "auto_explain": session.auto_explain,
+                "explain_tokens": tokens,
+                "explanation": receipt,
                 "facts": {
                     key: facts[key] for key in (
                         "round", "health", "gold", "level", "win_streak", "loss_streak",
@@ -326,6 +433,7 @@ class TacticsPanel:
             board = lineup_facts(facts)
             if mode == "fit" and (session.match_needs_confirmation or not board):
                 self.lineups = {"mode": mode, "status": "needs_board", "entries": []}
+                self._lineup_revisions = {}
                 self._fit_basis = None
                 return {"status": "needs_board"}
         try:
@@ -359,9 +467,12 @@ class TacticsPanel:
                     return {"status": "updated"}
             self._fit_basis = (generation, board) if mode == "fit" else None
             self.lineups = lineups
+            self._lineup_revisions = self._preview_stamp() if entries and not lineups["stale"] else {}
+        if mode == "fit" and status == "ok" and session.auto_explain:
+            self.explain("lineup", automatic=True)
         return {"status": status}
 
-    async def load_equipment(self, request: dict) -> dict:
+    async def load_equipment(self, request: dict, *, refresh: bool = False) -> dict:
         session = self.session
         request = clean_request(request)
         with session.lock:
@@ -398,6 +509,8 @@ class TacticsPanel:
                 return {"status": "updated"}
             revision = result.get("table_revisions", {}).get("equipurl")
             self._equipment = EquipmentView(equipment, request, generation, inputs, revision)
+        if not refresh and session.auto_explain:
+            self.explain("equipment", automatic=True)
         return {"status": equipment.get("status", "ok")}
 
     async def search_catalogue(self, query: str, category: str = "auto") -> dict:
@@ -476,6 +589,8 @@ class TacticsPanel:
                 table_revisions,
                 result,
             )
+        if session.auto_explain and topic in EXPLAIN_TOPICS:
+            self.explain(topic, automatic=True)
         return {"status": result.get("status", "ok"), "topic": topic}
 
     async def refresh_catalogue(self) -> dict:
@@ -519,7 +634,7 @@ class TacticsPanel:
             needs_refresh = view.table_revision is not None and view.table_revision != table["revision"]
             if not needs_refresh and view.result.get("status") != "unavailable":
                 return
-        await self.load_equipment(view.request)
+        await self.load_equipment(view.request, refresh=True)
 
     def _current_target(self) -> dict | None:
         """Keep the target while confirmation is pending, even if the board expires."""
@@ -548,22 +663,27 @@ class TacticsPanel:
             if target and target.get("lineup_id") == lineup_id:
                 entry = target
                 version = self._target_version
+                revisions = self._target_revisions
             else:
                 entry = next((entry for entry in entries if entry.get("lineup_id") == lineup_id), None)
                 version = current.get("version", "")
+                revisions = self._lineup_revisions
                 if entry is None and not lineup_facts(facts) and not session.match_outcome:
                     entry = next((row for row in self._current_previews() if row.get("lineup_id") == lineup_id), None)
                     version = self._preview_version
+                    revisions = self._preview_revisions
             if entry is None:
                 return {"status": "not_found"}
             self.target = (session.match_id, entry)
             self._target_version = version
+            self._target_revisions = revisions
         return {"status": "ok", "name": entry.get("name")}
 
     def clear_target(self) -> dict:
         with self.session.lock:
             self.target = None
             self._target_version = ""
+            self._target_revisions = {}
         return {"status": "ok"}
 
     def ask_about_lineup(self, lineup_id: str = "", question: str = "") -> dict:
@@ -619,7 +739,10 @@ class TacticsPanel:
                 priority=5,
                 coalesce_key=key,
             )
-            return result.get("submitted") is True
+            submitted = result.get("submitted") is True
+            if submitted:
+                self.session.voice.submitted(time.monotonic())
+            return submitted
         except Exception as error:
             host.logger.warning(f"金铲铲{label}未提交（{type(error).__name__}）")
             return False

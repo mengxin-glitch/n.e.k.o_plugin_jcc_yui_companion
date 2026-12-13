@@ -68,6 +68,7 @@ class YuiJccCompanion(NekoPluginBase):
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
         await self.session.live.close()
+        await self.session.voice.close()
         self.session.game_chat.close(self.session.role)
         await self.game_input.stop()
         with self.session.lock:
@@ -77,6 +78,7 @@ class YuiJccCompanion(NekoPluginBase):
 
     @timer_interval(id="observe_board", seconds=2)
     async def observe_board(self, **_):
+        await self.session.voice.expire()
         await self.observation.observe_board()
 
     @timer_interval(id="detect_game_chat", seconds=2)
@@ -127,6 +129,46 @@ class YuiJccCompanion(NekoPluginBase):
         state["match_fact_provenance"] = companion.get("match_fact_provenance", {})
         state["event_narration"] = companion.get("event_narration", {})
         return state
+
+    @ui.action(label=tr("tactics.explain", default="Explain this"), refresh_context=True)
+    @plugin_entry(
+        id="tactics_explain",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "key": {"type": "string", "minLength": 1, "maxLength": 48},
+                "token": {"type": "string", "minLength": 24, "maxLength": 24},
+            },
+            "required": ["key", "token"],
+            "additionalProperties": False,
+        },
+        metadata={"agent_auto": False},
+        persist=False,
+        timeout=5,
+    )
+    async def tactics_explain(self, key: str, token: str, **_):
+        result = self.tactics.explain(key, token)
+        if result["status"] == "updated":
+            return Err(SdkError("这条建议已经更新，请重新分析后再讲解。"))
+        if result["status"] == "failed":
+            return Err(SdkError("讲解没能送到角色会话，请稍后重试。"))
+        return Ok(result)
+
+    @ui.action(label=tr("tactics.autoExplain", default="Automatic explanations"), refresh_context=True)
+    @plugin_entry(
+        id="tactics_auto_explain",
+        input_schema={
+            "type": "object",
+            "properties": {"enabled": {"type": "boolean"}},
+            "required": ["enabled"],
+            "additionalProperties": False,
+        },
+        metadata={"agent_auto": False},
+        persist=False,
+        timeout=6,
+    )
+    async def tactics_auto_explain(self, enabled: bool, **_):
+        return await self.session.set_auto_explain(enabled)
 
     @ui.action(label=tr("tactics.lineups", default="Lineups"), refresh_context=True)
     @plugin_entry(

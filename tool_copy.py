@@ -6,6 +6,7 @@ COMPANION_ACTION_DESCRIPTION = (
     "look=明确请你看金铲铲棋盘，截取一张。"
     "watch=明确开启边看边聊，允许定时取图。quiet=停止看图，继续陪聊。"
     "review=局内回看刚才的建议或已发生的操作，也可查指定回合。"
+    "follow_up=接最近一次战术建议，填写 follow_up。"
     "finish=玩家明确说打完了或请求赛后复盘，结束本局。stop=结束陪伴。status=查询陪伴状态。"
     "reaction=玩家明确报出单轮或整局胜负，填写 outcome 并回应情绪，继续陪伴。"
     "persona=玩家明确要求切换金铲铲陪玩人设，填写 persona。"
@@ -20,6 +21,8 @@ COMPANION_ROUND_DESCRIPTION = "review 时可填玩家要回看的回合，例如
 COMPANION_REVIEW_TOPIC_DESCRIPTION = "review 时按玩家的问题筛选强化或配装记录。其他回顾省略。"
 
 COMPANION_TOOL_DESCRIPTION = (
+    "玩家紧接战术建议问「那给谁呢」「换一个呢」「为什么呀」「再说一次」时，优先用 action=follow_up，"
+    "分别填 follow_up 为 recipient、alternative、why、repeat。局面变化或提供新条件时重新分析。"
     "管理金铲铲之战陪伴。玩家明确要求开场、看棋盘、切换陪伴方式、查状态或结束时调用。"
     "文字或实时语音再次说「陪我玩」「陪我打一把」时仍用 start，保留本局。明确说「我开新一局了」才用 new_match。"
     "玩家在文字或实时语音明确说「这把切吐槽搭子」等要求时，用 action=persona 并填写对应的 persona。"
@@ -51,7 +54,8 @@ ADVISOR_TOOL_DESCRIPTION = (
     "金铲铲之战资料库和配装参谋，面板与聊天共用。topic=library 浏览弈子、羁绊、装备或强化的完整清单。"
     "craft 按手里散件列出能合什么、合给谁、先合哪件。loadout 给已穿装备打适配分。"
     "strength 给装备或强化打强度分。augments 看已选强化和候选能不能搭。"
-    "matchup 按玩家报的对手棋子分析伤害类型和针对装备。emblems 看补哪个纹章能开下一档羁绊。"
+    "matchup 按玩家报的对手棋子分析伤害类型和针对装备。问刚侦察的对手时省略 opponent，使用仍有效的画面。"
+    "emblems 看补哪个纹章能开下一档羁绊。"
     "单个条目的效果用 jcc_knowledge，这轮三选一选哪个用 jcc_coach 的 augment。"
 )
 
@@ -81,7 +85,7 @@ COACH_TOOL_DESCRIPTION = (
     "只问升星后怎么补羁绊时优先带星级和已知位置。玩家同时要更新追牌数量时再带购买信息。"
     "问某弈子出装、装备给谁、用散件合什么或对比几件装备时用 equipment。"
     "配装对象或对比的装备填顶层 equipment。"
-    "「给她合哪个」和「刚才这件给谁」用 equipment.follow_up 接最近的实局配装问题。"
+    "「给她合哪个」用 equipment.follow_up 接最近的实局配装问题。只追问刚才建议的理由、备选或给谁时用 jcc_companion 的 follow_up。"
     "空闲成装与散件分别填 snapshot.items 和 components。已穿装备填在对应弈子上，保留重复项。"
     "只有确知弈子所有已穿装备才填 equipment_complete=true。"
     "玩家确认某只弈子换了装备时用 snapshot.equipment_updates，场上名单省略。"

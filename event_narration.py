@@ -23,6 +23,7 @@ NARRATION_EVENT_TYPES = (
     "item_changed",
     "round_changed",
     "health_recovered",
+    "tactical_tip",
 )
 
 
@@ -68,6 +69,8 @@ class PendingCue:
     retries: int = 0
 
     def expired(self, now: float) -> bool:
+        if self.event["type"] == "tactical_tip":
+            return now - self.offered_at >= 30
         lifetime = RESULT_LIFETIME if self.event["type"] in ("match_win", "match_loss") else EVENT_LIFETIME
         return now - self.offered_at >= lifetime
 
@@ -175,6 +178,24 @@ class EventNarrationArbiter:
         self._in_flight = ()
         if self._last_outcome and self._last_outcome["status"] == "retry_wait":
             self._last_outcome = None
+
+    def retire_tips(self) -> None:
+        """A new board or player correction supersedes unspoken advice."""
+        self._in_flight = tuple(cue for cue in self._in_flight if cue.event["type"] != "tactical_tip")
+        if not any(cue.event["type"] == "tactical_tip" for cue in self._pending):
+            return
+        self._last_decision = None
+        self._pending = [cue for cue in self._pending if cue.event["type"] != "tactical_tip"]
+        if not self._pending:
+            self._clear_pending()
+        else:
+            self._pending_since = self._pending[0].offered_at
+            if not self._has_priority("critical"):
+                self._next_flush_at = self._pending_since + self.merge_seconds
+        if not any(cue.retries for cue in self._pending):
+            self._retry_at = None
+            if self._last_outcome and self._last_outcome["status"] == "retry_wait":
+                self._last_outcome = None
 
     def offer(self, events: list[dict], now: float, match_generation: int) -> None:
         if not events:

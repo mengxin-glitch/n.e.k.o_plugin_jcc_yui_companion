@@ -4,7 +4,7 @@
 id = "jcc_yui_companion"
 name = "Yui 金铲铲陪伴"
 type = "plugin"
-version = "0.9.74"
+version = "0.9.75"
 entry = "plugin.plugins.jcc_yui_companion:YuiJccCompanion"
 description = "让 Yui 在 Windows 上陪你打金铲铲之战，结合实战给出弈子配装、选强化、补羁绊和追牌建议。"
 short_description = "Yui 的金铲铲之战端游陪伴插件"
@@ -67,6 +67,14 @@ id = "answer_launch_invitation"
 metadata = { agent_auto = false }
 
 [[plugin.entries]]
+id = "tactics_explain"
+metadata = { agent_auto = false }
+
+[[plugin.entries]]
+id = "tactics_auto_explain"
+metadata = { agent_auto = false }
+
+[[plugin.entries]]
 id = "tactics_lineups"
 metadata = { agent_auto = false }
 
@@ -122,4 +130,7 @@ startup_failure = "fail"
 
 [permissions.require]
 "plugin_sdk.main_agent.messages:push" = { reason = "提交陪玩邀请、看图反馈和聊天模式提示，并把确认要看的棋盘交给角色会话。" }
-"system.network:connect" = { reason = "查询金铲铲之战官网的公开赛季和图鉴资料，并在战术面板搜索 B 站攻略视频。", hosts = ["jcc.qq.com", "game.gtimg.cn", "api.bilibili.com"] }
+"system.network:connect" = { reason = "查询官网图鉴、B 站攻略和本机猫娘计划当前角色的语音连接状态。", hosts = ["jcc.qq.com", "game.gtimg.cn", "api.bilibili.com", "127.0.0.1"] }
+
+[permissions.ask]
+"plugin_sdk.main_agent.conversations:read" = { reason = "可选。面板打开时接收当前角色的输入、回复和播放事件，只使用状态与临时编号，不保存聊天正文。" }

@@ -43,6 +43,7 @@ def test_manifest_lists_panel_actions_when_the_host_falls_back_from_package_meta
     assert entries == {
         "companion_control", "companion_vision", "set_launch_invitation", "set_companion_persona", "answer_launch_invitation",
         "set_game_chat_mode", "set_event_narration",
+        "tactics_explain", "tactics_auto_explain",
         "tactics_lineups", "tactics_equipment", "tactics_reaction", "tactics_ask_reaction",
         "tactics_search", "tactics_refresh_catalogue", "tactics_analyze",
         "tactics_pick_lineup", "tactics_ask_lineup", "tactics_videos", "tactics_matchup",
@@ -79,7 +80,9 @@ def test_review_permissions_and_defaults() -> None:
         "jcc.qq.com",
         "game.gtimg.cn",
         "api.bilibili.com",
+        "127.0.0.1",
     ]
+    assert set(manifest["permissions"]["ask"]) == {"plugin_sdk.main_agent.conversations:read"}
 
 
 def test_license_and_version_match_between_repository_and_manifest() -> None:
@@ -160,6 +163,8 @@ def test_all_surface_translation_keys_and_dynamic_key_families_exist():
         "panel.eventPriority.{}": ("critical", "normal"),
         "panel.eventNarration.{}": ("idle", "deferred", "ready", "blocked"),
         "panel.narrationEvent.{}": NARRATION_EVENT_TYPES,
+        "panel.voiceConnection.{}": ("unknown", "other_role", "connecting", "connected", "off"),
+        "panel.voiceActivity.{}": ("analyzing", "waiting", "listening", "heard", "responding", "awaiting_audio", "playing"),
         "panel.narrationOutcome.{}": ("previewed", "submitted", "retry_wait", "failed"),
         "panel.source.{}": ("screen", "player", "example", "mixed"),
         "tactics.{}": ("early_game", "leveling", "positioning", "augments"),

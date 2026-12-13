@@ -764,7 +764,7 @@ def counter_needs(ctx: Context, enemy: list[Champion], own_damage: str) -> list[
     if healing:
         needs.append(("重伤", f"{'、'.join(healing[:3])}的技能有治疗或回复"))
     frontline = sum(champion.role == FRONTLINE for champion in enemy)
-    if frontline >= 3:
+    if frontline >= 3 and own_damage in ("magic", "physical"):
         shred = "魔抗击碎" if own_damage == "magic" else "护甲击碎"
         needs.append((shred, f"对面有 {frontline} 个前排"))
     return needs
@@ -841,10 +841,22 @@ def matchup(ctx: Context, facts: dict, request: dict, enemy_synergies: dict | No
         result["contested_note"] = f"对面也在用{'、'.join(contested)}，追这几张时牌库会更紧。"
     if unmatched:
         result["unmatched_opponents"] = unmatched
-    if suggestions and (first := suggestions[0]["items"]):
+    visible_carries = [unit for unit in threats if unit.role != FRONTLINE and (unit.worn or (unit.stars or 0) >= 2)]
+    if visible_carries:
+        carry = visible_carries[0]
+        evidence = [f"{carry.stars} 星"] if carry.stars else []
+        if carry.worn:
+            evidence.append("带了" + "、".join(carry.worn[:3]))
+        result["likely_carry"] = carry.name
+        result["threat_summary"] = f"看到{carry.name}{'，'.join(evidence)}，可能是对面的主力。"
+    else:
+        result["threat_summary"] = "暂时看不准对面谁是主力，先确认星级和装备。"
+    if group := next((group for group in suggestions if group["items"]), None):
+        first = group["items"]
         pick = first[0]
-        holder = f"给{pick['champion']}" if pick["champion"] else ""
-        result["next"] = f"{suggestions[0]['reason']}，可以考虑{pick['item']}{holder}。"
+        holder = f"，有空格可给{pick['champion']}" if pick["champion"] else ""
+        availability = "手上有" if pick["ready"] else "现在能合" if pick["craftable_now"] else "后续可以留意"
+        result["next"] = f"按已看到的牌，{group['reason']}，{availability}{pick['item']}{holder}。"
     return result
 
 

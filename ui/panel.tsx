@@ -42,6 +42,7 @@ type ChatMode = typeof chatModes[number]
 type CatalogueIssue = { resource: string; status: "stale" | "unavailable"; checked_at?: string }
 type DisplayMode = "normal" | "focus" | "fullscreen"
 type CompanionState = {
+  voice?: { connection: string; activity: string; receipts: boolean }
   live?: {
     in_progress: number
     background_queries?: number
@@ -442,6 +443,17 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
           </Card>
         )}
 
+        {state?.voice && (
+          <div className="jcc-voice-status" role="status">
+            <Inline gap={8} wrap align="center">
+              <StatusBadge tone={state.voice.connection === "connected" ? "success" : "default"}>
+                {t(`panel.voiceConnection.${state.voice.connection}`)}
+              </StatusBadge>
+              {state.voice.activity !== "idle" && <strong>{t(`panel.voiceActivity.${state.voice.activity}`)}</strong>}
+              {!state.voice.receipts && <Text>{t("panel.noPlaybackReceipt")}</Text>}
+            </Inline>
+          </div>
+        )}
         {state?.live && (
           <details className="jcc-call-history">
             <summary>
