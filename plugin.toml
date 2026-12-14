@@ -4,7 +4,7 @@
 id = "jcc_yui_companion"
 name = "Yui 金铲铲陪伴"
 type = "plugin"
-version = "0.10.2"
+version = "0.10.3"
 entry = "plugin.plugins.jcc_yui_companion:YuiJccCompanion"
 description = "让 Yui 在 Windows 上陪你打金铲铲之战，结合实战给出弈子配装、选强化、补羁绊和追牌建议。"
 short_description = "Yui 的金铲铲之战端游陪伴插件"
@@ -137,4 +137,5 @@ startup_failure = "fail"
 "system.network:connect" = { reason = "查询官网图鉴、B 站攻略和本机猫娘计划当前角色的语音连接状态。", hosts = ["jcc.qq.com", "game.gtimg.cn", "api.bilibili.com", "127.0.0.1"] }
 
 [permissions.ask]
+"system.process:spawn" = { reason = "可选。接受游戏浮窗或聊天卡片邀请时，用系统安装的 Edge 打开本机金铲铲战术面板。" }
 "plugin_sdk.main_agent.conversations:read" = { reason = "可选。面板打开时接收当前角色的输入、回复和播放事件，只使用状态与临时编号，不保存聊天正文。" }

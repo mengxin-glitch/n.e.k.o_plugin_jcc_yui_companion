@@ -15,6 +15,7 @@ from plugin.sdk.plugin import ChatCard, Err, Ok, SdkError
 
 from .capture import Window, Windows, game_window_executable, is_pc_launcher, windows_api
 from .look_feedback import VISION_NOTICE
+from .panel_window import open_panel
 
 if TYPE_CHECKING:
     from plugin.sdk.plugin import NekoPluginBase
@@ -30,6 +31,7 @@ INVITATION_TEXT = "要一起玩金铲铲吗？"
 MATCH_CHANGE_TEXT = "检测到新的金铲铲游戏窗口。可以在陪伴面板选择「新一局」或「继续本局」。"
 INVITATION_HTML = f"""
 <strong>开金铲铲啦，这把要我陪你吗？</strong>
+<p>接受邀请会同时打开金铲铲战术面板。</p>
 <p>边看边聊会在空闲时约每 6 秒在本机识别前台棋盘，最长 90 分钟，可随时暂停。{VISION_NOTICE}</p>
 <div class="choices">
   <button type="button" data-neko-action="watch">边看边聊</button>
@@ -154,7 +156,9 @@ async def _present_invitation(host: NekoPluginBase, role: str, offer: LaunchInvi
         "html": INVITATION_HTML,
         "css": INVITATION_CSS,
         "actions": {
-            choice: {"entry": INVITE_ACTION, "args": {"token": offer.token, "decision": choice}}
+            choice: {"entry": INVITE_ACTION, "args": {
+                "token": offer.token, "decision": choice, "show_panel": choice != "skip",
+            }}
             for choice in INVITE_DECISIONS
         },
     }
@@ -184,8 +188,8 @@ async def _poll_launch(session: CompanionSession, now: float, *, enabled: bool) 
         return ready
 
 
-async def answer_launch_invitation(session: CompanionSession, token: str, decision: str):
-    result = await _answer(session, token, decision)
+async def answer_launch_invitation(session: CompanionSession, token: str, decision: str, *, show_panel: bool = False):
+    result = await _answer(session, token, decision, show_panel=show_panel)
     with session.lock:
         invitation = session.invitation
         if not invitation or invitation.token != token or not invitation.resolution or not invitation.floating:
@@ -195,7 +199,7 @@ async def answer_launch_invitation(session: CompanionSession, token: str, decisi
     return result
 
 
-async def _answer(session: CompanionSession, token: str, decision: str):
+async def _answer(session: CompanionSession, token: str, decision: str, *, show_panel: bool):
     with session.lock:
         if not session.invitation or session.invitation.token != token or decision not in INVITE_DECISIONS:
             return Ok({"message": "这张邀请已结束。"})
@@ -233,7 +237,23 @@ async def _answer(session: CompanionSession, token: str, decision: str):
         else:
             session.start_quiet(new_match=new_match, keep_plan=True)
             invitation.resolution = "安静陪聊已开启。想聊这局，随时喊我。"
-        return Ok({"message": invitation.resolution})
+        message = invitation.resolution
+
+    if show_panel is True:
+        hint = await asyncio.to_thread(open_panel, session.host)
+        if hint:
+            message += hint
+            with session.lock:
+                invitation.resolution = message
+            try:
+                session.host.push_message(
+                    source=session.host.plugin_id, target_lanlan=session.role,
+                    visibility=["chat", "hud"], ai_behavior="blind",
+                    parts=[{"type": "text", "text": hint}], coalesce_key="jcc-panel-open",
+                )
+            except Exception as error:
+                session.host.logger.warning(f"金铲铲面板提示未提交（{type(error).__name__}）")
+    return Ok({"message": message})
 
 
 async def check_launch_invitation(host: NekoPluginBase, session: CompanionSession, now: float):

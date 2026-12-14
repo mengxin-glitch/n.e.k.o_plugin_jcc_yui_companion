@@ -30,6 +30,8 @@ Lanlan 实时语音回合恢复和离线思考请求的 17 张图片上限需要
 
 ## 近期更新
 
+- 0.10.3 在开局浮窗或聊天邀请里点「边看边聊」或「安静陪聊」，会一并打开本机战术面板。已打开的独立窗口会恢复显示。点「这次跳过」或直接在面板回应时不会重复打开。
+- **Invitation and tactics.** Accepting a pop-up or chat invitation opens the local tactics page in a Microsoft Edge app window. On hosts with permission controls, this uses the optional **Start external programs** permission. You can also open the page from the companion panel.
 - 0.10.2 在棋盘前台按住 `Ctrl` 和左侧 `Alt`，用鼠标左键拖动 Yui 本体或对话框顶栏，松手后放开快捷键。角色位置锁定时先点开小锁。也可以在战术面板或陪伴页点「调整位置」，或说「让我挪一下你」。临时调整持续 20 秒，点「完成调整」可提前结束。时间到了还在拖动时，等鼠标松开再恢复棋盘穿透。
 - **Move Yui and chat.** With the game in front, hold Ctrl and left Alt to drag the unlocked character or the chat title bar. Alternatively, choose **Move Yui & chat** for a 20-second adjustment window. Mouse passthrough resumes after you finish dragging.
 - 0.10.1 加入本地读盘。开启「边看边聊」后，空闲时约每 6 秒检查一次前台棋盘。战术面板「本局」显示最多 12 秒的候选读数。可问「本地读到了什么」，或在陪伴页点「本地识别自检」检查内置 OCR，样例在内存中生成。
@@ -115,6 +117,8 @@ Lanlan 实时语音回合恢复和离线思考请求的 17 张图片上限需要
 在「对位」区填写侦察到的对手弈子并运行分析，可查看对手威胁、活跃羁绊、同行弈子，以及当前背包可做的针对装备。结果结合本局已确认的阵容、装备和官网资料。没有录入对手时，Yui 会提示补充；图鉴匹配不上的名字也会单独提示。「本局」里的「阵容当前需求」和「选秀建议」可分别按按钮运行。顶部连胜或连败只显示当前对局已确认的识别结果。
 
 在「金铲铲陪伴」里点「打开金铲铲专属面板」可直接进入游戏工作区。桌面快捷方式会把此页面打开为独立窗口。该窗口和桌宠共用猫娘计划当前的插件进程，请保持猫娘计划和插件运行。
+
+从邀请打开独立窗口使用 Windows 注册的 Microsoft Edge。支持细分权限的猫娘计划需要为插件允许可选的「启动外部程序」。未授权或系统找不到 Edge 时，陪伴模式仍会生效，聊天中会提示手动入口。麦克风由猫娘计划的「语音控制」单独开启。
 
 「装备适配与性价比」可沿用已报阵容和库存，也可以指定弈子、形态和最多三件装备。面板会列出适配理由、已持有成装、所需散件、装备格和装备效果。适配收益相同时，优先省散件的方案。
 

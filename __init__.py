@@ -552,6 +552,7 @@ class YuiJccCompanion(NekoPluginBase):
             "properties": {
                 "token": {"type": "string", "minLength": 24, "maxLength": 24},
                 "decision": {"type": "string", "enum": list(INVITE_DECISIONS)},
+                "show_panel": {"type": "boolean"},
             },
             "required": ["token", "decision"],
             "additionalProperties": False,
@@ -560,5 +561,5 @@ class YuiJccCompanion(NekoPluginBase):
         persist=False,
         timeout=5,
     )
-    async def answer_launch_invitation(self, token: str, decision: str, **_):
-        return await answer_launch_invitation(self.session, token, decision)
+    async def answer_launch_invitation(self, token: str, decision: str, show_panel: bool = False, **_):
+        return await answer_launch_invitation(self.session, token, decision, show_panel=show_panel)

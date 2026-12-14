@@ -62,6 +62,8 @@ def test_quiet_launch_pops_once_and_preserves_the_players_board(monkeypatch, cho
     host = Mock()
     view = SimpleNamespace(close=AsyncMock())
     host.ctx.create_view = AsyncMock(return_value=view)
+    open_panel = Mock(return_value="")
+    monkeypatch.setattr(invitation, "open_panel", open_panel)
     session = CompanionSession(host)
     monkeypatch.setattr(session, "_capture_problem", lambda: "")
     monkeypatch.setattr(session.voice, "refresh", AsyncMock())
@@ -82,17 +84,45 @@ def test_quiet_launch_pops_once_and_preserves_the_players_board(monkeypatch, cho
         for now in (4, 6):
             await invitation.check_launch_invitation(host, session, now)
         assert session.mode == "quiet" and not session.vision_acknowledged
-        assert (await invitation.answer_launch_invitation(session, token, choice)).is_ok
+        args = fields["actions"][choice]["args"]
+        assert args["show_panel"] == (choice != "skip")
+        assert (await invitation.answer_launch_invitation(session, **args)).is_ok
         view.close.assert_awaited_once()
         assert session.mode == expected and session.vision_acknowledged == (choice == "watch")
         assert session.match_generation == generation and session.match.view(time.monotonic())[0]["gold"] == 35
         assert session.invitation is None
-        await invitation.answer_launch_invitation(session, token, "watch")
+        await invitation.answer_launch_invitation(session, token, "watch", show_panel=True)
+        assert open_panel.call_count == (0 if choice == "skip" else 1)
         assert session.mode == expected
         await invitation.check_launch_invitation(host, session, 8)
         host.ctx.create_view.assert_awaited_once()
         host.ctx.create_card.assert_not_called()
         host.ctx.images.upload.assert_not_called()
+
+    asyncio.run(check())
+
+
+def test_chat_card_panel_failure_preserves_watching_and_reports_manual_entry(monkeypatch):
+    monkeypatch.setattr(invitation, "windows_api", lambda: GameWindows(BOARD))
+    monkeypatch.setattr(invitation, "sys", SimpleNamespace(platform="win32"))
+    host = Mock()
+    host.ctx.create_card = AsyncMock()
+    session = CompanionSession(host)
+    monkeypatch.setattr(session, "_capture_problem", lambda: "")
+
+    def unavailable(owner):
+        assert owner is host and not session.lock.locked()
+        return "请手动打开专属面板。"
+
+    monkeypatch.setattr(invitation, "open_panel", unavailable)
+
+    async def check():
+        for now in (0, 2):
+            await invitation.check_launch_invitation(host, session, now)
+        args = host.ctx.create_card.await_args.kwargs["actions"]["watch"]["args"]
+        result = await invitation.answer_launch_invitation(session, **args)
+        assert "请手动打开" in result.unwrap()["message"] and session.mode == "watching"
+        assert host.push_message.call_args.kwargs["coalesce_key"] == "jcc-panel-open"
 
     asyncio.run(check())
 
@@ -349,6 +379,8 @@ def test_invitation_card_retry_reuses_token_then_removes_actions_after_accepting
     monkeypatch.setattr(invitation, "time", SimpleNamespace(monotonic=lambda: clock.now))
     card = SimpleNamespace(update=AsyncMock())
     host = Mock()
+    open_panel = Mock(return_value="")
+    monkeypatch.setattr(invitation, "open_panel", open_panel)
     host.ctx.create_card = AsyncMock(side_effect=[OSError("test card transport error"), card])
     session = CompanionSession(host)
 
@@ -370,6 +402,7 @@ def test_invitation_card_retry_reuses_token_then_removes_actions_after_accepting
         assert VISION_NOTICE in host.ctx.create_card.await_args.kwargs["html"]
 
         await invitation.answer_launch_invitation(session, token, "accept")
+        open_panel.assert_not_called()
         assert session.mode == "quiet"
         await poll(13)
         assert card.update.await_args.kwargs["actions"] == {}

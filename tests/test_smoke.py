@@ -82,7 +82,8 @@ def test_review_permissions_and_defaults() -> None:
         "api.bilibili.com",
         "127.0.0.1",
     ]
-    assert set(manifest["permissions"]["ask"]) == {"plugin_sdk.main_agent.conversations:read"}
+    assert set(manifest["permissions"]["ask"]) == {"plugin_sdk.main_agent.conversations:read", "system.process:spawn"}
+    assert "system.process:spawn" not in manifest["permissions"]["require"]
 
 
 def test_license_and_version_match_between_repository_and_manifest() -> None:
