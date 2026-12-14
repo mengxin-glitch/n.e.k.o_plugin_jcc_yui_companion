@@ -140,6 +140,147 @@ def test_board_drag_passes_through_both_overlays_only_until_release():
     assert desktop.styles == original
 
 
+def test_release_during_overlay_discovery_cannot_make_the_next_pet_drag_pass_through():
+    desktop = Desktop()
+    desktop.styles[CHAT] = WS_EX_TOPMOST
+    desktop.visible.add(CHAT)
+    original = desktop.styles.copy()
+    guard = GameMousePassthrough(desktop, "")
+    desktop.held = True
+    assert guard.update(True, 1)
+
+    def release_over_chat(*_):
+        desktop.held = False
+        desktop.target = CHAT
+        return desktop.visible.copy()
+
+    desktop.visible_overlays = release_over_chat
+    desktop.save_style = Mock(wraps=desktop.save_style)
+    desktop.point = (1750, 400)
+    assert guard.update(True, 1.02)
+    desktop.save_style.assert_not_called()
+    assert not guard.drag.held and not guard.drag.passing and guard.drag.origin is None
+    desktop.held = True
+    assert guard.update(True, 1.04)
+    desktop.point, desktop.target = (500, 300), BOARD
+    assert guard.update(True, 1.06)
+    assert desktop.styles == original and not desktop.saved
+
+
+@pytest.mark.parametrize("boundary", ["focus", "title", "disabled", "during_scan"])
+def test_interrupted_board_drag_does_not_resume_after_a_temporary_restore_failure(boundary):
+    desktop = Desktop()
+    desktop.styles[CHAT] = WS_EX_TOPMOST | WS_EX_LAYERED
+    desktop.visible.add(CHAT)
+    original = desktop.styles.copy()
+    guard = GameMousePassthrough(desktop, "")
+    desktop.held = True
+    assert guard.update(True, 1)
+    desktop.point = (1750, 400)
+    assert guard.update(True, 1.02)
+    assert desktop.saved_style(CHAT) & WS_EX_TOPMOST
+
+    restore = desktop.restore_chat
+    desktop.restore_chat = lambda _: False
+    if boundary == "focus":
+        desktop.foreground = None
+    elif boundary == "title":
+        desktop.capture.title = lambda _: "Other app"
+    elif boundary == "during_scan":
+        desktop.capture.foreground = Mock(side_effect=[BOARD, None])
+    with pytest.raises(OSError):
+        guard.update(boundary != "disabled", 1.4)
+    assert not guard.drag.passing and guard.drag.origin is None and guard.game is None
+    assert guard.overlays == {CHAT}
+
+    desktop.restore_chat = restore
+    desktop.foreground = BOARD
+    desktop.capture.title = lambda _: "jkchess_hd"
+    desktop.capture.foreground = lambda: desktop.foreground
+    desktop.point = (1400, 600)
+    assert guard.update(True, 1.9)
+    assert desktop.styles == original and not desktop.saved and not guard.overlays
+    desktop.held = False
+    assert guard.update(True, 2)
+    desktop.held = True
+    assert guard.update(True, 2.02)
+    desktop.point = (1760, 300)
+    assert guard.update(True, 2.04) and desktop.saved
+    desktop.held = False
+    assert guard.update(True, 2.06)
+    assert desktop.styles == original and not desktop.saved
+
+
+def test_disabling_and_reenabling_mid_drag_waits_for_release_without_sampling_disabled_input():
+    desktop = Desktop()
+    guard = GameMousePassthrough(desktop, "")
+    desktop.held = True
+    assert guard.update(True, 1)
+    desktop.point = (1750, 400)
+    assert guard.update(True, 1.02) and desktop.saved
+    desktop.capture.mouse_button_down = Mock(side_effect=lambda: desktop.held)
+    assert not guard.update(False, 1.04)
+    assert not guard.update(False, 1.1)
+    desktop.capture.mouse_button_down.assert_not_called()
+    assert not desktop.saved
+    assert guard.update(True, 1.2)
+    desktop.point = (1400, 500)
+    assert guard.update(True, 1.22)
+    assert not desktop.saved and guard.drag.origin is None
+    desktop.held = False
+    assert guard.update(True, 1.24)
+    desktop.held = True
+    assert guard.update(True, 1.26)
+    desktop.point = (1750, 400)
+    assert guard.update(True, 1.28) and desktop.saved
+
+
+@pytest.mark.parametrize("failure", ["read", "write", "forget"])
+def test_release_retries_a_temporary_style_failure_only_while_the_window_still_has_our_marker(monkeypatch, failure):
+    desktop = Desktop()
+    desktop.styles[CHAT] = WS_EX_TOPMOST
+    desktop.visible.add(CHAT)
+    original = desktop.styles.copy()
+    guard = GameMousePassthrough(desktop, "")
+    desktop.held = True
+    assert guard.update(True, 1)
+    desktop.point = (1750, 400)
+    assert guard.update(True, 1.02)
+    desktop.held = False
+    with monkeypatch.context() as patch:
+        if failure == "read":
+            style = desktop.style
+            patch.setattr(desktop, "style", lambda window: None if window == CHAT else style(window))
+        elif failure == "write":
+            set_style = desktop.set_style
+            patch.setattr(desktop, "set_style", lambda window, value: window != CHAT and set_style(window, value))
+        else:
+            forget = desktop.forget_style
+            patch.setattr(desktop, "forget_style", lambda window: None if window == CHAT else forget(window))
+        with pytest.raises(OSError):
+            guard.update(True, 1.04)
+    assert guard.overlays == {CHAT} and desktop.saved_style(CHAT)
+    assert guard.update(True, 1.55)
+    assert desktop.styles == original and not desktop.saved and not guard.overlays
+
+
+def test_temporary_loss_of_a_saved_overlay_during_drag_still_restores_it_on_release(monkeypatch):
+    desktop = Desktop()
+    original = desktop.styles.copy()
+    guard = GameMousePassthrough(desktop, "")
+    desktop.held = True
+    assert guard.update(True, 1)
+    desktop.point = (1750, 400)
+    assert guard.update(True, 1.02)
+    with monkeypatch.context() as patch:
+        style = desktop.style
+        patch.setattr(desktop, "style", lambda window: None if window == TOUCH else style(window))
+        assert not guard.update(True, 1.03)
+    desktop.held = False
+    assert guard.update(True, 1.04)
+    assert desktop.styles == original and not desktop.saved and not guard.overlays
+
+
 def test_drag_source_uses_capture_before_child_hit_and_checks_process():
     pointer = BoardPointer.__new__(BoardPointer)
     pointer.capture = SimpleNamespace(window={1: BOARD, 2: PET}.get)

@@ -227,14 +227,13 @@ class GameMousePassthrough:
         saved = self.desktop.saved_style(window)
         if saved and (style := self.desktop.style(window)) is not None:
             restored = (style & ~MOUSE_PASSTHROUGH) | (saved & MOUSE_PASSTHROUGH)
-            # False means Windows discarded the handle. Its properties disappear with it.
             if restored == style or self.desktop.set_style(window, restored):
                 needs_topmost = saved & WS_EX_TOPMOST and not style & WS_EX_TOPMOST and self.desktop.is_chat(window)
                 if not needs_topmost or self.desktop.restore_chat(window):
                     self.desktop.forget_style(window)
-                elif self.desktop.saved_style(window):
-                    # A live window can reject SetWindowPos without setting a Win32 error.
-                    raise OSError("Failed to restore chat window position")
+        # A destroyed window loses its marker. A live one can transiently reject a read or write.
+        if saved and self.desktop.saved_style(window):
+            raise OSError("Desktop overlay restore is still pending")
         self.overlays.discard(window)
 
     def recover(self):
@@ -252,27 +251,31 @@ class GameMousePassthrough:
         if failure is not None:
             raise failure
 
+    def _leave_board(self):
+        # End ownership before restoring windows. A failed restore must not revive the old drag.
+        self.drag.leave_board()
+        self.game = None
+        self.rescan_at = 0.0
+        self.restore()
+
     def update(self, enabled: bool, now: float, *, adjust_until: float = 0.0, always_pass: bool = False) -> bool:
         api = self.desktop.capture
         foreground = api.foreground() if enabled else None
-        if foreground != self.foreground:
-            self.restore()
-            self.drag.leave_board()
+        if foreground != self.foreground or (self.game is None and self.overlays):
+            self._leave_board()
             self.foreground = foreground
-            self.game = None
-            self.rescan_at = 0.0
-        if self.game is None and (self.drag.held or self.adjusting):
-            if not enabled or not api.mouse_button_down():
-                self.drag.held = False
-                self.adjusting = False
+        if not enabled:
+            self.adjusting = False
+            return False
+        if self.game is None and (self.drag.held or self.adjusting) and not api.mouse_button_down():
+            self.drag.held = False
+            self.adjusting = False
         if foreground is None:
             return False
         if now >= self.rescan_at:
             # The board can acquire its title after its foreground window is created.
             if not is_board_target(api, foreground, self.game_executable):
-                self.restore()
-                self.drag.leave_board()
-                self.game = None
+                self._leave_board()
                 self.rescan_at = now + 0.25
                 return False
             self.game = foreground
@@ -285,8 +288,9 @@ class GameMousePassthrough:
             self.adjusting = requested
             self.rescan_at = 0.0
         if self.adjusting:
-            self.restore()
+            self.drag.held = held
             self.drag.leave_board()
+            self.restore()
             if now >= self.rescan_at:
                 self.rescan_at = now + 0.25
             return False
@@ -305,9 +309,13 @@ class GameMousePassthrough:
                 self._restore_overlay(disappeared)
             self.overlays.update(visible)
         if api.foreground() != self.game:
-            self.restore()
-            self.drag.leave_board()
+            self._leave_board()
             return False
+        # Enumerating the overlays can outlast a quick drop on the right side of the board.
+        if held and not always_pass and not api.mouse_button_down():
+            self.drag.update(self.game, self.desktop.pointer, False, False)
+            self.restore()
+            return True
         return self._pass_overlays()
 
     def _pass_overlays(self) -> bool:
@@ -315,7 +323,8 @@ class GameMousePassthrough:
         for overlay in tuple(self.overlays):
             style = self.desktop.style(overlay)
             if style is None:
-                self.overlays.discard(overlay)
+                if not self.desktop.saved_style(overlay):
+                    self.overlays.discard(overlay)
                 protected = False
                 continue
             lower_chat = bool(style & WS_EX_TOPMOST) and self.desktop.is_chat(overlay)
