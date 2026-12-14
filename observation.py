@@ -51,8 +51,6 @@ class BoardObservation:
                 coalesce_key=coalesce_key,
             )
             if result.get("submitted") is True:
-                if not notice:
-                    self.session.voice.submitted(time.monotonic())
                 return True
             self.host.logger.warning(f"金铲铲消息未提交（{coalesce_key}）")
         except Exception as error:
@@ -194,6 +192,7 @@ class BoardObservation:
                 session.event_narration.mark_submitted(narration_decision, submitted, submitted_at)
                 if key == self._watch_key() and session.mode == "watching":
                     if submitted:
+                        session.voice.submitted(submitted_at)
                         session.settle_tip(narration_decision.events, submitted_at)
                     session.next_watch = max(session.next_watch, submitted_at + AUTOMATIC_RETRY_SECONDS)
             return
@@ -280,6 +279,7 @@ class BoardObservation:
                 if request is None and session.mode != "watching":
                     return
                 if accepted:
+                    session.voice.submitted(time.monotonic())
                     session.pending_look = None
                     if session.local_board and request and session.mode == "watching":
                         session.local_board.schedule(Frame(frame.jpeg, frame.fingerprint, frame.window),

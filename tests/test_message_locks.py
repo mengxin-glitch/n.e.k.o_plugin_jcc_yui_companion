@@ -1,4 +1,5 @@
 import asyncio
+import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -63,9 +64,10 @@ def test_invitation_hud_can_reenter_after_card_is_attached(monkeypatch):
 
 
 @pytest.mark.parametrize("action", ["lineup_question", "reaction_delivery"])
-@pytest.mark.parametrize("new_match", [False, True])
-def test_tactics_only_records_the_latest_delivery_in_this_match(action, new_match):
+@pytest.mark.parametrize("change", ["newer", "new_match", "exit"])
+def test_tactics_only_records_the_latest_delivery_in_this_match(action, change):
     session = CompanionSession(Mock())
+    session.mode = "quiet"
     panel = TacticsPanel(session, Mock())
     panel.references.catalogue.cached_season.return_value = None
     panel.lineups = {"mode": "browse", "entries": [{"name": "test", "lineup_id": "1"}]}
@@ -81,22 +83,27 @@ def test_tactics_only_records_the_latest_delivery_in_this_match(action, new_matc
     def push(**message):
         locked.append(session.lock.locked())
         if len(locked) == 1 and not locked[0]:
-            if new_match:
+            if change == "exit":
+                session.pause_for_game_exit()
+                return {"submitted": True}
+            if change == "new_match":
                 with session.lock:
                     session.reset_match()
                     session.reaction = MatchReaction("battle_loss", session.persona_id)
-            else:
-                ask("newer")
+                return {"submitted": True}
+            ask("newer")
             return {"submitted": False}
         return {"submitted": True}
 
     session.host.push_message.side_effect = push
     ask("older")
-    assert locked == ([False] if new_match else [False, False])
+    assert locked == ([False, False] if change == "newer" else [False])
     delivery = panel.state()[action]
-    if new_match:
+    if change != "newer":
         assert delivery is None
+        assert session.voice.view({}, time.monotonic())["activity"] == "idle"
     else:
+        assert session.voice.view({}, time.monotonic())["activity"] == "waiting"
         assert delivery["submitted"] is True
         if action == "lineup_question":
             assert delivery["question"] == "newer"

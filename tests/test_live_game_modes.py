@@ -10,6 +10,7 @@ from plugin.plugins.jcc_yui_companion.companion import CompanionSession
 from plugin.plugins.jcc_yui_companion.live_dialogue import REPLY_GRACE_SECONDS, STILL_WORKING, LiveDialogue
 from plugin.plugins.jcc_yui_companion.observation import BoardObservation
 from plugin.plugins.jcc_yui_companion.prompts import DAILY_CHAT_GUIDE
+from plugin.plugins.jcc_yui_companion.tactical_dialogue import Decision
 
 
 def test_profiles_accept_names_paths_and_legacy_settings():
@@ -363,6 +364,9 @@ def test_game_exit_clears_transient_mouse_and_position_state_but_keeps_preferenc
     session.input_notice_retry_at = 50
     session.match_board_pid = 123
     session.waiting_for_board = True
+    session.remember_decision(
+        Decision("equipment", "羊刀给金克丝。"), 0,
+    )
 
     assert session.pause_for_game_exit() == ""
     assert session.input_enabled and session.input_always_pass
@@ -370,6 +374,7 @@ def test_game_exit_clears_transient_mouse_and_position_state_but_keeps_preferenc
     assert session.input_game_pid is None
     assert not session.input_notice_pids and session.input_notice_retry_at == 0
     assert session.match_board_pid is None and not session.waiting_for_board
+    assert session.last_decision is None
 
 
 def test_read_only_queries_answer_within_budget_and_finish_in_background():

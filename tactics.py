@@ -365,6 +365,7 @@ class TacticsPanel:
                     return self._decisions(latest, self._current_analysis(latest)).get(key, (None,))[0] == token
 
                 if current():
+                    session.voice.submitted(now)
                     session.remember_decision(decision, now, current=current)
         return {"status": "submitted" if submitted else "failed"}
 
@@ -737,6 +738,8 @@ class TacticsPanel:
         with session.lock:
             if number == self._question_number and generation == session.match_generation:
                 self._lineup_question = (generation, {**details, "submitted": submitted})
+                if submitted:
+                    session.voice.submitted(time.monotonic())
         return {"status": "ok" if submitted else "not_submitted"}
 
     def _ask(self, role: str, text: str, key: str, label: str) -> bool:
@@ -751,10 +754,7 @@ class TacticsPanel:
                 priority=5,
                 coalesce_key=key,
             )
-            submitted = result.get("submitted") is True
-            if submitted:
-                self.session.voice.submitted(time.monotonic())
-            return submitted
+            return result.get("submitted") is True
         except Exception as error:
             host.logger.warning(f"金铲铲{label}未提交（{type(error).__name__}）")
             return False
@@ -792,4 +792,6 @@ class TacticsPanel:
         with session.lock:
             if number == self._reaction_number and generation == session.match_generation and reaction is session.reaction:
                 self._reaction_delivery = (generation, reaction, submitted)
+                if submitted:
+                    session.voice.submitted(time.monotonic())
         return submitted

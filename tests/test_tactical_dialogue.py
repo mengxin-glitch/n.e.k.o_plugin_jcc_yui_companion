@@ -119,6 +119,7 @@ def test_delivery_failure_retries_and_reentrant_reset_does_not_resurrect_a_resul
     session.host.push_message.side_effect = reset
     assert panel.explain("equipment", token)["status"] == "updated"
     assert not panel.state()["explanation"] and not session.last_decision
+    assert session.voice.view({}, time.monotonic())["activity"] == "idle"
 
 
 def test_lineup_and_augment_explanations_use_visible_choices_and_reject_stale_data():

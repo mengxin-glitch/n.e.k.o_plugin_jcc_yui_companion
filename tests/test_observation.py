@@ -227,7 +227,7 @@ def test_panel_vision_does_not_accept_generic_controls_cross_action_or_stale_tok
 
 
 def test_stopping_inside_host_delivery_cannot_restore_a_stale_frame(monkeypatch):
-    _, host, session, board = setup_observation(monkeypatch, Mock(return_value=Frame(b"x", b"abc", BOARD)))
+    clock, host, session, board = setup_observation(monkeypatch, Mock(return_value=Frame(b"x", b"abc", BOARD)))
     locked = []
 
     def stop(**message):
@@ -244,6 +244,32 @@ def test_stopping_inside_host_delivery_cannot_restore_a_stale_frame(monkeypatch)
     assert locked == [False]
     assert session.mode == "idle" and not session.capturing
     assert session.screen_observation is session.look_result is session.last_frame is None
+    assert session.voice.view({}, clock.now)["activity"] == "idle"
+
+
+@pytest.mark.parametrize("mode", ["idle", "quiet", "watching"])
+def test_exit_during_explicit_look_retires_pending_capture_and_old_receipts(monkeypatch, mode):
+    clock, host, session, board = setup_observation(monkeypatch, Mock(return_value=Frame(b"x", b"abc", BOARD)))
+    session.mode = mode
+    session.watch_until = clock.now + 300
+    session.match.update({"round": "4-2", "gold": 27}, "player", clock.now)
+
+    async def exit_during_upload(*args, **kwargs):
+        session.pause_for_game_exit()
+        return {"type": "image", "url": "/old"}
+
+    host.ctx.images.upload.side_effect = exit_during_upload
+
+    async def check():
+        await session.companion(action="look", from_panel=True)
+        await board.observe_board()
+        host.ctx.images.upload.assert_awaited_once()
+        host.push_message.assert_not_called()
+        assert session.pending_look is session.screen_observation is session.look_result is None
+        assert session.match.view(clock.now)[0] == {"round": "4-2", "gold": 27}
+        assert session.mode == ("quiet" if mode == "watching" else mode)
+
+    asyncio.run(check())
 
 
 def test_automatic_watch_skips_small_changes_and_explicit_look_sends_anyway(monkeypatch):
@@ -456,12 +482,14 @@ def test_narration_acknowledges_only_its_own_batch(monkeypatch, outcome):
         assert state["pending_count"] == 1
         if outcome == "new_match":
             assert state["last_submission"] is None
+            assert session.voice.view({}, clock.now)["activity"] == "idle"
         if outcome == "retry":
             await board.observe_board()
             assert len(locked) == 1
             clock.now += session.event_narration.retry_seconds
         await board.observe_board()
         assert locked == [False, False]
+        assert session.voice.view({}, clock.now)["activity"] == "waiting"
         text = host.push_message.call_args.kwargs["parts"][0]["text"]
         assert second["summary"] in text
         assert (first["summary"] in text) is (outcome == "retry")

@@ -136,6 +136,7 @@ class CompanionSession:
         self.screen_observation: ScreenObservation | None = None
         self.match_launch = 0
         self.match_board_pid: int | None = None
+        self._board_exited = False
         self.match_needs_confirmation = False
         self.match_confirmation_round: str | None = None
         self.waiting_for_board = False
@@ -275,6 +276,7 @@ class CompanionSession:
             self.position_active = False
             self.match_launch = 0
             self.match_board_pid = None
+            self._board_exited = False
             self.waiting_for_board = False
         else:
             self.mark_launch_handled("陪伴已开启。")
@@ -334,6 +336,7 @@ class CompanionSession:
     def confirm_match(self):
         self.match_launch = self.launch.number if self.launch.is_open else 0
         self.match_board_pid = self.launch.board_pid
+        self._board_exited = False
         self.waiting_for_board = False
         self.clear_match_confirmation()
 
@@ -392,8 +395,10 @@ class CompanionSession:
             return False
         board_pid = self.launch.board_pid
         new_launch = self.launch.is_open and self.launch.number != self.match_launch
-        new_board = board_pid is not None and self.match_board_pid not in (None, board_pid)
-        if (new_launch and self.mode == "quiet" and not self.match_outcome and not self.match.current_round
+        # The launcher can outlive a closed board and keep the same launch number.
+        returned = self._board_exited and board_pid is not None
+        new_board = returned or (board_pid is not None and self.match_board_pid not in (None, board_pid))
+        if ((new_launch or returned) and self.mode == "quiet" and not self.match_outcome and not self.match.current_round
                 and not self.match.review and not self.match.view(time.monotonic())[0] and not self.pending_look):
             self.clear_observation()
             self.confirm_match()
@@ -622,17 +627,25 @@ class CompanionSession:
             self.input_game_pid = None
             self.input_notice_pids.clear()
             self.input_notice_retry_at = 0.0
+            if self.match_board_pid is not None:
+                self._board_exited = True
             self.match_board_pid = None
             self.waiting_for_board = False
-            if self.mode != "watching":
-                return ""
-            self.mode = "quiet"
+            self.last_decision = None
+            # Retire pending tools, panel receipts and one-shot looks in every mode.
+            self.match_generation += 1
+            self.match_revision += 1
+            self.recent_events = ()
+            self.recent_events_at = 0.0
             self.event_narration.clear()
             self.match.clear_event_basis()
             self.clear_observation()
             self.last_frame = None
             self.watch_until = 0.0
             self.next_watch = 0.0
+            if self.mode != "watching":
+                return ""
+            self.mode = "quiet"
         return "金铲铲已关闭，先停下看图，本局记录还在。重新打开后说「继续本局」或「开新一局」就能接着聊。"
 
     async def companion(self, *, action: str, details: str = "", round: str | None = None, outcome: str | None = None,

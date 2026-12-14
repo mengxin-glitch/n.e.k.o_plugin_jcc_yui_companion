@@ -456,6 +456,42 @@ def test_second_board_asks_once_while_launcher_remains_open(monkeypatch):
     asyncio.run(check())
 
 
+@pytest.mark.parametrize("choice", ["resume_match", "new_match"])
+def test_process_exit_with_lobby_open_requires_one_choice_for_the_returning_board(monkeypatch, choice):
+    windows = GameWindows(BOARD)
+    windows.background = [LOBBY]
+    monkeypatch.setattr(invitation, "windows_api", lambda: windows)
+    monkeypatch.setattr(invitation, "sys", SimpleNamespace(platform="win32"))
+    host = Mock()
+    session = CompanionSession(host)
+    monkeypatch.setattr(session, "_capture_problem", lambda: "")
+    panel = TacticsPanel(session, ReferenceQueries(session))
+
+    async def check():
+        await session.companion(action="watch", from_panel=True)
+        await invitation.check_launch_invitation(host, session, 1)
+        session.match.update({"round": "4-2", "gold": 27}, "player", time.monotonic())
+        windows.current, windows.background = LOBBY, []
+        await invitation.check_launch_invitation(host, session, 3)
+        assert session.pause_for_game_exit()
+        await invitation.check_launch_invitation(host, session, 11)
+        assert not session.match_needs_confirmation
+        windows.current, windows.background = NEXT_BOARD, [LOBBY]
+        for now in (13, 15):
+            await invitation.check_launch_invitation(host, session, now)
+        assert session.match_needs_confirmation and panel.state()["facts"] == {}
+        assert session.match.current_round == "4-2"
+        assert host.push_message.call_count == 1
+        assert host.push_message.call_args.kwargs["coalesce_key"] == "jcc-match-change"
+        await session.companion(action=choice)
+        await invitation.check_launch_invitation(host, session, 17)
+        assert not session.match_needs_confirmation and session.match_board_pid == NEXT_BOARD.process_id
+        assert panel.state()["facts"] == ({"round": "4-2", "gold": 27} if choice == "resume_match" else {})
+        assert host.push_message.call_count == 1
+
+    asyncio.run(check())
+
+
 def test_reopened_window_holds_old_facts_until_panel_selects_resume_or_new_match(monkeypatch):
     windows = GameWindows(BOARD)
     monkeypatch.setattr(invitation, "windows_api", lambda: windows)
