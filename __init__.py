@@ -37,7 +37,10 @@ from .shared_screen import frame_reader
 from .tactics import LINEUP_MODES, SEARCH_CATEGORIES, TacticsPanel
 from .tool_registration import register_tools
 
-PANEL_ACTIONS = ("start", "quiet", "stop", "new_match", "resume_match", "restore_mouse", "pass_mouse")
+PANEL_ACTIONS = (
+    "start", "quiet", "stop", "new_match", "resume_match", "restore_mouse", "pass_mouse",
+    "adjust_position", "finish_position",
+)
 
 
 @neko_plugin

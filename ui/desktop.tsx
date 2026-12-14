@@ -100,6 +100,7 @@ export default function Desktop({ client }: { client: DesktopClient }) {
     : companion.state?.game_detected ? "panel.launcherDetected" : "panel.gameNotDetected"
   // The companion panel does not poll inside this window, so refresh faster while a prompt waits for the player.
   const pending = companion.state
+  const positionControl = companion.actions.find(action => action.id === "companion_control")
   const voice = pending?.voice
   const persona = pending?.personas?.find(item => item.id === pending.persona)
   const catalogue = pending?.catalogue
@@ -108,7 +109,7 @@ export default function Desktop({ client }: { client: DesktopClient }) {
     ? t(`look.${pending.look_status}`, { role, defaultValue: t("panel.waitingForBoard") })
     : pending?.look_feedback
   const needsFastRefresh = Boolean(
-    pending?.look_pending || pending?.look_status === "sent" || pending?.launch_invitation
+    pending?.look_pending || pending?.look_status === "sent" || pending?.launch_invitation || pending?.position_seconds
     || voice?.connection === "connected" || voice?.connection === "connecting" || (voice && voice.activity !== "idle")
     || pending?.match_needs_confirmation || pending?.waiting_for_board || pending?.event_narration?.pending_count,
   )
@@ -122,13 +123,13 @@ export default function Desktop({ client }: { client: DesktopClient }) {
     const refresh = () => {
       if (document.visibilityState === "visible") void client.refresh().catch(() => {})
     }
-    const timer = setInterval(refresh, needsFastRefresh ? 2000 : 5000)
+    const timer = setInterval(refresh, pending?.position_seconds ? 1000 : needsFastRefresh ? 2000 : 5000)
     document.addEventListener("visibilitychange", refresh)
     return () => {
       clearInterval(timer)
       document.removeEventListener("visibilitychange", refresh)
     }
-  }, [client, needsFastRefresh])
+  }, [client, needsFastRefresh, Boolean(pending?.position_seconds)])
 
   async function refresh() {
     setRefreshing(true)
@@ -207,12 +208,26 @@ export default function Desktop({ client }: { client: DesktopClient }) {
             {connected && section !== "companion" && !activePrompt && (
               <MatchControls companion={companion} ended={Boolean(tactics.state?.match_outcome)} />
             )}
+            {connected && section !== "companion" && positionControl && pending?.mouse_assist && !pending.mouse_passthrough_issue && (
+              <ActionButton action={positionControl} tone={pending.position_seconds ? "primary" : "default"}
+                values={{ action: pending.position_seconds ? "finish_position" : "adjust_position" }}>
+                <span className="jcc-move-label">
+                  <span aria-hidden="true" className={pending.position_seconds ? "jcc-icon jcc-icon-done" : "jcc-icon jcc-icon-move"} />
+                  {pending.position_seconds
+                    ? t("panel.finishPosition", { seconds: pending.position_seconds })
+                    : t("panel.adjustPosition")}
+                </span>
+              </ActionButton>
+            )}
             <button type="button" className="jcc-refresh" disabled={refreshing} onClick={refresh}
               title={t(refreshing ? "desktop.refreshing" : "panel.refresh")} aria-label={t("panel.refresh")}>
               <span className="jcc-icon jcc-icon-refresh" aria-hidden="true" />
             </button>
           </div>
         </header>
+        {connected && section !== "companion" && (pending?.position_seconds || pending?.position_active) && (
+          <div className="jcc-feedback" role="status">{t("panel.moving")}</div>
+        )}
         {error && (
           <div className="jcc-connection-error">
             <Alert tone="warning" message={error} />

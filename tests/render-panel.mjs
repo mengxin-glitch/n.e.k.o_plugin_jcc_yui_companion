@@ -29,7 +29,7 @@ function context(id, locale, messages) {
     : ["tactics_equipment", "tactics_analyze", "tactics_lineups", "tactics_search", "tactics_reaction",
       "tactics_explain", "tactics_auto_explain"];
   const state = main ? {
-    role: "YUI", mode: "quiet", game_installation: { status: "checking" },
+    role: "YUI", mode: "quiet", mouse_assist: true, game_installation: { status: "checking" },
     last_board_source: "shared", last_board_age: 3, sharing_supported: true,
     launch_invitation: "1".repeat(24),
     voice: { connection: "connected", activity: "analyzing", receipts: false },
@@ -79,7 +79,7 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
           const body = route.request().postDataJSON();
           const action = url.pathname.split("/").at(-1);
           const isInvitation = action === "answer_launch_invitation";
-          const isMain = isInvitation || action === "test_local_board";
+          const isMain = isInvitation || action === "test_local_board" || action === "companion_control";
           if (body.surface_id !== (isMain ? "main" : "tactics") || route.request().headers()["x-csrf-token"] !== "fixture") {
             errors.push("Unexpected surface or missing token");
           }
@@ -88,6 +88,10 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
               errors.push("Unexpected launch response");
             }
             delete states.main.state.launch_invitation;
+          } else if (action === "companion_control") {
+            if (body.args.action === "adjust_position") states.main.state.position_seconds = 20;
+            else if (body.args.action === "finish_position") delete states.main.state.position_seconds;
+            else errors.push(`Unexpected mouse action ${body.args.action}`);
           } else if (action === "test_local_board") {
             states.main.state.local_test = "ready";
           } else if (action === "tactics_auto_explain") {
@@ -123,6 +127,15 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
       await page.locator(".jcc-urgent").getByText(messages["panel.invite"], { exact: true }).waitFor();
       await page.locator(".jcc-urgent").getByRole("button", { name: messages["panel.acceptAndWatch"] }).waitFor();
+      async function adjustPosition() {
+        const adjust = page.getByRole("button", { name: messages["panel.adjustPosition"], exact: true });
+        await adjust.click();
+        await page.getByText(messages["panel.moving"], { exact: true }).waitFor();
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+        await page.getByRole("button", { name: messages["panel.finishPosition"].replace("{seconds}", "20"), exact: true }).click();
+        await adjust.waitFor();
+      }
+      await adjustPosition();
       await page.locator(".jcc-urgent").getByRole("button", { name: messages["panel.skipInvite"] }).click();
       await page.locator(".jcc-urgent").waitFor({ state: "hidden" });
       await page.getByText(messages["panel.voiceConnection.connected"], { exact: true }).first().waitFor();
@@ -160,6 +173,7 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
       assert.equal(await toggle.isChecked(), true);
       await page.locator(".jcc-nav-button").filter({ hasText: messages["desktop.companion"] }).click();
       await page.getByText(messages["panel.noPlaybackReceipt"]).waitFor();
+      await adjustPosition();
       await page.getByRole("button", { name: messages["panel.localTest"] }).click();
       await page.getByText(messages["panel.localReady"], { exact: true }).waitFor();
       await page.getByText(messages["panel.sharedBoard"].replace("{seconds}", "3"), { exact: true }).waitFor();

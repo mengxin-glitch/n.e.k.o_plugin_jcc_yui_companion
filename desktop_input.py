@@ -212,6 +212,7 @@ class GameMousePassthrough:
         self.game: Window | None = None
         self.overlays: set[Window] = set()
         self.rescan_at = 0.0
+        self.adjusting = False
 
     @classmethod
     def for_current_host(cls, game_executable: str) -> GameMousePassthrough | None:
@@ -248,7 +249,7 @@ class GameMousePassthrough:
         if failure is not None:
             raise failure
 
-    def update(self, enabled: bool, now: float) -> bool:
+    def update(self, enabled: bool, now: float, *, adjust_until: float = 0.0) -> bool:
         api = self.desktop.capture
         foreground = api.foreground() if enabled else None
         if foreground != self.foreground:
@@ -256,21 +257,37 @@ class GameMousePassthrough:
             self.foreground = foreground
             self.game = None
             self.rescan_at = 0.0
+        if self.adjusting and self.game is None and (not enabled or not api.mouse_button_down()):
+            self.adjusting = False
         if foreground is None:
             return False
         if now >= self.rescan_at:
-            self.rescan_at = now + 0.25
             # The board can acquire its title after its foreground window is created.
             if not is_board_target(api, foreground, self.game_executable):
                 self.restore()
                 self.game = None
+                self.rescan_at = now + 0.25
                 return False
             self.game = foreground
+        if self.game is None or api.foreground() != self.game:
+            return False
+        # Avoid changing the target of a drag that is already in progress.
+        requested = now < adjust_until or api.position_chord()
+        if requested != self.adjusting and not api.mouse_button_down():
+            self.adjusting = requested
+            self.rescan_at = 0.0
+        if self.adjusting:
+            self.restore()
+            if now >= self.rescan_at:
+                self.rescan_at = now + 0.25
+            return False
+        if now >= self.rescan_at:
+            self.rescan_at = now + 0.25
             visible = self.desktop.visible_overlays(foreground, self.overlays)
             for disappeared in self.overlays - visible:
                 self._restore_overlay(disappeared)
             self.overlays.update(visible)
-        if self.game is None or api.foreground() != self.game:
+        if api.foreground() != self.game:
             return False
         protected = bool(self.overlays)
         for overlay in tuple(self.overlays):
@@ -337,11 +354,12 @@ class GameInputMonitor:
                 now = time.monotonic()
                 with session.lock:
                     active = session.input_enabled and not session.path_error
+                    adjust_until = session.position_until
                 try:
                     if not recovered:
                         guard.recover()
                         recovered = True
-                    current = guard.update(active, now)
+                    current = guard.update(active, now, adjust_until=adjust_until)
                 except Exception as error:
                     if not isinstance(error, OSError):
                         unexpected_failures += 1
@@ -351,6 +369,7 @@ class GameInputMonitor:
                         first_failure = session.input_issue != "failed"
                         session.input_issue = "failed"
                         session.input_game_pid = None
+                        session.position_active = False
                     if first_failure:
                         detail = getattr(error, "winerror", None) or type(error).__name__
                         self.logger.warning(f"金铲铲桌宠鼠标放行遇到临时错误，正在重试（{detail}）")
@@ -363,6 +382,7 @@ class GameInputMonitor:
                     protected = current
                 with session.lock:
                     session.input_game_pid = guard.game.process_id if current and guard.game else None
+                    session.position_active = guard.adjusting is True
                     session.input_issue = ""
                 self._shutdown.wait(0.05 if active else 0.25)
         except OSError as error:
@@ -378,6 +398,7 @@ class GameInputMonitor:
         finally:
             with session.lock:
                 session.input_game_pid = None
+                session.position_active = False
             if guard is not None:
                 for _ in range(3):
                     try:

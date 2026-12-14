@@ -27,7 +27,7 @@ WATCH_EXPIRED_NOTICE = (
     f"边看边聊已满 {WATCH_DURATION_SECONDS // 60} 分钟，先转为安静陪聊，本局记录还在。"
     "想继续让我看，在陪伴面板点「边看边聊」或直接喊我。"
 )
-MOUSE_NOTICE = "金铲铲棋盘已放行鼠标，聊天浮窗会退到游戏后面。切出游戏后恢复点按。"
+MOUSE_NOTICE = "金铲铲棋盘已放行鼠标，聊天浮窗已退到游戏后面。"
 
 
 class BoardObservation:

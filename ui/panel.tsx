@@ -66,6 +66,8 @@ type CompanionState = {
   waiting_for_board?: boolean
   watch_expired?: boolean
   mouse_assist?: boolean
+  position_seconds?: number
+  position_active?: boolean
   mouse_passthrough?: boolean
   mouse_passthrough_issue?: "host_layout" | "failed"
   invite_on_launch?: boolean
@@ -192,7 +194,7 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
   }
 
   const monitorStatus = mode !== undefined && (
-    mode !== "idle" || state?.invite_on_launch === true || state?.look_pending === true
+    mode !== "idle" || state?.invite_on_launch === true || state?.look_pending === true || Boolean(state?.position_seconds)
     || Boolean(state?.look_status) || equipment?.status === "checking" || matchNeedsConfirmation
     || gameChat?.preference === "auto"
   )
@@ -243,9 +245,9 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
       } finally {
         refreshing = false
       }
-    }, 2000)
+    }, state?.position_seconds ? 1000 : 2000)
     return () => clearInterval(timer)
-  }, [props.api, monitorStatus, props.desktop])
+  }, [props.api, monitorStatus, props.desktop, Boolean(state?.position_seconds)])
 
   async function toggleFocusMode() {
     clearError()
@@ -284,7 +286,9 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
                     {t(`panel.installation.${installation.status}`)}
                   </StatusBadge>
                 )}
-                {state?.mouse_passthrough && <StatusBadge tone="success">{t("panel.mouseReady")}</StatusBadge>}
+                {state?.position_seconds || state?.position_active
+                  ? <StatusBadge tone="info">{t("panel.moving")}</StatusBadge>
+                  : state?.mouse_passthrough && <StatusBadge tone="success">{t("panel.mouseReady")}</StatusBadge>}
                 {state?.role && <Text>{t("panel.role", { role: state.role })}</Text>}
               </Inline>
               <Inline gap={8} wrap>
@@ -397,7 +401,23 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
                   </ActionButton>
                 </>
               )}
-              {control && state && (!state.mouse_passthrough_issue || state.mouse_assist) && (
+              {control && state?.mouse_assist && !state.mouse_passthrough_issue && (
+                <ActionButton
+                  action={control}
+                  values={{ action: state.position_seconds ? "finish_position" : "adjust_position" }}
+                  tone={state.position_seconds ? "primary" : "default"}
+                  onResult={clearError}
+                  onError={showError}
+                >
+                  <span className="jcc-move-label">
+                    {props.desktop && <span aria-hidden="true" className={state.position_seconds ? "jcc-icon jcc-icon-done" : "jcc-icon jcc-icon-move"} />}
+                    {state.position_seconds
+                      ? t("panel.finishPosition", { seconds: state.position_seconds })
+                      : t("panel.adjustPosition")}
+                  </span>
+                </ActionButton>
+              )}
+              {control && state && !state.position_seconds && (!state.mouse_passthrough_issue || state.mouse_assist) && (
                 <ActionButton
                   action={control}
                   values={{ action: state.mouse_assist ? "restore_mouse" : "pass_mouse" }}

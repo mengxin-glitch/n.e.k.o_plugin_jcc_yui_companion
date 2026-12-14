@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from plugin.plugins.jcc_yui_companion import desktop_input
+from plugin.plugins.jcc_yui_companion import YuiJccCompanion, companion, desktop_input
 from plugin.plugins.jcc_yui_companion.capture import Window, windows_api
 from plugin.plugins.jcc_yui_companion.companion import CompanionSession
 from plugin.plugins.jcc_yui_companion.desktop_input import (
@@ -38,7 +38,10 @@ class Desktop:
             foreground=lambda: self.foreground,
             title=lambda _: "jkchess_hd",
             executable=lambda _: r"C:\Games\jkchess_hd.exe",
+            position_chord=lambda: self.chord,
+            mouse_button_down=lambda: self.held,
         )
+        self.chord = self.held = False
         self.foreground = BOARD
         self.styles = {PET: WS_EX_TOPMOST, TOUCH: WS_EX_LAYERED, UNRELATED: APP_WINDOW}
         self.visible = {PET, TOUCH}
@@ -298,6 +301,105 @@ def test_lowered_chat_stays_behind_board_when_host_reclaims_mouse():
     assert not guard.overlays
 
 
+@pytest.mark.parametrize("trigger", ["timer", "keys"])
+def test_reposition_restores_pet_touch_and_chat_and_waits_for_release(trigger):
+    desktop = Desktop()
+    desktop.styles[CHAT] = WS_EX_TOPMOST | WS_EX_LAYERED
+    desktop.visible.add(CHAT)
+    original = desktop.styles.copy()
+    guard = GameMousePassthrough(desktop, "")
+    assert guard.update(True, 1)
+    protected = desktop.styles.copy()
+    desktop.chord = trigger == "keys"
+    until = 22 if trigger == "timer" else 0
+    desktop.held = True
+    assert guard.update(True, 2, adjust_until=until)
+    assert desktop.styles == protected and not guard.adjusting
+    desktop.held = False
+    assert not guard.update(True, 2.05, adjust_until=until)
+    assert desktop.styles == original and guard.adjusting and not desktop.saved
+    desktop.held = True
+    desktop.chord = False
+    assert not guard.update(True, 23, adjust_until=until)
+    assert desktop.styles == original
+    desktop.foreground = CHAT
+    assert not guard.update(True, 23.05)
+    desktop.foreground = BOARD
+    assert not guard.update(True, 23.10)
+    desktop.held = False
+    assert guard.update(True, 23.15)
+    assert not guard.adjusting and desktop.styles == protected
+    guard.restore()
+    assert desktop.styles == original
+
+
+def test_position_chord_is_only_checked_on_the_board_and_excludes_altgr():
+    desktop = Desktop()
+    desktop.capture.position_chord = Mock(return_value=True)
+    desktop.capture.title = lambda _: "Other app"
+    guard = GameMousePassthrough(desktop, "")
+    assert not guard.update(True, 0)
+    assert not guard.update(False, 1)
+    desktop.capture.position_chord.assert_not_called()
+    pressed = {0x11, 0xA5}
+    api = desktop_input.Windows.__new__(desktop_input.Windows)
+    api.get_key_state = lambda code: 0x8000 if code in pressed else 0
+    assert not api.position_chord()
+    pressed.add(0xA4)
+    assert api.position_chord()
+
+
+def test_releasing_drag_on_desktop_clears_temporary_adjustment():
+    desktop = Desktop()
+    guard = GameMousePassthrough(desktop, "")
+    desktop.chord = True
+    assert not guard.update(True, 1) and guard.adjusting
+    desktop.held = True
+    desktop.foreground = None
+    desktop.chord = False
+    assert not guard.update(True, 1.1) and guard.adjusting
+    desktop.held = False
+    assert not guard.update(True, 1.2) and not guard.adjusting
+    desktop.foreground = BOARD
+    assert guard.update(True, 1.3)
+
+
+def test_panel_and_voice_share_position_timer_without_restarting_match(monkeypatch):
+    clock = SimpleNamespace(now=10.0)
+    monkeypatch.setattr(companion, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    session = CompanionSession(Mock())
+    plugin = SimpleNamespace(session=session)
+    monkeypatch.setattr(session, "_capture_problem", lambda: "")
+
+    async def check():
+        await session.companion(action="watch", from_panel=True)
+        session.match.update({"round": "3-2", "gold": 54}, "player", clock.now)
+        identity = session.decision_context()
+        deadline = session.watch_until
+        result = await YuiJccCompanion.companion_control(plugin, action="adjust_position")
+        assert result.unwrap()["position_seconds"] == 20
+        clock.now += 6.2
+        assert (await session.companion(action="status"))["position_seconds"] == 14
+        await session.companion(action="finish_position")
+        assert session.input_enabled and session.position_until == 0
+        await session.companion(action="adjust_position")
+        clock.now += 21
+        assert "position_seconds" not in await session.companion(action="status")
+        assert session.mode == "watching" and session.watch_until == deadline
+        assert session.decision_context() == identity and session.match.view(clock.now)[0]["gold"] == 54
+        await session.companion(action="adjust_position")
+        await session.companion(action="restore_mouse")
+        assert not session.input_enabled and not session.position_until
+        await session.companion(action="adjust_position")
+        assert not session.input_enabled and not session.position_until
+        await session.companion(action="pass_mouse")
+        await session.companion(action="adjust_position")
+        session.pause_for_game_exit()
+        assert not session.position_until
+
+    asyncio.run(check())
+
+
 def test_disabling_passthrough_retries_failed_chat_restore(monkeypatch):
     desktop = Desktop()
     desktop.styles[CHAT] = WS_EX_TOPMOST
@@ -378,6 +480,8 @@ def test_native_chat_overlay_passes_mouse_to_board_and_restores(monkeypatch):
         assert board and unrelated and chat
         capture = SimpleNamespace(
             window=api.window,
+            position_chord=lambda: False,
+            mouse_button_down=lambda: False,
             title=lambda window: "jkchess_hd" if window == board else api.title(window),
             executable=lambda window: r"C:\Games\jkchess_hd.exe" if window == board else api.executable(window),
             foreground=lambda: board,
@@ -398,6 +502,11 @@ def test_native_chat_overlay_passes_mouse_to_board_and_restores(monkeypatch):
         assert win32gui.WindowFromPoint((45, 45)) == board.handle
         assert guard.update(True, 2)
         assert chat in guard.overlays
+        assert not guard.update(True, 2.05, adjust_until=22)
+        assert win32gui.WindowFromPoint((45, 45)) == chat.handle
+        assert native.style(chat) == before
+        assert guard.update(True, 22, adjust_until=22)
+        assert win32gui.WindowFromPoint((45, 45)) == board.handle
 
         GameMousePassthrough(native, "").recover()
         assert native.style(chat) == before
@@ -441,6 +550,8 @@ def test_native_host_touch_surface_is_tracked_outside_the_character_bounds(monke
         assert board_window and pet and touch
         capture = SimpleNamespace(
             window=api.window,
+            position_chord=lambda: False,
+            mouse_button_down=lambda: False,
             title=lambda window: "jkchess_hd" if window == board_window else api.title(window),
             executable=lambda window: r"C:\Games\jkchess_hd.exe" if window == board_window else api.executable(window),
             foreground=lambda: board_window,
@@ -456,6 +567,12 @@ def test_native_host_touch_surface_is_tracked_outside_the_character_bounds(monke
         assert win32gui.WindowFromPoint((65, 45)) == board
         assert guard.overlays == {touch}
 
+        capture.position_chord = lambda: True
+        assert not guard.update(True, 1.05)
+        assert win32gui.WindowFromPoint((65, 45)) == touch_handle
+        capture.position_chord = lambda: False
+        assert guard.update(True, 1.1)
+        assert win32gui.WindowFromPoint((65, 45)) == board
         assert not guard.update(False, 2)
         assert native.style(touch) == touch_before
         assert win32gui.WindowFromPoint((65, 45)) == touch_handle

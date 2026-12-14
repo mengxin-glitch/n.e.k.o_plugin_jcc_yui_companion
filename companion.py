@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import ntpath
 import sys
 import time
@@ -53,6 +54,7 @@ if TYPE_CHECKING:
     from .local_board import LocalBoardReader
 
 WATCH_DURATION_SECONDS = 90 * 60
+POSITION_SECONDS = 20
 EVENT_DISPLAY_SECONDS = 45
 # Several observations can arrive close together while the player changes
 # screens. Keep a short merge window so the panel and the next reply retain the
@@ -140,6 +142,8 @@ class CompanionSession:
         self.automatic_reaction: MatchReaction | None = None
         self.match_outcome: str | None = None
         self.input_enabled = True
+        self.position_until = 0.0
+        self.position_active = False
         self.input_game_pid: int | None = None
         self.input_issue = ""
         self.input_notice_pids: set[int] = set()
@@ -262,6 +266,8 @@ class CompanionSession:
     def set_mode(self, mode: str):
         if mode == "idle":
             self.input_enabled = False
+            self.position_until = 0.0
+            self.position_active = False
             self.match_launch = 0
             self.match_board_pid = None
             self.waiting_for_board = False
@@ -600,6 +606,7 @@ class CompanionSession:
     def pause_for_game_exit(self) -> str:
         """Stop screenshots after 金铲铲之战 closes; keep the match record for a relaunch."""
         with self.lock:
+            self.position_until = 0.0
             if self.mode != "watching":
                 return ""
             self.mode = "quiet"
@@ -647,7 +654,16 @@ class CompanionSession:
                 if self.waiting_for_board:
                     return {"mode": self.mode, "message": "本局记录还在，等棋盘窗口回来就能继续。"}
                 return {"mode": self.mode, "message": "已继续刚才这局，记录还在。"}
+            if action in ("adjust_position", "finish_position"):
+                if action == "adjust_position" and self.input_enabled:
+                    self.position_until = now + POSITION_SECONDS
+                    return {"mode": self.mode, "position_seconds": POSITION_SECONDS,
+                            "message": "可以拖动我的角色和对话框顶栏了。20 秒后自动恢复游戏鼠标放行。"}
+                self.position_until = 0.0
+                return {"mode": self.mode, "position_seconds": 0,
+                        "message": "已结束临时调整。" if self.input_enabled else "桌宠和对话框已可点按。"}
             if action in ("restore_mouse", "pass_mouse"):
+                self.position_until = 0.0
                 self.input_enabled = action == "pass_mouse"
                 if self.input_enabled:
                     self.input_notice_pids.clear()
@@ -779,7 +795,11 @@ class CompanionSession:
                     and invitation and not invitation.resolution and invitation.launch == self.launch.number
                 ):
                     result["launch_invitation"] = invitation.token
-                if self.input_game_pid is not None and self.input_enabled:
+                if self.input_enabled and now < self.position_until:
+                    result["position_seconds"] = math.ceil(self.position_until - now)
+                if self.input_enabled and self.position_active:
+                    result["position_active"] = True
+                elif self.input_game_pid is not None and self.input_enabled:
                     result["mouse_passthrough"] = True
                 if self.input_issue:
                     result["mouse_passthrough_issue"] = self.input_issue

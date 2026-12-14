@@ -17,6 +17,7 @@ const { renderToString } = requireHost("@vue/server-renderer");
 const navigationIcons = {
   match: "Monitor", lineup: "Grid", equipment: "Box", matchup: "Aim",
   videos: "VideoPlay", library: "Reading", companion: "Headset", refresh: "RefreshRight",
+  move: "Rank", done: "Check",
 };
 const iconRules = await Promise.all(Object.entries(navigationIcons).map(async ([id, name]) => {
   const svg = await renderToString(iconNode(icons[name]));

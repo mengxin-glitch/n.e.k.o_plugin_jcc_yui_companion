@@ -12,6 +12,7 @@ COMPANION_ACTION_DESCRIPTION = (
     "persona=玩家明确要求切换金铲铲陪玩人设，填写 persona。"
     "game_mode=玩家明确要求切换聊天模式，填写 game_mode；切到游戏聊天并说了在玩什么时同时填 game。"
     "restore_mouse=恢复桌宠和聊天浮窗的鼠标点按。pass_mouse=让挡住棋盘的桌宠和聊天浮窗放行鼠标。"
+    "adjust_position=临时允许拖动角色和对话框，20 秒后恢复放行。finish_position=提前结束临时调整。"
 )
 
 COMPANION_DETAILS_DESCRIPTION = "look 时带上玩家想确认的问题，以及玩家明确说的是谁的棋盘。finish 时可填写玩家说的名次或关键回合。"
@@ -30,6 +31,7 @@ COMPANION_TOOL_DESCRIPTION = (
     "玩家明确说「切到游戏模式」「切回日常」或「恢复自动切换」时，用 game_mode 操作和对应的 game、daily 或 auto。"
     "玩家说「我在玩原神，切游戏模式」时，game_mode=game 并填 game=原神。"
     "询问当前是什么聊天模式时用 status，根据 game_chat 的 preference、active 和 game 回答。"
+    "玩家说「让我挪一下你」「我要调整聊天框位置」等，用 adjust_position。说「调好了」且正在调整时用 finish_position。"
     "询问有哪些人设、各自偏好或会怎么判断时用 status，按 personas 的 approach 回答。"
     "玩家说「这轮赢了」「这轮输了」「我吃鸡了」时，用 reaction 记下明确的结果。"
     "只有明确表示要结束或复盘时才用 finish，已知整局结果可以一并填写 outcome。"
