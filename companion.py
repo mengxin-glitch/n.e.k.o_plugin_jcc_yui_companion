@@ -481,6 +481,12 @@ class CompanionSession:
         self.look_result = LookStatus.SENT
         self.look_ack_deadline = now + LOOK_ACK_SECONDS
 
+    def waiting_for_analysis(self, now: float) -> bool:
+        """Protect the observation ID until the coach acknowledges the requested frame."""
+        if self.look_result == LookStatus.SENT and now >= self.look_ack_deadline:
+            self.look_result = LookStatus.ACK_TIMEOUT
+        return self.look_result in (LookStatus.SENT, LookStatus.ACK_TIMEOUT)
+
     def mark_look_read(self, observation: ScreenObservation):
         if observation.requested and self.look_result in (LookStatus.SENT, LookStatus.ACK_TIMEOUT):
             self.look_result = LookStatus.READ
@@ -732,8 +738,7 @@ class CompanionSession:
             if action == "status":
                 pending = self.pending_look if self.pending_look and now < self.pending_look.expires_at else None
                 match_facts, match_provenance = self.match.view(now)
-                if self.look_result == LookStatus.SENT and now >= self.look_ack_deadline:
-                    self.look_result = LookStatus.ACK_TIMEOUT
+                self.waiting_for_analysis(now)
                 result = {
                     "mode": self.mode,
                     "look_pending": pending is not None,

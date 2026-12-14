@@ -495,6 +495,33 @@ def test_first_chat_look_waits_for_permission_and_reports_if_read_is_unconfirmed
     asyncio.run(check())
 
 
+def test_unanswered_request_keeps_its_id_and_local_reader_until_manual_retry(monkeypatch):
+    captures = Mock(return_value=Frame(b"board", bytes([50] * 336), BOARD))
+    clock, host, session, board = setup_observation(monkeypatch, captures)
+    session.local_board = Mock()
+
+    async def check():
+        await session.companion(action="watch", from_panel=True)
+        await session.companion(action="look", from_panel=True)
+        await board.observe_board()
+        first = session.screen_observation
+        session.local_board.schedule.reset_mock()
+        for elapsed in (23, 100, 180):
+            clock.now += elapsed
+            await board.observe_board()
+        assert session.screen_observation is first
+        assert session.local_board.schedule.call_count == 3
+        assert session.look_result == LookStatus.ACK_TIMEOUT
+        host.ctx.images.upload.assert_awaited_once()
+        await session.companion(action="look", from_panel=True)
+        await board.observe_board()
+        assert session.screen_observation is not first and host.ctx.images.upload.await_count == 2
+        session.mark_look_read(session.screen_observation)
+        assert not session.waiting_for_analysis(clock.now)
+
+    asyncio.run(check())
+
+
 def test_wording_is_shown_again_if_the_first_confirmation_expires(monkeypatch):
     clock, host, session, board = setup_observation(monkeypatch, Mock())
 

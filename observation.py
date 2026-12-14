@@ -78,7 +78,7 @@ class BoardObservation:
             return False
         if request is not None:
             return now < request.expires_at
-        if session.mode != "watching":
+        if session.mode != "watching" or session.waiting_for_analysis(now):
             return False
         # A new player turn can start while the capture or image upload is in flight.
         if session.conversation_busy(now):
@@ -151,6 +151,10 @@ class BoardObservation:
             if session.waiting_for_board:
                 return
             player_busy = session.conversation_busy(now)
+            if request is None and session.waiting_for_analysis(now):
+                if session.mode == "watching" and session.local_board and not player_busy:
+                    session.local_board.schedule()
+                return
             session.expire_tip(now)
             narration_decision = session.event_narration.tick(
                 now,

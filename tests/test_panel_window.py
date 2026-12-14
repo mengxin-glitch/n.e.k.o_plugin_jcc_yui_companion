@@ -21,6 +21,7 @@ def desktop(monkeypatch):
     monkeypatch.setattr(panel_window, "windows_api", lambda: api)
     monkeypatch.setattr(panel_window, "edge_executable", lambda: EDGE)
     monkeypatch.setattr(panel_window, "raise_panel", Mock())
+    monkeypatch.setattr(panel_window, "time", SimpleNamespace(sleep=Mock()))
     monkeypatch.setattr(panel_window, "os", SimpleNamespace(startfile=Mock()))
     return host, api
 
@@ -29,7 +30,8 @@ def test_invitation_opens_only_current_local_plugin_page(desktop, monkeypatch):
     host, api = desktop
     api.visible_windows.return_value = [Window(5, 1)]
     api.title.return_value = "金铲铲 · Yui 陪伴"
-    api.executable.return_value = r"C:\other\msedge.exe"
+    api.executable.side_effect = [r"C:\other\msedge.exe", EDGE]
+    api.window.return_value = Window(5, 1)
     network = SimpleNamespace(resolve_user_plugin_base=lambda: "http://127.0.0.1:49321")
     monkeypatch.setitem(sys.modules, "config.network", network)
     assert panel_window.open_panel(host) == ""
@@ -37,6 +39,13 @@ def test_invitation_opens_only_current_local_plugin_page(desktop, monkeypatch):
         EDGE, arguments="--app=http://127.0.0.1:49321/plugin/jcc_yui_companion/ui/", show_cmd=4,
     )
     panel_window.raise_panel.assert_not_called()
+
+
+def test_browser_acceptance_without_a_window_reports_manual_entry(desktop):
+    host, _ = desktop
+    assert panel_window.MANUAL_OPEN in panel_window.open_panel(host)
+    panel_window.os.startfile.assert_called_once()
+    assert panel_window.time.sleep.call_count == 4
 
 
 @pytest.mark.parametrize("title", sorted(panel_window.PANEL_TITLES))

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import inspect
 import io
 import time
 from collections.abc import Callable
@@ -93,8 +94,15 @@ async def read_shared_board(host, role: str, path: str, pid: int | None, *, sinc
             # Some realtime clients omit lanlan_name. Always check the active voice role.
             if connection_state(await asyncio.to_thread(read_connection, role)) != "connected" or not authorized():
                 return None
-            records = await read(max_count=1, filter={"source": "screen"}, timeout=READ_TIMEOUT,
-                                 since_ts=max(time.time() - MAX_FRAME_AGE, since))
+            # The SDK facade can return a list directly, or an awaitable.
+            options = dict(max_count=1, filter={"source": "screen"}, timeout=READ_TIMEOUT,
+                           since_ts=max(time.time() - MAX_FRAME_AGE, since))
+            if inspect.iscoroutinefunction(read):
+                records = await read(**options)
+            else:
+                records = await asyncio.to_thread(read, **options)
+                if inspect.isawaitable(records):
+                    records = await records
         if hasattr(records, "unwrap_or"):
             records = records.unwrap_or([])
         if not records or not authorized():

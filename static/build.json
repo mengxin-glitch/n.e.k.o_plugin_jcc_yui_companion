@@ -11,7 +11,7 @@
     "ui/panel.tsx": "6268dd1f7f95298ef76cb8ccdc6408091fcdb0396538aaa442c68ca2b05f9559",
     "ui/tactics.tsx": "1d0d14ac6a76692c9428305a6d28ef1fd502ade0c6c66ee0eed72830e4190ea4",
     "ui/desktop.tsx": "e0a5337c25241adf369e99849832952ad742b90cebafadbc07d04d1c75ff7f49",
-    "i18n/en.json": "3a98280e5ce7612bda9e9c3dd40e769f62abea04ba7410afdaf542429f769bc7",
-    "i18n/zh-CN.json": "fedd00206f95fba9c5b69da6122d933af86e116a113b79da5495e33955e89263"
+    "i18n/en.json": "b12d67c1e3750d39e980b666a1a0ff360aab7cb06f9095594b2d608d6a860585",
+    "i18n/zh-CN.json": "04ace0b0d5fa516a001d3a7954e52c65d78e86e03445da6477fc3b4df696a661"
   }
 }

@@ -95,7 +95,9 @@ class LocalBoardReader:
             return None
         reading = self.reading
         if not reading or reading.context != self._context() or not 0 <= now - reading.observed_at <= READING_TTL:
-            return {"status": self.status if self.status != "read" else "waiting"}
+            if self.status == "reading" and self.task and not self.task.done():
+                return {"status": "reading"}
+            return {"status": "unavailable" if self.status == "unavailable" else "waiting"}
         season = self.catalogue.cached_season()
         if reading.season != (season.version if season else ""):
             return {"status": "waiting"}
@@ -181,7 +183,9 @@ class LocalBoardReader:
                 self.status = "read" if values else "waiting"
                 self.reading = BoardReading(values, now, frame.fingerprint, context, version) if values else None
         except CaptureUnavailable:
-            return
+            with session.lock:
+                if context == self._context():
+                    self.reading = None
         except Exception as error:
             with session.lock:
                 if self._active(context, time.monotonic()):
@@ -190,6 +194,10 @@ class LocalBoardReader:
                     if self.status == "unavailable":
                         self.next_scan = time.monotonic() + 60
             session.host.logger.debug(f"金铲铲本地读盘暂缓（{type(error).__name__}）")
+        finally:
+            with session.lock:
+                if context == self._context() and self.status == "reading":
+                    self.status = "waiting"
 
     async def close(self):
         self.closed = True

@@ -35,6 +35,6 @@ LOOK_TEXT = {
     LookStatus.PROCESSING_ERROR: "猫娘计划暂时处理不了游戏截图，可以再喊我试一次。",
     LookStatus.SENT: "画面已提交给猫娘计划，正在等 {role} 读取。",
     LookStatus.READ: "{role} 已读取画面，可以在角色聊天中继续问。",
-    LookStatus.ACK_TIMEOUT: "画面已提交。若 {role} 的聊天里还没有回复，可以重试一次。",
+    LookStatus.ACK_TIMEOUT: "{role} 的分析超时，自动发图已暂停。点「看一眼」重试。",
 }
 LOOK_FAILED = "这次没有拿到画面。"

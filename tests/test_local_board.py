@@ -13,6 +13,7 @@ from plugin.plugins.jcc_yui_companion.capture import Frame, Window
 from plugin.plugins.jcc_yui_companion.coach import MatchCoach
 from plugin.plugins.jcc_yui_companion.companion import CompanionSession, ScreenObservation
 from plugin.plugins.jcc_yui_companion.local_board import BoardReading, LocalBoardReader, supplement
+from plugin.plugins.jcc_yui_companion.look_feedback import LookStatus
 from plugin.plugins.jcc_yui_companion.reference_queries import ReferenceQueries
 from plugin.plugins.jcc_yui_companion.tactics import TacticsPanel
 
@@ -156,6 +157,20 @@ def test_single_flight_ocr_discards_late_answers_and_never_uploads(board, action
         session.host.push_message.assert_not_called()
         await reader.close()
         assert reader.reading is None
+
+    asyncio.run(check())
+
+
+def test_finished_ocr_task_cannot_leave_panel_stuck_reading(board):
+    reader = board.reader
+    reader.ocr.read = Mock(side_effect=local_board.CaptureUnavailable(LookStatus.DARK_FRAME))
+
+    async def check():
+        reader.schedule(FRAME)
+        await reader.task
+        assert reader.view(time.monotonic()) == {"status": "waiting"}
+        reader.status = "reading"
+        assert reader.view(time.monotonic()) == {"status": "waiting"}
 
     asyncio.run(check())
 

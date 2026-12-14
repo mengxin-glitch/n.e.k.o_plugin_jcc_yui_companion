@@ -30,6 +30,7 @@ Lanlan 实时语音回合恢复和离线思考请求的 17 张图片上限需要
 
 ## 近期更新
 
+- 0.10.4 主动点「看一眼」后会保留这次请求，等候对局分析。超过 40 秒未收到回执，自动发图暂停，已开启的本地识别继续运行。收到这次分析或手动重试成功后恢复。接受开局邀请后会核实战术窗口是否出现，启动较慢时给出手动入口。
 - 0.10.3 在开局浮窗或聊天邀请里点「边看边聊」或「安静陪聊」，会一并打开本机战术面板。已打开的独立窗口会恢复显示。点「这次跳过」或直接在面板回应时不会重复打开。
 - **Invitation and tactics.** Accepting a pop-up or chat invitation opens the local tactics page in a Microsoft Edge app window. On hosts with permission controls, this uses the optional **Start external programs** permission. You can also open the page from the companion panel.
 - 0.10.2 在棋盘前台按住 `Ctrl` 和左侧 `Alt`，用鼠标左键拖动 Yui 本体或对话框顶栏，松手后放开快捷键。角色位置锁定时先点开小锁。也可以在战术面板或陪伴页点「调整位置」，或说「让我挪一下你」。临时调整持续 20 秒，点「完成调整」可提前结束。时间到了还在拖动时，等鼠标松开再恢复棋盘穿透。

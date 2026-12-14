@@ -6,6 +6,7 @@ import ctypes
 import ntpath
 import os
 import sys
+import time
 from ctypes import wintypes
 from urllib.parse import urlsplit
 
@@ -61,6 +62,14 @@ def raise_panel(handle: int) -> None:
         raise ctypes.WinError(ctypes.get_last_error())
 
 
+def find_panel(api, edge: str):
+    for window in api.visible_windows():
+        if (api.title(window) in PANEL_TITLES and normalize_executable(api.executable(window)) == edge
+                and api.window(window.handle) == window):
+            return window
+    return None
+
+
 def open_panel(host) -> str:
     """Return a player-facing fallback if the host cannot show the window."""
     if sys.platform != "win32" or host.dedicated_panel_available is not True:
@@ -68,18 +77,25 @@ def open_panel(host) -> str:
     try:
         edge = edge_executable()
         api = windows_api()
-        for window in api.visible_windows():
-            if (api.title(window) in PANEL_TITLES and normalize_executable(api.executable(window)) == edge
-                    and api.window(window.handle) == window):
-                raise_panel(window.handle)
-                return ""
+        existing = find_panel(api, edge)
+        if existing:
+            raise_panel(existing.handle)
+            host.logger.info("金铲铲战术面板已复用")
+            return ""
         # Older N.E.K.O. desktops have no permissions facade. On newer hosts
         # the optional grant must exist before starting the system browser.
         permissions = getattr(host.ctx, "permissions", None)
         if permissions is not None and permissions.get(PANEL_PERMISSION).status != "granted":
             return "自动打开面板需要在插件权限里允许启动外部程序。" + MANUAL_OPEN
         os.startfile(edge, arguments=f"--app={panel_url()}", show_cmd=4)
-        return ""
+        # Shell acceptance alone cannot confirm that Edge created the window.
+        for delay in (0.15, 0.25, 0.45, 0.75):
+            time.sleep(delay)
+            if find_panel(api, edge):
+                host.logger.info("已检测到金铲铲战术面板窗口")
+                return ""
+        host.logger.warning("暂未检测到金铲铲战术面板窗口")
+        return "战术面板还在启动，若窗口没有出现，" + MANUAL_OPEN
     except Exception as error:
         host.logger.warning(f"金铲铲战术窗口打开失败（{type(error).__name__}）")
         return "战术窗口暂时打不开。" + MANUAL_OPEN

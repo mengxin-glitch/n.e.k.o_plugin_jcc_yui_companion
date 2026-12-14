@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import io
+import threading
 import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -58,6 +59,25 @@ def game(monkeypatch):
     monkeypatch.setattr(observation, "capture_game", fallback)
     return SimpleNamespace(host=host, session=session, tools=tools, record=record, local=local, fallback=fallback,
                            api=api, observer=observation.BoardObservation(host, session))
+
+
+@pytest.mark.parametrize("wrapped", [True, False])
+def test_sync_frame_facade_runs_off_loop_and_accepts_eager_or_wrapped_records(game, wrapped):
+    event_thread = threading.get_ident()
+    worker_threads = []
+
+    async def records():
+        return Ok([game.record])
+
+    def read(**options):
+        worker_threads.append(threading.get_ident())
+        return records() if wrapped else Ok([game.record])
+
+    game.host.bus.frames.get = read
+    asyncio.run(game.observer.observe_board())
+    assert len(worker_threads) == 1 and worker_threads[0] != event_thread
+    assert game.session.screen_observation.shared_id == game.record.frame_id
+    game.host.ctx.images.upload.assert_not_awaited()
 
 
 @pytest.mark.parametrize("requested", [True, False])
