@@ -216,6 +216,27 @@ def test_only_confirmed_automatic_board_gets_equipment_tip(kind):
         assert session.event_narration.view()["pending_count"] == 0
 
 
+def test_queued_craft_tip_expires_when_its_hero_data_changes():
+    session, refs, _, tools = setup()
+    session.mode = "watching"
+    session.watch_until = time.monotonic() + 100
+    session.screen_observation = ScreenObservation("own", time.monotonic())
+    data, rules = gear()
+    data["table_revisions"] = {"herourl": 1}
+    refs.equipment_reference = AsyncMock(return_value=(data, rules))
+    refs.catalogue.resource_status = Mock(return_value={"status": "current", "revision": 1})
+    asyncio.run(tools["jcc_coach"](
+        source="screen", focus="auto", observation_id="own",
+        screen_context={"view": "own_board", "evidence": "本人棋盘标记"},
+        snapshot={"round": "3-2", "health": 60, "gold": 40, "components": ["弓", "大棒"],
+                  "board": [{"name": "金克丝"}]},
+    ))
+    assert session.pending_tip and session.event_narration.view()["pending_count"] == 1
+    refs.catalogue.resource_status.return_value["revision"] = 2
+    session.expire_tip(time.monotonic())
+    assert session.pending_tip is None and session.event_narration.view()["pending_count"] == 0
+
+
 def test_personas_choose_between_viable_moves_and_pressure_wins_over_preferences():
     facts = {"health": 60, "gold": 45, "round": "3-2"}
     result = {"rules": {"priority": "buy_upgrade", "spend_gold": 2, "next": "买对子升星。"},

@@ -11,7 +11,7 @@ from .advisor import advice_facts, topic_facts
 from .advisor import clean_request as clean_advisor_request
 from .bilibili import BilibiliSearch
 from .catalogue_entries import NameKey, canonical_name, name_key_for, normalize
-from .equipment import clean_request
+from .equipment import cached_equipment, clean_request
 from .personas import PERSONAS
 from .prompts import EXPLANATION_GUIDE
 from .reactions import OUTCOME_LABELS, REACTION_GUIDE
@@ -93,7 +93,7 @@ class EquipmentView:
     request: dict
     generation: int
     inputs: dict
-    table_revision: int | None
+    table_revisions: dict[str, int]
 
 
 @dataclass(frozen=True)
@@ -151,18 +151,27 @@ class TacticsPanel:
             return None
         return view
 
+    def _equipment_catalogue_status(self, view: EquipmentView) -> str:
+        status = "current"
+        for resource, revision in view.table_revisions.items():
+            table = self.references.catalogue.resource_status(resource)
+            if table.get("revision") != revision:
+                if table.get("status") == "unavailable":
+                    return "catalogue_unavailable"
+                status = "catalogue_refreshing"
+            elif table.get("status") != "current" and status == "current":
+                status = "stale"
+        return status
+
     def _equipment_state(self, facts: dict) -> dict | None:
         view = self._equipment_for_match(facts)
         if view is None:
             return None
-        if view.table_revision is None:
-            return view.result
-        table = self.references.catalogue.resource_status("equipurl")
-        if table.get("revision") != view.table_revision:
-            status = "catalogue_unavailable" if table["status"] == "unavailable" else "catalogue_refreshing"
+        status = self._equipment_catalogue_status(view)
+        if status in ("catalogue_unavailable", "catalogue_refreshing"):
             return {"status": status}
-        if table["status"] != "current":
-            return {**view.result, "stale": True}
+        if status == "stale" or view.result.get("stale"):
+            return cached_equipment(view.result)
         return view.result
 
     def _current_lineups(self, board: dict) -> dict | None:
@@ -506,10 +515,12 @@ class TacticsPanel:
             latest, _ = session.match.view(time.monotonic())
             latest_inputs = equipment_facts(latest)
             if inputs != latest_inputs:
-                self._equipment = EquipmentView({"status": "updated"}, request, generation, latest_inputs, None)
+                self._equipment = EquipmentView({"status": "updated"}, request, generation, latest_inputs, {})
                 return {"status": "updated"}
-            revision = result.get("table_revisions", {}).get("equipurl")
-            self._equipment = EquipmentView(equipment, request, generation, inputs, revision)
+            revisions = dict(result.get("table_revisions", {}))
+            self._equipment = EquipmentView(equipment, request, generation, inputs, revisions)
+            if self._equipment_catalogue_status(self._equipment) in ("catalogue_unavailable", "catalogue_refreshing"):
+                return {"status": "updated"}
         if not refresh and session.auto_explain:
             self.explain("equipment", automatic=True)
         return {"status": equipment.get("status", "ok")}
@@ -632,7 +643,7 @@ class TacticsPanel:
             table = self.references.catalogue.resource_status("equipurl")
             if table["status"] != "current":
                 return
-            needs_refresh = view.table_revision is not None and view.table_revision != table["revision"]
+            needs_refresh = self._equipment_catalogue_status(view) in ("catalogue_unavailable", "catalogue_refreshing")
             if not needs_refresh and view.result.get("status") != "unavailable":
                 return
         await self.load_equipment(view.request, refresh=True)

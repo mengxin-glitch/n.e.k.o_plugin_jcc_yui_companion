@@ -167,7 +167,8 @@ class CompanionSession:
         self.event_narration.retire_tips()
         self.recent_events = tuple(event for event in self.recent_events if event["type"] != "tactical_tip")
 
-    def offer_tip(self, decision: Decision, observation: ScreenObservation, now: float, *, pressure: bool = False) -> dict | None:
+    def offer_tip(self, decision: Decision, observation: ScreenObservation, now: float, *,
+                  pressure: bool = False, current=None) -> dict | None:
         lifetime = FACT_TTL["shop"] if decision.topic == "upgrade" else SCREEN_OBSERVATION_SECONDS
         expires = observation.observed_at + lifetime
         if expires <= now or self.screen_observation is not observation or self.match_outcome:
@@ -175,7 +176,7 @@ class CompanionSession:
         cue = tactical_cue(decision, pressure)
         self.record_events([cue], now, narrate=True)
         if self.event_narration.delivery_status("tactical_tip") == "pending":
-            self.pending_tip = RememberedDecision(decision, self.decision_context(), expires, observation.token)
+            self.pending_tip = RememberedDecision(decision, self.decision_context(), expires, observation.token, current)
         return cue
 
     def expire_tip(self, now: float):
@@ -183,6 +184,7 @@ class CompanionSession:
         if not pending:
             return
         if (pending.context != self.decision_context() or now >= pending.expires_at
+                or (pending.current and not pending.current())
                 or not is_current_observation(self.screen_observation, pending.scout_token, now)):
             self.retire_tips()
 

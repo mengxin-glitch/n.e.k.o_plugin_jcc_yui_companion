@@ -135,7 +135,7 @@ def test_equipment_followup_tracks_latest_analysis_across_status_checks(second_q
     refs = ReferenceQueries(session)
     entered, release = asyncio.Event(), asyncio.Event()
 
-    async def lookup(facts, request):
+    async def lookup(facts, request, *, include_revisions=False):
         champion = request["champion"]
         if champion == "金克丝":
             entered.set()

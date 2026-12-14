@@ -393,26 +393,32 @@ class MatchCoach:
             if clarification:
                 result["rules"] = {"priority": "equipment_clarify", "question": clarification}
                 return result
-            equipment_answer = await _lookup(deadline, self.references.equipment_reference, facts, equipment_request)
+            equipment_answer = await _lookup(
+                deadline, self.references.equipment_reference, facts, equipment_request, include_revisions=True,
+            )
             if equipment_answer is None:
-                result["official_equipment"] = {"status": "unavailable", "message": LOOKUP_TIMEOUT}
+                reference = {"status": "unavailable", "message": LOOKUP_TIMEOUT}
                 result["rules"] = {"priority": "equipment_reference", "next": LOOKUP_TIMEOUT}
             else:
-                result["official_equipment"], result["rules"] = equipment_answer
+                reference, result["rules"] = equipment_answer
+                if not reference.get("stale") and not self.references.current_tables(reference):
+                    return {"status": "expired", "message": "弈子或装备图鉴刚更新，请按最新资料再算一次。"}
+            result["official_equipment"] = {k: v for k, v in reference.items() if k != "table_revisions"}
             if not example:
                 with session.lock:
                     if revision != session.match_revision:
                         return {"status": "expired", "message": "这轮信息已经更新，请结合最新装备再算。"}
-                    if equipment_answer is None:
+                    if equipment_answer is None or reference.get("stale"):
                         return result
                     if (remember_topic and turn_number == session.live.latest_analysis and prior_decision is session.last_decision
                             and persona is PERSONAS[session.persona_id] and (facts.get("health") != 0 or "health" in conflicts)):
                         match.name_key = name_key_for(self.references.catalogue.cached_season())
-                        match.remember_equipment(equipment_request, result["official_equipment"], now)
+                        current = self.references.table_guard(reference)
+                        match.remember_equipment(equipment_request, result["official_equipment"], now, current=current)
                         decision = analysis_decision("equipment", result["official_equipment"], result["rules"])
                         if decision:
                             names = chat_names_for(self.references.catalogue.cached_season())
-                            session.remember_decision(decision.spoken(names), time.monotonic())
+                            session.remember_decision(decision.spoken(names), time.monotonic(), current=current)
                     match.review.advice(facts, result["rules"], persona_name=persona.label)
             result["chat_names"] = chat_names_for(self.references.catalogue.cached_season())
             result["rules"] = spoken_advice(result["rules"], result["chat_names"])
@@ -476,10 +482,14 @@ class MatchCoach:
                             or session.match_needs_confirmation or session.match_outcome):
                         return {"status": "expired", "message": "当前观察已结束。"}
                     result["chat_names"] = chat_names_for(self.references.catalogue.cached_season())
+                    equipment = result.get("automatic_equipment")
+                    if equipment and not self.references.current_tables(equipment[0]):
+                        result.pop("automatic_equipment")
                     selected = tactical_decision(facts, previous, result, persona)
                     if selected and persona is PERSONAS[session.persona_id]:
                         decision, pressure = selected
-                        if cue := session.offer_tip(decision, observation, checked, pressure=pressure):
+                        current = self.references.table_guard(equipment[0]) if decision.topic == "equipment" else None
+                        if cue := session.offer_tip(decision, observation, checked, pressure=pressure, current=current):
                             result["events"].append(cue)
                             result["event_response"] = AUTOMATIC_EVENT_RESPONSE
                     result.pop("automatic_equipment", None)
@@ -654,7 +664,9 @@ class MatchCoach:
             if len(facts.get("components", [])) >= 2 or facts.get("components") and any(
                 member.get("equipment") for member in facts["board"]
             ):
-                lookups["automatic_equipment"] = _lookup(deadline, self.references.equipment_reference, facts, {})
+                lookups["automatic_equipment"] = _lookup(
+                    deadline, self.references.equipment_reference, facts, {}, include_revisions=True,
+                )
             if len(facts["board"]) >= 2 and (facts.get("items") or facts.get("components")
                                             or any(member.get("equipment") for member in facts["board"])):
                 wants_lineup = True

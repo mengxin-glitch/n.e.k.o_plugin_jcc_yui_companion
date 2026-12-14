@@ -13,6 +13,7 @@ from .augments import existing_skill_crit, resolve_option
 from .catalogue_entries import catalogue_cost, champion_name_and_form, name_key_for
 from .equipment import TABLES as EQUIPMENT_TABLES
 from .equipment import analyze as analyze_equipment
+from .equipment import cached_equipment
 from .knowledge import CATEGORY_RESOURCES, OfficialKnowledge, clean, normalize, reference_records
 from .personas import DEFAULT_PERSONA
 from .pool import catalogue_roster, copy_estimate, holdings, reported_pool
@@ -39,6 +40,11 @@ class ReferenceQueries:
             if table.get("revision") != revision or table.get("status") != "current":
                 return False
         return True
+
+    def table_guard(self, result: dict):
+        """Retain only the consulted revisions for a short-lived spoken follow-up."""
+        stamp = {"table_revisions": dict(result.get("table_revisions", {}))}
+        return lambda: self.current_tables(stamp)
 
     async def warm(self) -> None:
         """Fetch the tables live questions use most, so the first answer does not wait on the site."""
@@ -231,6 +237,9 @@ class ReferenceQueries:
                 "priority": "equipment_reference", "next": "暂时读不到本赛季的弈子与装备图鉴。",
             }
         evaluation, rules = await asyncio.to_thread(analyze_equipment, season, data, facts, request)
+        if reference.get("stale"):
+            evaluation = cached_equipment(evaluation)
+            rules = {"priority": "equipment_reference", "next": "目前只有缓存资料，合成前先核对游戏里的效果和预览。"}
         return {**reference, **evaluation}, rules
 
     async def advise(self, *, topic: str, category: str | None = None, cost: int | None = None,

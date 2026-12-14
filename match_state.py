@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from secrets import token_hex
 
@@ -76,7 +77,7 @@ class MatchContext:
         self._equipment_changed_at: float | None = None
         self._augment_panel_changed_at: float | None = None
         self._augment_panels: dict[str, AugmentPanels] = {}
-        self._equipment_topic: tuple[dict, float] | None = None
+        self._equipment_topic: tuple[dict, float, Callable[[], bool] | None] | None = None
         self.review = MatchReview()
 
     @property
@@ -124,16 +125,17 @@ class MatchContext:
         self._event_basis.clear()
 
     def equipment_request(self, request: dict, now: float) -> tuple[dict, str]:
-        topic, timestamp = self._equipment_topic or ({}, float("-inf"))
-        if now - timestamp > TOPIC_LIFETIME:
+        topic, timestamp, current = self._equipment_topic or ({}, float("-inf"), None)
+        if now - timestamp > TOPIC_LIFETIME or (current and not current()):
+            self._equipment_topic = None
             topic = {}
         return resolve_follow_up(request, topic)
 
-    def remember_equipment(self, request: dict, reference: dict, called_at: float):
+    def remember_equipment(self, request: dict, reference: dict, called_at: float, *, current=None):
         if self._equipment_topic and called_at < self._equipment_topic[1]:
             return
         if topic := equipment_topic(request, reference, self.name_key):
-            self._equipment_topic = topic, called_at
+            self._equipment_topic = topic, called_at, current
 
     def _update_chase(self, changes: dict, source: str, now: float):
         if changes.get("clear"):

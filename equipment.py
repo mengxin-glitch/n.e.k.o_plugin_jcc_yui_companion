@@ -53,6 +53,18 @@ REQUEST_SCHEMA = {
 TOPIC_LIFETIME = 120
 
 
+def cached_equipment(result: dict) -> dict:
+    """Keep cached item effects available for comparison without a live assignment."""
+    cached = {key: value for key, value in result.items()
+              if key not in ("actions", "advice", "reason", "builds", "table_revisions")}
+    cached["stale"] = True
+    if result.get("comparisons"):
+        cached["comparisons"] = [
+            {**row, "recommended": False, "availability": "reference"} for row in result["comparisons"]
+        ]
+    return cached
+
+
 def clean_request(value: object) -> dict:
     raw = value if isinstance(value, dict) else {}
     request = {

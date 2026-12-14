@@ -4,12 +4,122 @@ from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
-from plugin.plugins.jcc_yui_companion import YuiJccCompanion, catalogue
+import pytest
+from plugin.plugins.jcc_yui_companion import YuiJccCompanion, catalogue, reference_queries
 from plugin.plugins.jcc_yui_companion.catalogue import Season
 from plugin.plugins.jcc_yui_companion.coach import MatchCoach
 from plugin.plugins.jcc_yui_companion.companion import CompanionSession
 from plugin.plugins.jcc_yui_companion.reference_queries import ReferenceQueries
 from plugin.plugins.jcc_yui_companion.tactics import TacticsPanel
+
+
+@pytest.fixture
+def gear_versions():
+    session = CompanionSession(Mock())
+    refs = ReferenceQueries(session)
+    season = Season("测试赛季", "19", "S20", "1.0", "", {
+        "herourl": "https://example.invalid/hero", "equipurl": "https://example.invalid/equip",
+    })
+    rows = {
+        "herourl": {"101": {"name": "前排甲", "heroType": 0, "showHeroTag": 1, "price": 1,
+                            "attackRange": "1", "skillDesc": "获得护盾。"}},
+        "equipurl": {"12": {"name": "测试战甲", "type": "成型装备", "basicDesc": "护甲、生命上限",
+                            "desc": "曾提供护甲"}},
+    }
+    tables = {key: {"status": "current", "revision": 1} for key in rows}
+
+    async def load(resources, *, include_revisions=False):
+        info = {"status": "ok", "version": season.version, "stale": any(
+            table["status"] == "stale" for table in tables.values()
+        )}
+        if include_revisions:
+            info["table_revisions"] = {key: table["revision"] for key, table in tables.items()}
+        return season, rows, info
+
+    refs.catalogue.tables = load
+    refs.catalogue.resource_status = lambda key: tables.get(key, {"status": "unavailable"})
+    session.match.update({
+        "round": "3-2", "board": ({"name": "前排甲", "equipment_complete": True},), "items": ("测试战甲",),
+    }, "player", time.monotonic())
+    return SimpleNamespace(session=session, refs=refs, tables=tables, panel=TacticsPanel(session, refs),
+                           coach=MatchCoach(session, refs, session.host.logger),
+                           request={"champion": "前排甲", "options": ["测试战甲"]})
+
+
+@pytest.mark.parametrize("change", ["stale", "replaced"])
+def test_equipment_followups_expire_when_a_contributing_table_changes(gear_versions, change):
+    game = gear_versions
+
+    async def check():
+        answer = await game.coach.coach(focus="equipment", equipment=game.request)
+        assert answer["rules"]["priority"] == "equipment_pick"
+        assert "table_revisions" not in answer["official_equipment"]
+        assert game.session.follow_up("recipient", time.monotonic())["status"] == "ok"
+        await game.panel.load_equipment(game.request)
+        token = game.panel.state()["explain_tokens"]["equipment"]
+        if change == "stale":
+            game.tables["herourl"]["status"] = "stale"
+        else:
+            game.tables["herourl"]["revision"] += 1
+        assert game.session.follow_up("recipient", time.monotonic())["status"] == "clarify"
+        assert game.session.match.equipment_request({"follow_up": "item"}, time.monotonic())[1]
+        assert game.panel.explain("equipment", token)["status"] == "updated"
+        old = game.panel.state()["equipment"]
+        assert not old.get("actions") and not old.get("advice")
+        if change == "stale":
+            assert old["stale"] and old["comparisons"][0]["effect"] == "曾提供护甲"
+            game.tables["herourl"].update(status="current", revision=2)
+        await game.panel.refresh_equipment()
+        assert game.panel.state()["equipment"]["actions"][0]["item"] == "测试战甲"
+        game.session.host.push_message.assert_not_called()
+
+    asyncio.run(check())
+
+
+def test_cached_equipment_keeps_reference_effects_without_a_live_order(gear_versions):
+    game = gear_versions
+    game.tables["equipurl"]["status"] = "stale"
+
+    async def check():
+        facts, _ = game.session.match.view(time.monotonic())
+        reference, rules = await game.refs.equipment_reference(facts, game.request)
+        assert not reference.get("actions") and rules["priority"] == "equipment_reference"
+        assert reference["comparisons"][0]["availability"] == "reference"
+        assert not reference["comparisons"][0]["recommended"]
+        answer = await game.coach.coach(focus="equipment", equipment=game.request)
+        assert answer["official_equipment"]["stale"]
+        assert not answer["official_equipment"].get("actions")
+        assert answer["rules"]["priority"] == "equipment_reference" and "缓存" in answer["rules"]["next"]
+        assert not game.session.last_decision and not game.session.match.review.entries()
+        assert game.session.match.equipment_request({"follow_up": "item"}, time.monotonic())[1]
+        await game.panel.load_equipment(game.request)
+        state = game.panel.state()
+        assert "equipment" not in state["explain_tokens"]
+        assert not state["equipment"].get("actions") and not state["equipment"].get("advice")
+        assert state["equipment"]["comparisons"][0]["effect"] == "曾提供护甲"
+
+    asyncio.run(check())
+
+
+def test_equipment_calculation_cannot_publish_a_replaced_hero_table(gear_versions, monkeypatch):
+    game = gear_versions
+    analyze = reference_queries.analyze_equipment
+
+    def changing_catalogue(*args):
+        result = analyze(*args)
+        game.tables["herourl"]["revision"] += 1
+        return result
+
+    monkeypatch.setattr(reference_queries, "analyze_equipment", changing_catalogue)
+
+    async def check():
+        answer = await game.coach.coach(focus="equipment", equipment=game.request)
+        assert answer["status"] == "expired" and "official_equipment" not in answer
+        assert not game.session.last_decision and not game.session.match.review.entries()
+        assert (await game.panel.load_equipment(game.request))["status"] == "updated"
+        assert not game.panel.state()["equipment"].get("actions")
+
+    asyncio.run(check())
 
 
 def test_tactics_reuses_confirmed_facts_and_clears_outdated_recommendations():

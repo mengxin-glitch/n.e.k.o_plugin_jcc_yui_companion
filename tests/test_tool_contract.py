@@ -144,7 +144,7 @@ def test_first_equipment_reply_uses_spoken_names_after_loading_a_season_and_pres
     official = {"actions": [{"item": "鬼索的狂暴之刃"}]}
     advice = {"priority": "equipment_reference", "next": "先给鬼索的狂暴之刃，再给无尽之刃。"}
 
-    async def lookup(facts, request):
+    async def lookup(facts, request, *, include_revisions=False):
         references.catalogue.cached_season.return_value = season
         return official, advice
 
