@@ -59,6 +59,7 @@ class YuiJccCompanion(NekoPluginBase):
         await self.session.load_settings()
         register_tools(self, self.session, self.references, self.match_coach)
         self.game_input.start()
+        self._warmup = asyncio.create_task(self.references.warm())
         return Ok({"role": self.session.role})
 
     @lifecycle(id="shutdown")
@@ -113,6 +114,9 @@ class YuiJccCompanion(NekoPluginBase):
     async def refresh_equipment_catalogue(self, **_):
         await self.references.catalogue.tables(("equipurl",))
         await self.tactics.refresh_equipment()
+        # During a long match, renew expired non-equipment tables between questions.
+        if self.session.game_chat.playing_jcc():
+            await self.references.warm()
 
     @ui.context(id="companion_state")
     async def companion_state(self):

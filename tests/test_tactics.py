@@ -127,7 +127,7 @@ def test_open_equipment_result_tracks_the_automatic_catalogue_refresh(monkeypatc
     references = ReferenceQueries(session)
     client = references.catalogue
     tactics = TacticsPanel(session, references)
-    plugin = SimpleNamespace(references=references, tactics=tactics)
+    plugin = SimpleNamespace(session=session, references=references, tactics=tactics)
     equipment_effect = "提供 10 点攻击力"
     failing = False
     season = Season("测试赛季", "19", "S20", "1.0", "", {

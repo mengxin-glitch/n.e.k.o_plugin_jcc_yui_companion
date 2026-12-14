@@ -158,7 +158,8 @@ def test_automatic_equipment_refresh_reuses_cache_then_exposes_new_effect(monkey
         nonlocal effect, broken
         client = catalogue.OfficialCatalogue()
         panel = SimpleNamespace(
-            references=SimpleNamespace(catalogue=client),
+            references=SimpleNamespace(catalogue=client, warm=AsyncMock()),
+            session=SimpleNamespace(game_chat=SimpleNamespace(playing_jcc=lambda: False)),
             tactics=SimpleNamespace(refresh_equipment=AsyncMock()),
         )
         assert client.resource_status("equipurl") == {"status": "checking"}
@@ -180,5 +181,9 @@ def test_automatic_equipment_refresh_reuses_cache_then_exposes_new_effect(monkey
         _, fresh, _ = await client.tables(("equipurl",))
         assert fresh["equipurl"]["1"]["desc"] == "回复 20 法力"
         assert client.resource_status("equipurl")["status"] == "current"
+        panel.references.warm.assert_not_awaited()
+        panel.session.game_chat.playing_jcc = lambda: True
+        await YuiJccCompanion.refresh_equipment_catalogue(panel)
+        panel.references.warm.assert_awaited_once()
 
     asyncio.run(check())

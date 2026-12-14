@@ -243,7 +243,7 @@ def test_plugin_startup_registers_the_dedicated_static_panel(monkeypatch) -> Non
     class FakePlugin:
         logger = None
         session = SimpleNamespace(load_settings=AsyncMock(), role="Yui")
-        references = object()
+        references = SimpleNamespace(warm=AsyncMock())
         match_coach = object()
         game_input = SimpleNamespace(start=Mock())
 
@@ -256,6 +256,8 @@ def test_plugin_startup_registers_the_dedicated_static_panel(monkeypatch) -> Non
     async def check():
         result = await companion_module.YuiJccCompanion.startup(fake_plugin)
         assert result.unwrap() == {"role": "Yui"}
+        await fake_plugin._warmup
+        fake_plugin.references.warm.assert_awaited_once()
 
     fake_plugin = FakePlugin()
     asyncio.run(check())
