@@ -316,3 +316,165 @@ def test_late_start_from_interrupted_turn_cannot_cover_a_new_reply(monkeypatch):
         await status.close()
 
     asyncio.run(check())
+
+
+@pytest.mark.parametrize("late", ["old_input", "current_input", "old_reply", "old_failure", "old_stop"])
+def test_interrupting_with_a_second_question_keeps_its_playback_until_its_own_stop(monkeypatch, late):
+    status, _, clock, callbacks = setup(monkeypatch)
+    first = SimpleNamespace(submission=SimpleNamespace(character="YUI", id="one", input_source="voice"))
+    second = SimpleNamespace(submission=SimpleNamespace(character="YUI", id="two", input_source="voice"))
+    old_reply = SimpleNamespace(reply=SimpleNamespace(character="YUI", id="a", input_id=None, audio_expected=True))
+    new_reply = SimpleNamespace(reply=SimpleNamespace(character="YUI", id="b", input_id="two", audio_expected=True))
+    old_audio = SimpleNamespace(reply_id="a", presentation_id="x", turn_id="one")
+    new_audio = SimpleNamespace(reply_id="b", presentation_id="y", turn_id="two")
+
+    async def check():
+        await status.refresh("YUI")
+        callbacks["input.submitted"](first)
+        callbacks["reply.started"](old_reply)
+        callbacks["playback.started"](old_audio)
+        callbacks["input.submitted"](second)
+        callbacks["reply.started"](new_reply)
+        callbacks["playback.started"](new_audio)
+        if late == "old_input":
+            callbacks["input.submitted"](first)
+        elif late == "current_input":
+            callbacks["input.submitted"](second)
+        elif late == "old_reply":
+            callbacks["reply.started"](old_reply)
+        elif late == "old_failure":
+            old_reply.reply.close_reason = "failed"
+            callbacks["reply.closed"](old_reply)
+        else:
+            callbacks["playback.stopped"](old_audio)
+        assert status.view({}, clock.now)["activity"] == "playing"
+        assert status.busy(clock.now)
+        callbacks["playback.stopped"](new_audio)
+        assert not status.busy(clock.now)
+        await status.close()
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("source", ["callback", "snapshot"])
+def test_stop_without_start_does_not_reopen_an_audio_wait_on_reply_close(monkeypatch, source):
+    status, _, clock, callbacks = setup(monkeypatch)
+    reply = SimpleNamespace(character="YUI", id="r", input_id="i", audio_expected=True, close_reason="completed")
+    audio = SimpleNamespace(reply_id="r", turn_id="i", presentation_id="p", state="stopped")
+
+    async def check():
+        await status.refresh("YUI")
+        callbacks["reply.started"](SimpleNamespace(reply=reply))
+        if source == "callback":
+            callbacks["playback.stopped"](audio)
+        else:
+            reply.playbacks = (audio,)
+        callbacks["reply.closed"](SimpleNamespace(reply=reply))
+        assert status.view({}, clock.now)["activity"] == "idle"
+        callbacks["playback.started"](audio)
+        assert not status.busy(clock.now)
+        await status.close()
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("reason", ["failed", "interrupted", "discarded"])
+def test_missing_reply_start_releases_only_the_matching_voice_input(monkeypatch, reason):
+    status, _, clock, callbacks = setup(monkeypatch)
+
+    async def check():
+        await status.refresh("YUI")
+        submission = SimpleNamespace(character="YUI", id="two", input_source="voice")
+        callbacks["input.submitted"](SimpleNamespace(submission=submission))
+        for input_id in (None, "one", "two"):
+            reply = SimpleNamespace(character="YUI", id=f"r-{input_id}", input_id=input_id,
+                                    audio_expected=True, close_reason=reason)
+            callbacks["reply.closed"](SimpleNamespace(reply=reply))
+            assert status.busy(clock.now) == (input_id != "two")
+        callbacks["reply.started"](SimpleNamespace(reply=reply))
+        assert status.view({}, clock.now)["activity"] == "idle"
+        await status.close()
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("phase", ["heard", "awaiting_audio"])
+def test_plugin_submission_cannot_overwrite_confirmed_speech_or_extend_its_timeout(monkeypatch, phase):
+    status, _, clock, callbacks = setup(monkeypatch)
+
+    async def check():
+        await status.refresh("YUI")
+        submission = SimpleNamespace(character="YUI", id="one", input_source="voice")
+        callbacks["input.submitted"](SimpleNamespace(submission=submission))
+        if phase == "awaiting_audio":
+            reply = SimpleNamespace(character="YUI", id="r", input_id="one", audio_expected=True)
+            callbacks["reply.started"](SimpleNamespace(reply=reply))
+            callbacks["reply.closed"](SimpleNamespace(reply=reply))
+        clock.now += 3
+        status.submitted(clock.now)
+        assert status.view({}, clock.now)["activity"] == phase
+        assert status.busy(clock.now)
+        assert status.view({}, clock.now + 10)["activity"] == "idle"
+        await status.close()
+
+    asyncio.run(check())
+
+
+def test_reply_for_a_superseded_question_cannot_claim_the_floor_after_the_listening_timeout(monkeypatch):
+    status, _, clock, callbacks = setup(monkeypatch)
+
+    async def check():
+        await status.refresh("YUI")
+        for input_id in ("old", "next"):
+            submission = SimpleNamespace(character="YUI", id=input_id, input_source="voice")
+            callbacks["input.submitted"](SimpleNamespace(submission=submission))
+        clock.now += 13
+        old = SimpleNamespace(character="YUI", id="late", input_id="old")
+        callbacks["reply.started"](SimpleNamespace(reply=old))
+        assert not status.busy(clock.now)
+        current = SimpleNamespace(character="YUI", id="current", input_id="next")
+        callbacks["reply.started"](SimpleNamespace(reply=current))
+        assert status.view({}, clock.now)["activity"] == "responding"
+        await status.close()
+
+    asyncio.run(check())
+
+
+def test_playback_snapshot_cannot_extend_the_same_playback_after_a_missing_stop(monkeypatch):
+    status, _, clock, callbacks = setup(monkeypatch)
+
+    async def check():
+        await status.refresh("YUI")
+        audio = SimpleNamespace(reply_id="r", presentation_id="p", turn_id="one", state="playing")
+        reply = SimpleNamespace(character="YUI", id="r", input_id=None, audio_expected=True, playbacks=(audio,))
+        callbacks["reply.started"](SimpleNamespace(reply=reply))
+        assert status.view({}, clock.now)["activity"] == "playing"
+        clock.now += 10
+        callbacks["playback.started"](audio)
+        callbacks["reply.closed"](SimpleNamespace(reply=reply))
+        assert status.view({}, clock.now + 51)["activity"] == "idle"
+        await status.close()
+
+    asyncio.run(check())
+
+
+def test_one_presenter_stopping_does_not_end_another_presenters_audio(monkeypatch):
+    status, _, clock, callbacks = setup(monkeypatch)
+
+    async def check():
+        await status.refresh("YUI")
+        reply = SimpleNamespace(character="YUI", id="r", input_id=None, audio_expected=True)
+        callbacks["reply.started"](SimpleNamespace(reply=reply))
+        desktop, chat = [
+            SimpleNamespace(reply_id="r", presentation_id="p", turn_id="t", presenter_id=name)
+            for name in ("desktop", "chat")
+        ]
+        callbacks["playback.started"](desktop)
+        callbacks["playback.started"](chat)
+        callbacks["playback.stopped"](chat)
+        assert status.view({}, clock.now)["activity"] == "playing"
+        callbacks["playback.stopped"](desktop)
+        assert not status.busy(clock.now)
+        await status.close()
+
+    asyncio.run(check())

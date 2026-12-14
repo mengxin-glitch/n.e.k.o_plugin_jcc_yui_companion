@@ -11,6 +11,8 @@ from urllib.parse import quote
 
 CONVERSATION_PERMISSION = "plugin_sdk.main_agent.conversations:read"
 EVENTS = ("input.submitted", "reply.started", "reply.closed", "playback.started", "playback.stopped")
+ACTIVE_PHASES = ("heard", "responding", "awaiting_audio", "playing")
+MAX_PLAYBACKS = 32  # Host conversation service limit per reply.
 
 
 def read_connection(role: str) -> dict:
@@ -64,18 +66,19 @@ class VoiceStatus:
         self._retry_watch = 0.0
         self._last_panel = float("-inf")
         self._closed = False
+        self._inputs: deque[str] = deque(maxlen=12)
+        self._retired: deque[str] = deque(maxlen=12)
+        self._playbacks: dict[tuple[str, str | None], str] = {}
+        self._reply = ""
         self.clear()
 
     def clear(self):
-        self._retired: deque[tuple[str, str | None]] = deque(maxlen=12)
-        self._clear_turn()
-
-    def _clear_turn(self):
+        if self._reply and self._reply not in self._retired:
+            self._retired.append(self._reply)
         self._reply = ""
         self._reply_input = None
         self._input = ""
-        self._played: deque[tuple[str, str]] = deque(maxlen=12)
-        self._presentation = ""
+        self._playbacks.clear()
         self._activity = "idle"
         self._until = 0.0
 
@@ -86,66 +89,91 @@ class VoiceStatus:
             return False
 
     def submitted(self, now: float):
-        if self._activity not in ("responding", "playing") or self._until <= now:
+        if self._activity not in ACTIVE_PHASES or self._until <= now:
             self._activity, self._until = "waiting", now + 20
 
     def busy(self, now: float) -> bool:
         """Yield automatic commentary to confirmed speech, input and playback."""
         if not self._watcher or now - self._last_panel > 20 or not self._granted():
             return False
-        return now < self._until and self._activity in ("heard", "responding", "awaiting_audio", "playing")
+        return now < self._until and self._activity in ACTIVE_PHASES
 
     def receive(self, kind: str, event, now: float):
         if self._closed or not self._granted() or now - self._last_panel > 20:
             return
         if kind == "input.submitted":
             submission = event.submission
-            if submission.character != self._role:
+            if submission.character != self._role or submission.id in self._inputs:
                 return
+            self._inputs.append(submission.id)
+            if submission.id == self._reply_input:
+                self._input = submission.id
+                return
+            self.clear()
             self._input = submission.id
-            self._reply = ""
-            self._reply_input = None
-            self._presentation = ""
             self._activity = "heard" if submission.input_source in ("audio", "voice", "speech", "microphone") else "waiting"
             self._until = now + 12
         elif kind.startswith("reply."):
-            reply = event.reply
-            if reply.character != self._role:
-                return
-            identity = (reply.id, reply.input_id)
-            if kind == "reply.started":
-                if identity in self._retired or identity == (self._reply, self._reply_input):
-                    return
-                if self._input and reply.input_id and reply.input_id != self._input and now < self._until:
-                    return
-                self._reply = reply.id
-                self._reply_input = reply.input_id
-                self._presentation = ""
-                self._activity, self._until = "responding", now + 35
-            elif kind == "reply.closed":
-                self._retired.append(identity)
-                if reply.id != self._reply or (self._reply_input and reply.input_id and reply.input_id != self._reply_input):
-                    return
-                if getattr(reply, "close_reason", None) in ("interrupted", "discarded", "failed"):
-                    # The host may never send playback.stopped for a cancelled reply.
-                    self._clear_turn()
-                elif self._activity == "responding":
-                    self._activity = "awaiting_audio" if reply.audio_expected is True else "idle"
-                    self._until = now + 12
+            self._receive_reply(kind, event.reply, now)
         elif self._reply and event.reply_id == self._reply:
-            presentation = event.presentation_id or event.turn_id or ""
-            identity = (self._reply, presentation)
-            if kind == "playback.started" and identity not in self._played and now < self._until:
-                self._presentation = presentation
-                self._activity, self._until = "playing", now + 60
-            elif kind == "playback.stopped":
-                self._played.append(identity)
-                if self._presentation == presentation or self._activity == "awaiting_audio":
-                    self._activity, self._until = "idle", now
+            self._playback("playing" if kind == "playback.started" else "stopped", event, now)
+
+    def _receive_reply(self, kind: str, reply, now: float):
+        if reply.character != self._role or reply.id in self._retired:
+            return
+        if kind == "reply.started":
+            if reply.id == self._reply:
+                return
+            if (self._input and reply.input_id and reply.input_id != self._input
+                    and (reply.input_id in self._inputs or now < self._until)):
+                return
+            if self._reply:
+                self._retired.append(self._reply)
+            self._reply = reply.id
+            self._reply_input = reply.input_id
+            self._playbacks.clear()
+            self._activity, self._until = "responding", now + 35
+        elif kind == "reply.closed":
+            if reply.id == self._reply and self._reply_input and reply.input_id and reply.input_id != self._reply_input:
+                return
+            self._retired.append(reply.id)
+            failed = getattr(reply, "close_reason", None) in ("interrupted", "discarded", "failed")
+            if reply.id != self._reply:
+                # A missing start is only attributable to the current question by an explicit input ID.
+                if failed and not self._reply and self._input and reply.input_id == self._input:
+                    self.clear()
+                return
+            if failed:
+                self.clear()
+                return
+        # A playback event can precede the reply event and only appear in its SDK snapshot.
+        for audio in getattr(reply, "playbacks", ()):
+            if audio.reply_id == self._reply:
+                self._playback(audio.state, audio, now)
+        if kind == "reply.closed" and self._activity == "responding":
+            if reply.audio_expected is True and not self._playbacks:
+                self._activity, self._until = "awaiting_audio", now + 12
+            else:
+                self._activity, self._until = "idle", now
+
+    def _playback(self, state: str, event, now: float):
+        identity = (event.presentation_id or event.turn_id or "", getattr(event, "presenter_id", None))
+        previous = self._playbacks.get(identity)
+        if previous in (state, "stopped") or (previous is None and len(self._playbacks) >= MAX_PLAYBACKS):
+            return
+        if state == "playing" and now < self._until:
+            self._playbacks[identity] = state
+            self._activity, self._until = "playing", now + 60
+        elif state == "stopped":
+            self._playbacks[identity] = state
+            if self._activity in ("playing", "awaiting_audio") and "playing" not in self._playbacks.values():
+                self._activity, self._until = "idle", now
 
     async def _stop(self):
         watcher, self._watcher = self._watcher, None
         self.clear()
+        self._inputs.clear()
+        self._retired.clear()
         if watcher is not None:
             try:
                 async with asyncio.timeout(2):
