@@ -59,7 +59,7 @@ def game(monkeypatch):
     monkeypatch.setattr(shared_screen, "capture_game", local)
     fallback = Mock(return_value=Frame(b"verified-window", signature, BOARD))
     monkeypatch.setattr(observation, "capture_game", fallback)
-    return SimpleNamespace(host=host, session=session, tools=tools, record=record, local=local, fallback=fallback,
+    return SimpleNamespace(host=host, session=session, refs=refs, tools=tools, record=record, local=local, fallback=fallback,
                            api=api, observer=observation.BoardObservation(host, session))
 
 
@@ -386,6 +386,102 @@ def test_shared_voice_turn_without_role_field_reuses_one_frame_and_preserves_ene
         assert enemy["facts"]["board"] == [{"name": "金克丝"}] and enemy["facts"]["gold"] == 37
         game.host.ctx.images.upload.assert_not_awaited()
         game.host.push_message.assert_not_called()
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("first", ["voice", "automatic", "numbered"])
+def test_same_frame_equipment_question_replaces_the_previous_topic_without_rewriting_the_board(game, first):
+    ask = game.tools["jcc_coach"]
+    follow = game.tools["jcc_companion"]
+
+    async def equipment(_facts, request, **_):
+        item = request["options"][0]
+        reason = "需要攻速。" if item == "羊刀" else "需要暴击。"
+        return ({"actions": [{"item": item, "champion": "金克丝"}]},
+                {"priority": "equipment_pick", "next": f"{item}给金克丝。", "reason": reason})
+
+    game.refs.equipment_reference = AsyncMock(side_effect=equipment)
+
+    async def check():
+        request = {"source": "shared", "screen_context": OWN, "focus": "equipment"}
+        if first != "voice":
+            if first == "numbered":
+                await game.session.companion(action="look", from_panel=True)
+                game.record.captured_at = time.time()
+            await game.observer.observe_board()
+            request.update(source="screen", observation_id=game.session.screen_observation.token)
+        await ask(**request, equipment={"options": ["羊刀"]}, snapshot={"round": "3-2", "gold": 37})
+        current = game.session.screen_observation
+        revision = game.session.match_revision
+        if first == "automatic":
+            assert not game.session.last_decision and not current.requested
+        second = await ask(source="shared", focus="equipment", screen_context=OWN,
+                           equipment={"options": ["无尽"]}, snapshot={"gold": 99})
+        assert "无尽" in second["rules"]["next"]
+        assert game.session.match_revision == revision and second["facts"]["gold"] == 37
+        assert game.session.screen_observation is current
+        assert "暴击" in (await follow(action="follow_up", follow_up="why"))["next"]
+        assert "无尽" in (await follow(action="follow_up", follow_up="recipient"))["next"]
+        request, question = game.session.match.equipment_request({"follow_up": "item"}, time.monotonic())
+        assert not question and request["options"] == ["无尽"]
+        game.host.ctx.images.upload.assert_not_awaited()
+        assert game.host.push_message.call_count == (0 if first == "voice" else 1)
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("already_analyzed", [False, True])
+def test_voice_question_on_an_automatic_scout_frame_answers_once_and_remembers_the_threat(game, already_analyzed):
+    ask = game.tools["jcc_coach"]
+    enemy = {"view": "opponent_board", "evidence": "正在侦察对手", "opponent_units": [{"name": "金克丝"}]}
+    game.refs.advice = AsyncMock(return_value={
+        "status": "ok", "next": "前排考虑反甲。", "threat_summary": "对面金克丝带了羊刀。",
+    })
+
+    async def check():
+        await game.observer.observe_board()
+        observation = game.session.screen_observation
+        if already_analyzed:
+            await ask(source="screen", observation_id=observation.token, focus="position", screen_context=enemy)
+            assert game.session.pending_tip
+        result = await ask(source="shared", focus="position", screen_context=enemy, snapshot={"gold": 99})
+        assert "event_response" not in result and not result["events"]
+        assert "gold" not in result["facts"]
+        assert not game.session.pending_tip and not game.session.event_narration.view()["pending_count"]
+        why = await game.tools["jcc_companion"](action="follow_up", follow_up="why")
+        assert "羊刀" in why["next"]
+        assert not observation.requested
+        game.refs.advice.assert_awaited_once()
+        game.host.push_message.assert_called_once()
+        game.host.ctx.images.upload.assert_not_awaited()
+
+    asyncio.run(check())
+
+
+def test_new_voice_equipment_answer_supersedes_a_queued_craft_tip_on_the_same_frame(game):
+    ask = game.tools["jcc_coach"]
+
+    async def equipment(_facts, request, **_):
+        item = request.get("options", ["羊刀"])[0]
+        return ({"actions": [{"item": item, "champion": "金克丝", "availability": "craft", "location": "board"}]},
+                {"priority": "equipment_pick", "next": f"先合{item}给金克丝。"})
+
+    game.refs.equipment_reference = AsyncMock(side_effect=equipment)
+
+    async def check():
+        await game.observer.observe_board()
+        current = game.session.screen_observation
+        initial = await ask(source="screen", observation_id=current.token, focus="auto", screen_context=OWN,
+                            snapshot={"round": "3-2", "health": 65, "gold": 40,
+                                      "components": ["弓", "大棒"], "board": [{"name": "金克丝"}]})
+        assert game.session.pending_tip and "羊刀" in game.session.pending_tip.decision.action
+        second = await ask(source="shared", focus="equipment", screen_context=OWN, equipment={"options": ["无尽"]})
+        assert "无尽" in second["rules"]["next"]
+        assert not game.session.pending_tip and not game.session.event_narration.view()["pending_count"]
+        game.session.settle_tip(tuple(initial["events"]), time.monotonic())
+        answer = await game.tools["jcc_companion"](action="follow_up", follow_up="repeat")
+        assert "无尽" in answer["next"]
 
     asyncio.run(check())
 

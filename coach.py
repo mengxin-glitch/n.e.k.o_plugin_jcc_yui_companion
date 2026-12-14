@@ -154,7 +154,8 @@ class MatchCoach:
             return {"status": "invalid_input", "message": "请选择一个对局问题，并说明信息来自玩家还是截图。"}
 
         screen = clean_screen_context(screen_context) if source in ("screen", "shared") else None
-        if source == "shared":
+        shared_question = source == "shared"
+        if shared_question:
             question = session.live.latest_analysis
             observation_id = await self._shared_question(focus, screen["view"], question)
             if question != session.live.latest_analysis:
@@ -196,7 +197,7 @@ class MatchCoach:
             match = MatchContext() if example else session.match
             match.name_key = name_key
             match.prune(now)
-            remembered, observations = match.view(now)
+            remembered, _ = match.view(now)
             round_corrected = source == "player" and snapshot.get("round_corrected") is True
             resolving_round = (
                 round_corrected and session.match_confirmation_round is not None and "augment_pick_replaces" not in snapshot
@@ -222,13 +223,16 @@ class MatchCoach:
                     "rules": {"priority": "clarify", "question": "哪一回合的哪条已选强化，需要改成哪一条？"},
                 }
             observed_at = now
-            remember_topic = source == "player"
+            requested = source == "player"
+            remember_topic = requested
             first_screen_read = False
             if screen is not None:
                 session.expire_watch(now)
                 observation = session.screen_observation
                 if not is_current_observation(observation, observation_id, now):
                     return {"status": "expired", "message": "这张图已过期，可以再看一眼当前棋盘。"}
+                # A voice question can reuse an automatic frame without changing how it was captured.
+                requested = shared_question or observation.requested
                 session.mark_look_read(observation)
                 first_screen_read = observation.screen is None
                 if observation.screen is not None:
@@ -251,7 +255,7 @@ class MatchCoach:
                     observation.local_read_blocked = screen["view"] not in ("own_board", "own_combat")
                     if observation.local_read_blocked:
                         session.local_board.clear()
-                response = self._screen_reply(observation, screen, focus, remembered, observations, now, reply_guide)
+                response = self._screen_reply(observation, screen, focus, remembered, now, reply_guide, requested=requested)
                 if response is not None:
                     return response
                 if first_screen_read:
@@ -260,7 +264,7 @@ class MatchCoach:
                         snapshot = supplement(snapshot, local_values, screen["view"])
                     snapshot, preserve_board = screen_facts(screen, snapshot, remembered, name_key=name_key)
                 observed_at = observation.observed_at
-                remember_topic = first_screen_read and observation.requested and screen["view"] == "own_board"
+                remember_topic = requested and screen["view"] == "own_board"
 
             reported_round = snapshot.get("round")
             previous = remembered
@@ -327,7 +331,7 @@ class MatchCoach:
                 events = [event for event in events if event["type"] != "health_recovered"]
             if not example and session.match_outcome is not None:
                 events = []
-            proactive_events = bool(events) and screen is not None and not observation.requested and session.mode == "watching"
+            proactive_events = bool(events) and screen is not None and not requested and session.mode == "watching"
             if not example:
                 session.record_events(events, now, narrate=proactive_events)
             if screen is not None and first_screen_read:
@@ -338,7 +342,7 @@ class MatchCoach:
             turn_number = session.live.latest_analysis
             prior_decision = session.last_decision
             automatic = bool(
-                screen and first_screen_read and not observation.requested and session.mode == "watching"
+                screen and first_screen_read and not requested and session.mode == "watching"
                 and screen["view"] == "own_board" and focus == "auto"
                 and not conflicts and not session.match_outcome and snapshot
             )
@@ -363,13 +367,13 @@ class MatchCoach:
             if local_values.get("equipment"):
                 result["visible_equipment"] = local_values["equipment"]
             result["answer_guide"] += SCREEN_ANSWER_GUIDE
-            if observation.requested:
+            if requested:
                 self.logger.info("金铲铲看图已核对画面视角")
             if screen["view"] == "opponent_board" or (
                 screen["view"] == "own_combat" and (focus == "position" or screen.get("opponent_units"))
             ):
                 if screen.get("opponent_units"):
-                    return await self._scout(result, observation, deadline, turn_number)
+                    return await self._scout(result, observation, deadline, turn_number, requested=requested)
                 if screen["view"] == "opponent_board":
                     result["rules"] = {"priority": "scouting", "question": "对面哪几张牌和装备能看清？"}
                     return result
@@ -422,6 +426,8 @@ class MatchCoach:
                         match.remember_equipment(equipment_request, result["official_equipment"], now, current=current)
                         decision = analysis_decision("equipment", result["official_equipment"], result["rules"])
                         if decision:
+                            if shared_question and session.pending_tip and session.pending_tip.scout_token == observation_id:
+                                session.retire_tips()
                             names = chat_names_for(self.references.catalogue.cached_season())
                             session.remember_decision(decision.spoken(names), checked, current=current)
                     match.review.advice(facts, result["rules"], persona_name=persona.label)
@@ -492,7 +498,7 @@ class MatchCoach:
                                       or equipment_facts(facts) != equipment_facts(match.view(checked)[0])):
                         result.pop("automatic_equipment")
                     selected = tactical_decision(facts, previous, result, persona)
-                    if selected and persona is PERSONAS[session.persona_id]:
+                    if selected and persona is PERSONAS[session.persona_id] and turn_number == session.live.latest_analysis:
                         decision, pressure = selected
                         current = self.references.table_guard(equipment[0]) if decision.topic == "equipment" else None
                         if cue := session.offer_tip(decision, observation, checked, pressure=pressure, current=current):
@@ -501,7 +507,7 @@ class MatchCoach:
                     result.pop("automatic_equipment", None)
                 confirmed = {key: value for key, value in facts.items() if key not in conflicts}
                 match.review.advice(confirmed, result["rules"], persona_name=persona.label)
-                if ((source == "player" or observation.requested) and not conflicts
+                if (requested and not conflicts
                         and turn_number == session.live.latest_analysis and prior_decision is session.last_decision
                         and persona is PERSONAS[session.persona_id]):
                     lineups = result.get("official_lineups", {})
@@ -516,7 +522,8 @@ class MatchCoach:
                             session.remember_decision(decision.spoken(result["chat_names"]), time.monotonic())
         return result
 
-    async def _scout(self, result: dict, observation: ScreenObservation, deadline: float, turn_number: int) -> dict:
+    async def _scout(self, result: dict, observation: ScreenObservation, deadline: float, turn_number: int,
+                     *, requested: bool) -> dict:
         """Analyze confirmed enemies outside the session lock and publish only for this exact view."""
         session = self.session
         screen = result["screen"]
@@ -539,7 +546,8 @@ class MatchCoach:
                 report = None
         with session.lock:
             now = time.monotonic()
-            if (session.current_scout(now) is not observation or screen != observation.screen
+            if (turn_number != session.live.latest_analysis
+                    or session.current_scout(now) is not observation or screen != observation.screen
                     or advice_facts(session.match.view(now)[0], keys) != basis):
                 return expired
             if isinstance(report, dict) and report.get("status") == "ok" and not report.get("stale"):
@@ -552,13 +560,14 @@ class MatchCoach:
                 advice = report.get("next") or report.get("threat_summary") or "先看对面已经确认的带装弈子。"
                 result["rules"] = spoken_advice({"priority": "scouting", "next": advice}, result["chat_names"])
                 decision = analysis_decision("matchup", report)
-                if (decision and observation.requested and turn_number == session.live.latest_analysis
-                        and prior_decision is session.last_decision):
+                if decision and requested and prior_decision is session.last_decision:
+                    if session.pending_tip and session.pending_tip.scout_token == observation.token:
+                        session.retire_tips()
                     session.remember_decision(
                         decision.spoken(result["chat_names"]), now, scout_token=observation.token,
                         current=lambda: observation.matchup is report and self.references.current_tables(report),
                     )
-                elif decision and not observation.requested and (report.get("next") or report.get("likely_carry")):
+                elif decision and not requested and (report.get("next") or report.get("likely_carry")):
                     result["event_response"] = AUTOMATIC_EVENT_RESPONSE
                     if report is not cached:
                         session.retire_tips()
@@ -571,12 +580,12 @@ class MatchCoach:
         return result
 
     def _screen_reply(self, observation: ScreenObservation, screen: dict, focus: str, remembered: dict,
-                      observations: dict, now: float, reply_guide: str) -> dict | None:
+                      now: float, reply_guide: str, *, requested: bool) -> dict | None:
         """Resolve scouting, ambiguous views and personal results before writing board facts."""
         session = self.session
         match = session.match
-        if rules := clarification_rules(screen, focus, requested=observation.requested):
-            if observation.requested:
+        if rules := clarification_rules(screen, focus, requested=requested):
+            if requested:
                 self.logger.info("金铲铲看图等待玩家确认棋子归属")
             return {
                 "status": "view_required", "screen": screen, "rules": rules,
@@ -592,11 +601,11 @@ class MatchCoach:
                 }
             observation.screen = screen
             observation.match_round = match.current_round
-            return self._victory_result(screen, observation.requested, now, reply_guide)
+            return self._victory_result(screen, requested, now, reply_guide)
         if screen["view"] == "opponent_board":
             observation.screen = screen
             observation.match_round = match.current_round
-            if observation.requested:
+            if requested:
                 self.logger.info("金铲铲看图已核对为对手棋盘")
             return None
         return None
