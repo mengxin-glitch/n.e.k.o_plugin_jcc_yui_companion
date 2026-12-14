@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from PIL import Image
-from plugin.plugins.jcc_yui_companion import coach, observation, shared_screen
+from plugin.plugins.jcc_yui_companion import coach, local_board, observation, shared_screen
 from plugin.plugins.jcc_yui_companion.capture import Frame, Window
 from plugin.plugins.jcc_yui_companion.companion import CompanionSession
 from plugin.plugins.jcc_yui_companion.reference_queries import ReferenceQueries
@@ -78,6 +78,30 @@ def test_sync_frame_facade_runs_off_loop_and_accepts_eager_or_wrapped_records(ga
     assert len(worker_threads) == 1 and worker_threads[0] != event_thread
     assert game.session.screen_observation.shared_id == game.record.frame_id
     game.host.ctx.images.upload.assert_not_awaited()
+
+
+def test_player_question_reads_its_shared_frame_while_speech_is_busy(game, monkeypatch):
+    session = game.session
+    reader = session.local_board = local_board.LocalBoardReader(session, ReferenceQueries(session).catalogue)
+    reader.ocr.read = Mock(return_value={"gold": 41})
+    monkeypatch.setattr(local_board, "foreground_board", lambda *args: BOARD)
+
+    async def check():
+        await session.companion(action="look", from_panel=True, details="看看装备")
+        session.live.last_heard = time.monotonic()
+        game.record.captured_at = time.time()
+        await game.observer.observe_board()
+        assert session.conversation_busy(time.monotonic())
+        assert reader.task is not None
+        await reader.task
+        assert reader.view(time.monotonic())["gold"] == 41
+        assert reader.reading.observed_at == session.screen_observation.observed_at
+        assert reader.ocr.read.call_args.args[0] == base64.b64decode(game.record.image_base64)
+        game.host.ctx.images.upload.assert_not_awaited()
+        game.fallback.assert_not_called()
+        await reader.close()
+
+    asyncio.run(check())
 
 
 @pytest.mark.parametrize("requested", [True, False])

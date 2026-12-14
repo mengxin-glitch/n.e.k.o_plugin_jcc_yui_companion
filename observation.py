@@ -231,7 +231,8 @@ class BoardObservation:
                 if session.match_board_pid not in (None, frame.window.process_id):
                     return
                 if session.local_board and request is None:
-                    session.local_board.schedule(Frame(frame.jpeg, frame.fingerprint, frame.window))
+                    session.local_board.schedule(Frame(frame.jpeg, frame.fingerprint, frame.window),
+                                                 captured_at=captured_at)
                 previous = session.screen_observation
                 if shared and previous and (shared.frame_id == previous.shared_id or captured_at <= previous.observed_at):
                     return
@@ -281,7 +282,8 @@ class BoardObservation:
                 if accepted:
                     session.pending_look = None
                     if session.local_board and request and session.mode == "watching":
-                        session.local_board.schedule(Frame(frame.jpeg, frame.fingerprint, frame.window))
+                        session.local_board.schedule(Frame(frame.jpeg, frame.fingerprint, frame.window),
+                                                     captured_at=captured_at, requested=True)
                     session.last_frame = frame.fingerprint
                     session.next_watch = time.monotonic() + session.watch_interval
                     session.next_shared_check = time.monotonic() + MIN_COMMENT_INTERVAL

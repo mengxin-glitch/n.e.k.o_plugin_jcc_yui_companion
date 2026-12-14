@@ -161,6 +161,30 @@ def test_single_flight_ocr_discards_late_answers_and_never_uploads(board, action
     asyncio.run(check())
 
 
+def test_requested_frame_can_be_read_during_speech_without_another_capture(board, monkeypatch):
+    reader, session = board.reader, board.session
+    capture = Mock()
+    monkeypatch.setattr(local_board, "capture_game", capture)
+    reader.ocr.read = Mock(return_value={"gold": 41})
+
+    async def check():
+        now = time.monotonic()
+        session.live.last_heard = now
+        reader.schedule(FRAME)
+        reader.schedule(requested=True)
+        reader.schedule(FRAME, requested=True, captured_at=now - 13)
+        assert reader.task is None
+        reader.schedule(FRAME, requested=True, captured_at=now - 4)
+        await reader.task
+        assert reader.view(time.monotonic())["gold"] == 41
+        assert not reader.matching(FRAME.fingerprint, time.monotonic())
+        capture.assert_not_called()
+        session.host.ctx.images.upload.assert_not_called()
+        reader.ocr.read.assert_called_once()
+
+    asyncio.run(check())
+
+
 def test_finished_ocr_task_cannot_leave_panel_stuck_reading(board):
     reader = board.reader
     reader.ocr.read = Mock(side_effect=local_board.CaptureUnavailable(LookStatus.DARK_FRAME))

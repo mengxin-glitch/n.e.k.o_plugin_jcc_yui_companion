@@ -120,16 +120,21 @@ class LocalBoardReader:
             return {}
         return reading.values
 
-    def schedule(self, frame: Frame | None = None):
+    def schedule(self, frame: Frame | None = None, *, captured_at: float | None = None, requested: bool = False):
         """Called under the session lock. Never queue stale frames behind a slow inference."""
         context, now = self._context(), time.monotonic()
+        # The player's own question holds the floor. It should suppress automatic
+        # captures, not OCR of the verified frame that just answered that question.
+        requested = requested and frame is not None
         if (not self._active(context, now) or (self.task and not self.task.done())
-                or self.session.pending_look or self.session.conversation_busy(now)):
+                or self.session.pending_look or (not requested and self.session.conversation_busy(now))):
             return
-        if now < self.next_scan or (frame is None and self.session.match_board_pid is None):
+        if captured_at is not None and not 0 <= now - captured_at <= READING_TTL:
+            return
+        if (not requested and now < self.next_scan) or (frame is None and self.session.match_board_pid is None):
             return
         self.next_scan = now + SCAN_INTERVAL
-        self.task = asyncio.create_task(self._run(context, frame))
+        self.task = asyncio.create_task(self._run(context, frame, captured_at, requested))
 
     async def _refresh_icons(self, version, equipment):
         def active():
@@ -146,14 +151,17 @@ class LocalBoardReader:
         elif not self.icons:
             self.icon_version = None
 
-    async def _run(self, context, frame):
+    async def _run(self, context, frame, captured_at=None, requested=False):
         session = self.session
         try:
             path, pid = session.game_executable, session.match_board_pid
             with session.lock:
-                if not self._active(context, time.monotonic()) or session.conversation_busy(time.monotonic()):
+                now = time.monotonic()
+                if not self._active(context, now) or (not requested and session.conversation_busy(now)):
                     return
-            now = time.monotonic()
+            observed_at = now if captured_at is None else captured_at
+            if not 0 <= now - observed_at <= READING_TTL:
+                return
             if frame is None:
                 frame = await asyncio.to_thread(capture_game, path)
             if not frame or pid not in (None, frame.window.process_id) or foreground_board(path, pid) != frame.window:
@@ -181,7 +189,7 @@ class LocalBoardReader:
                 if not self._active(context, time.monotonic()):
                     return
                 self.status = "read" if values else "waiting"
-                self.reading = BoardReading(values, now, frame.fingerprint, context, version) if values else None
+                self.reading = BoardReading(values, observed_at, frame.fingerprint, context, version) if values else None
         except CaptureUnavailable:
             with session.lock:
                 if context == self._context():

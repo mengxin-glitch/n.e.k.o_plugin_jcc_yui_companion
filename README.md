@@ -30,6 +30,7 @@ Lanlan 实时语音回合恢复和离线思考请求的 17 张图片上限需要
 
 ## 近期更新
 
+- 0.10.6 在「边看边聊」里主动请 Yui 看棋盘时，本地识别会复用本次已授权的画面。连续说话时自动解说仍会让你先说。共享画面的时效从实际采集时刻算起。
 - 0.10.5 默认可以直接拖动已解锁的 Yui 和聊天框顶栏。从棋盘拖装备时，遮住游戏的桌宠和聊天框临时让开，松开鼠标后恢复。战术面板可切换「直接拖动」与「全程穿透」。
 - **Move Yui and chat.** Drag the unlocked character or the chat title bar directly. Drags that start on the board pass through overlapping windows until release. Choose **Always pass through** if an overlay covers the start of a drag, then **Direct drag** when ready.
 - 0.10.4 主动点「看一眼」后会保留这次请求，等候对局分析。超过 40 秒未收到回执，自动发图暂停，已开启的本地识别继续运行。收到这次分析或手动重试成功后恢复。接受开局邀请后会核实战术窗口是否出现，启动较慢时给出手动入口。
