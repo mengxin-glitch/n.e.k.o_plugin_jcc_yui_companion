@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from plugin.plugins.jcc_yui_companion import YuiJccCompanion, tactics
+from plugin.plugins.jcc_yui_companion import YuiJccCompanion, coach, tactics
 from plugin.plugins.jcc_yui_companion.coach import MatchCoach
 from plugin.plugins.jcc_yui_companion.companion import CompanionSession, ScreenObservation
 from plugin.plugins.jcc_yui_companion.event_narration import NarrationSettings
@@ -167,11 +167,121 @@ def test_unrelated_fact_refresh_does_not_repeat_the_same_spoken_move(clock):
         session.match_revision += 1
         await panel.load_equipment({})
         session.host.push_message.assert_called_once()
+        assert "攻速" in session.follow_up("why", clock.now)["next"]
         clock.now += 35
         await panel.load_equipment({})
         assert session.host.push_message.call_count == 2
 
     asyncio.run(check())
+
+
+@pytest.mark.parametrize("origin", ["chat", "panel", "narration"])
+def test_equipment_followup_survives_gold_and_same_board_updates_through_chat_tools(origin):
+    session, refs, panel, tools = setup()
+    refs.equipment_reference = AsyncMock(return_value=gear())
+    coach, companion = tools["jcc_coach"], tools["jcc_companion"]
+    board = {"round": "3-2", "board": [{"name": "金克丝"}], "components": ["弓", "大棒"]}
+    view = {"view": "own_board", "evidence": "本人棋盘标记"}
+
+    async def check():
+        if origin == "narration":
+            session.mode = "watching"
+            session.watch_until = time.monotonic() + 180
+            session.screen_observation = ScreenObservation("first", time.monotonic())
+            answer = await coach(source="screen", observation_id="first", screen_context=view,
+                                 snapshot={**board, "health": 65, "gold": 40})
+            session.settle_tip(tuple(answer["events"]), time.monotonic())
+        elif origin == "panel":
+            await coach(focus="position", snapshot=board)
+            await panel.load_equipment({})
+            token = panel.state()["explain_tokens"]["equipment"]
+            assert panel.explain("equipment", token)["status"] == "submitted"
+        else:
+            await coach(focus="equipment", snapshot=board, equipment={"options": ["羊刀"]})
+        assert (await companion(action="follow_up", follow_up="why"))["status"] == "ok"
+        deadline = session.last_decision.expires_at
+        revision = session.match_revision
+        await coach(focus="tempo", snapshot={"gold": 36})
+        assert session.match_revision > revision
+        assert "攻速" in (await companion(action="follow_up", follow_up="why"))["next"]
+        assert "无尽" in (await companion(action="follow_up", follow_up="alternative"))["next"]
+        session.screen_observation = ScreenObservation("again", time.monotonic(), requested=True)
+        answer = await coach(focus="position", source="screen", observation_id="again",
+                             screen_context=view, snapshot=board)
+        assert answer["status"] == "ok"
+        assert "无尽" in (await companion(action="follow_up", follow_up="recipient"))["next"]
+        assert session.last_decision.expires_at == deadline
+        if origin == "panel":
+            assert panel.explain("equipment", token)["status"] == "updated"
+        refs.equipment_reference.assert_awaited_once()
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("change", [
+    {"round": "3-3"}, {"board": [{"name": "凯尔"}]}, {"components": []},
+    {"equipment_changed": True}, {"equipment_updates": [{"name": "金克丝", "equipment": ["羊刀"]}]},
+    {"augment_picks": ["测试强化"]}, {"targets": ["凯尔"]}, {"health": 0},
+])
+def test_changed_equipment_evidence_cannot_revive_after_another_update(change):
+    session, refs, _, tools = setup()
+    refs.equipment_reference = AsyncMock(return_value=gear())
+    coach, companion = tools["jcc_coach"], tools["jcc_companion"]
+    board = {"board": [{"name": "金克丝"}], "components": ["弓", "大棒"]}
+
+    async def check():
+        await coach(focus="equipment", snapshot={**board, "round": "3-2"})
+        assert session.last_decision
+        await coach(focus="position", snapshot=change)
+        await coach(focus="position", snapshot={**board, "gold": 37})
+        assert (await companion(action="follow_up", follow_up="why"))["status"] == "clarify"
+
+    asyncio.run(check())
+
+
+def test_expired_board_cannot_support_an_equipment_followup_even_before_the_dialogue_timeout():
+    session, refs, _, tools = setup()
+    refs.equipment_reference = AsyncMock(return_value=gear())
+    asyncio.run(tools["jcc_coach"](focus="equipment", snapshot={"board": [{"name": "金克丝"}]}))
+    assert session.follow_up("why", time.monotonic() + 56)["status"] == "clarify"
+
+
+def test_equipment_lookup_does_not_bind_a_result_to_an_already_expired_board(clock, monkeypatch):
+    session, refs, _, tools = setup()
+    session.match.update({"board": ({"name": "金克丝"},)}, "player", clock.now - 54)
+    monkeypatch.setattr(coach, "time", SimpleNamespace(monotonic=lambda: clock.now))
+
+    async def delayed(*args, **kwargs):
+        clock.now += 2
+        return gear()
+
+    refs.equipment_reference = delayed
+    answer = asyncio.run(tools["jcc_coach"](focus="equipment"))
+    assert answer["status"] == "expired"
+    assert not session.last_decision and "official_equipment" not in answer
+
+
+@pytest.mark.parametrize("stage", ["waiting", "submitted"])
+def test_automatic_equipment_tip_uses_the_board_from_analysis_when_a_bench_fact_expires(stage):
+    session, refs, _, tools = setup()
+    refs.equipment_reference = AsyncMock(return_value=gear())
+    refs.synergy_reference = AsyncMock(return_value={})
+    now = time.monotonic()
+    session.mode = "watching"
+    session.watch_until = now + 180
+    session.match.update({"bench": ({"name": "凯尔"},)}, "player", now - 50)
+    session.screen_observation = ScreenObservation("own", now)
+    answer = asyncio.run(tools["jcc_coach"](
+        source="screen", observation_id="own", screen_context={"view": "own_board", "evidence": "本人棋盘标记"},
+        snapshot={"health": 65, "gold": 38, "components": ["弓", "大棒"], "board": [{"name": "金克丝"}]},
+    ))
+    assert session.pending_tip and session.pending_tip.decision.topic == "equipment"
+    if stage == "waiting":
+        session.expire_tip(now + 7)
+        assert not session.pending_tip and not session.event_narration.view()["pending_count"]
+    else:
+        session.settle_tip(tuple(answer["events"]), now + 7)
+        assert session.follow_up("why", now + 8)["status"] == "clarify"
 
 
 def test_followup_expires_on_replaced_sources_even_if_the_recalculated_advice_matches(clock):

@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 from plugin.sdk.plugin import Err, Ok, SdkError
 
 from .capture import normalize_executable
+from .equipment import equipment_facts
 from .event_cues import coalesce_event_cues
 from .event_narration import NARRATION_EVENT_TYPES, NARRATION_SETTING, EventNarrationArbiter, NarrationSettings
 from .game_chat import CHAT_GAME_SETTING, CHAT_MODE_SETTING, CHAT_MODES, GameChat
@@ -177,29 +178,51 @@ class CompanionSession:
         cue = tactical_cue(decision, pressure)
         self.record_events([cue], now, narrate=True)
         if self.event_narration.delivery_status("tactical_tip") == "pending":
-            self.pending_tip = RememberedDecision(decision, self.decision_context(), expires, observation.token, current)
+            context = self._follow_up_context(decision, now, pending=True)
+            self.pending_tip = RememberedDecision(decision, context, expires, observation.token, current)
         return cue
 
     def expire_tip(self, now: float):
         pending = self.pending_tip
         if not pending:
             return
-        if (pending.context != self.decision_context() or now >= pending.expires_at
+        if (now >= pending.expires_at or pending.context != self._follow_up_context(pending.decision, now, pending=True)
                 or (pending.current and not pending.current())
                 or not is_current_observation(self.screen_observation, pending.scout_token, now)):
             self.retire_tips()
 
     def settle_tip(self, events: tuple[dict, ...], now: float):
+        self.expire_tip(now)
         pending = self.pending_tip
-        if (not pending or pending.context != self.decision_context() or now >= pending.expires_at
-                or self.mode != "watching" or self.match_needs_confirmation or self.match_outcome):
+        if not pending or self.mode != "watching" or self.match_needs_confirmation or self.match_outcome:
             return
         if any(event["type"] == "tactical_tip" and event["summary"] == pending.decision.action[:220] for event in events):
-            self.last_decision = pending if pending.decision.topic == "matchup" else replace(pending, scout_token="")
+            self.last_decision = replace(
+                pending, context=self._follow_up_context(pending.decision, now),
+                scout_token=pending.scout_token if pending.decision.topic == "matchup" else "",
+            )
             self.pending_tip = None
 
     def decision_context(self) -> tuple:
         return self.role, self.persona_id, self.match_generation, self.match_revision, self.match.current_round
+
+    def _follow_up_context(self, decision: Decision, now: float, *, pending: bool = False) -> tuple:
+        if decision.topic != "equipment":
+            return self.decision_context()
+        # Pending tips still belong to one observation. Once spoken, only the equipment inputs matter.
+        facts, _ = self.match.view(now)
+        revision = self.match_revision if pending else None
+        return (self.role, self.persona_id, self.match_generation, revision, self.match.current_round,
+                equipment_facts(facts), facts.get("health") == 0)
+
+    def check_equipment_follow_up(self, now: float, snapshot: dict):
+        """Retire a changed board immediately, even if a later update restores the same lineup."""
+        latest = self.last_decision
+        if not latest or latest.decision.topic != "equipment":
+            return
+        if (snapshot.get("equipment_changed") or snapshot.get("equipment_updates")
+                or latest.context != self._follow_up_context(latest.decision, now)):
+            self.last_decision = None
 
     def conversation_busy(self, now: float) -> bool:
         return self.live.player_recently_spoke(now) or self.voice.busy(now)
@@ -207,14 +230,14 @@ class CompanionSession:
     def remember_decision(self, decision: Decision | None, now: float, *, scout_token: str = "", current=None):
         if decision and not self.match_needs_confirmation and not self.match_outcome:
             self.last_decision = RememberedDecision(
-                decision, self.decision_context(), now + FOLLOW_UP_SECONDS, scout_token, current,
+                decision, self._follow_up_context(decision, now), now + FOLLOW_UP_SECONDS, scout_token, current,
             )
 
     def follow_up(self, intent: str, now: float) -> dict:
         latest = self.last_decision
         scout = self.current_scout(now)
         if (self.match_needs_confirmation or self.match_outcome or not latest
-                or now >= latest.expires_at or latest.context != self.decision_context()
+                or now >= latest.expires_at or latest.context != self._follow_up_context(latest.decision, now)
                 or (latest.scout_token and (not scout or scout.token != latest.scout_token))
                 or (latest.current and not latest.current())):
             self.last_decision = None

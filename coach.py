@@ -18,6 +18,7 @@ from .catalogue_entries import name_key_for
 from .chase import chase_count_advice
 from .companion import LookRequest, ScreenObservation
 from .equipment import clean_request as clean_equipment_request
+from .equipment import equipment_facts
 from .event_cues import atmosphere_hint, match_event_cues
 from .knowledge import clean, reference_records
 from .lineups import coach_lineups
@@ -211,6 +212,7 @@ class MatchCoach:
                 picks = snapshot.get("augment_picks", ())
                 if replaced and pick_round and len(picks) == 1 and match.correct_augment(pick_round, replaced, picks[0], now):
                     session.match_revision += 1
+                    session.check_equipment_follow_up(now, snapshot)
                     return {
                         "status": "ok", "answer_guide": reply_guide + AUGMENT_GUIDE,
                         "rules": {"priority": "augment_recorded", "next": f"已把 {pick_round} 的选择订正为{picks[0]}。"},
@@ -313,6 +315,8 @@ class MatchCoach:
             if source != "screen" and snapshot.get("equipment_updates") and purchase_status not in ("already_recorded", "recount"):
                 equipment_question = match.update_equipment(snapshot["equipment_updates"], carry_reported="carry_items" in snapshot)
             facts, provenance = match.view(now)
+            if not example and snapshot:
+                session.check_equipment_follow_up(now, snapshot)
             if not example and session.mode == "watching" and snapshot:
                 if round_corrected:
                     match.clear_event_basis()
@@ -406,7 +410,8 @@ class MatchCoach:
             result["official_equipment"] = {k: v for k, v in reference.items() if k != "table_revisions"}
             if not example:
                 with session.lock:
-                    if revision != session.match_revision:
+                    checked = time.monotonic()
+                    if revision != session.match_revision or equipment_facts(facts) != equipment_facts(match.view(checked)[0]):
                         return {"status": "expired", "message": "这轮信息已经更新，请结合最新装备再算。"}
                     if equipment_answer is None or reference.get("stale"):
                         return result
@@ -418,7 +423,7 @@ class MatchCoach:
                         decision = analysis_decision("equipment", result["official_equipment"], result["rules"])
                         if decision:
                             names = chat_names_for(self.references.catalogue.cached_season())
-                            session.remember_decision(decision.spoken(names), time.monotonic(), current=current)
+                            session.remember_decision(decision.spoken(names), checked, current=current)
                     match.review.advice(facts, result["rules"], persona_name=persona.label)
             result["chat_names"] = chat_names_for(self.references.catalogue.cached_season())
             result["rules"] = spoken_advice(result["rules"], result["chat_names"])
@@ -483,7 +488,8 @@ class MatchCoach:
                         return {"status": "expired", "message": "当前观察已结束。"}
                     result["chat_names"] = chat_names_for(self.references.catalogue.cached_season())
                     equipment = result.get("automatic_equipment")
-                    if equipment and not self.references.current_tables(equipment[0]):
+                    if equipment and (not self.references.current_tables(equipment[0])
+                                      or equipment_facts(facts) != equipment_facts(match.view(checked)[0])):
                         result.pop("automatic_equipment")
                     selected = tactical_decision(facts, previous, result, persona)
                     if selected and persona is PERSONAS[session.persona_id]:

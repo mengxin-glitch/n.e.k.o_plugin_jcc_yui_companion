@@ -12,7 +12,7 @@ from .advisor import advice_facts, topic_facts
 from .advisor import clean_request as clean_advisor_request
 from .bilibili import BilibiliSearch
 from .catalogue_entries import NameKey, canonical_name, name_key_for, normalize
-from .equipment import cached_equipment, clean_request
+from .equipment import cached_equipment, clean_request, equipment_facts
 from .personas import PERSONAS
 from .prompts import EXPLANATION_GUIDE
 from .reactions import OUTCOME_LABELS, REACTION_GUIDE
@@ -28,7 +28,6 @@ LINEUP_MODES = ("fit", "browse", "search")
 LINEUP_QUERY_LIMIT = 30
 QUESTION_LIMIT = 80
 LINEUP_FACTS = ("board", "bench", "units", "pairs", "items", "components", "targets", "carry_items")
-EQUIPMENT_INPUTS = ("board", "bench", "units", "items", "components", "targets", "carry_items", "augment_picks")
 EQUIPMENT_RESULT_FIELDS = ("status", "version", "stale", "actions", "comparisons", "builds", "unmatched_items")
 SEARCH_CATEGORIES = ("auto", "hero", "trait", "equipment", "augment")
 SEARCH_RESULT_FIELDS = ("status", "message", "season", "version", "version_checked_at", "source_url", "stale")
@@ -42,10 +41,6 @@ PREVIEW_RESOURCES = ("lineup", "herourl", "equipurl", "raceurl", "joburl")
 
 def lineup_facts(facts: dict) -> dict:
     return {key: facts[key] for key in LINEUP_FACTS if facts.get(key)}
-
-
-def equipment_facts(facts: dict) -> dict:
-    return {key: facts[key] for key in EQUIPMENT_INPUTS if key in facts}
 
 
 def owned_names(facts: dict, name_key: NameKey = canonical_name) -> set[str]:

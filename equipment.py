@@ -23,6 +23,7 @@ from .pool import catalogue_roster
 from .season_rules import rules_for
 
 TABLES = ("herourl", "equipurl", "raceurl", "joburl", "lineup")
+EQUIPMENT_INPUTS = ("board", "bench", "units", "items", "components", "targets", "carry_items", "augment_picks")
 REQUEST_SCHEMA = {
     "type": "object",
     "properties": {
@@ -51,6 +52,10 @@ REQUEST_SCHEMA = {
 }
 
 TOPIC_LIFETIME = 120
+
+
+def equipment_facts(facts: dict) -> dict:
+    return {key: facts[key] for key in EQUIPMENT_INPUTS if key in facts}
 
 
 def cached_equipment(result: dict) -> dict:
