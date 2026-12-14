@@ -264,6 +264,24 @@ def item_supply(item: Item, inventory: Counter, components: Counter,
     return ("ready" if inventory[item.name] else "reference"), [], ""
 
 
+def apply_craft(choice: dict, worn: list[str], components: Counter, name_key: NameKey) -> None:
+    """Spend only loose parts and replace the component on this particular holder."""
+    if part := choice.get("equipped_component"):
+        index = next(i for i, name in enumerate(worn) if name_key(name) == name_key(part))
+        worn[index] = choice["item"]
+    else:
+        worn.append(choice["item"])
+    components.subtract(choice["components_used"])
+
+
+def worn_component_move(choice: dict) -> str:
+    champion, item = choice["champion"], choice["item"]
+    worn, loose = choice["equipped_component"], choice["components_used"][0]
+    if choice.get("preview_required", True) or choice.get("location") in ("reference", "owned"):
+        return f"{champion}已有{worn}，先把{loose}拖过去看预览，显示{item}再放下"
+    return f"{champion}已有{worn}，再给{champion}{loose}就能合{item}"
+
+
 def suggestion(champion: Champion, item: Item, names: dict[str, list[Item]], worn: list[str],
                inventory: Counter, components: Counter, team_utility: set[str], crit_source: str,
                *, name_key: NameKey, mana_items: frozenset[str]) -> tuple[int, dict]:

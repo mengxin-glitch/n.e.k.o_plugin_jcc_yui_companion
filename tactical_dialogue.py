@@ -7,6 +7,7 @@ import json
 from dataclasses import asdict, dataclass
 from typing import Callable
 
+from .equipment_rules import worn_component_move
 from .season_rules import spoken_advice
 
 FOLLOW_UP_SECONDS = 90
@@ -97,6 +98,8 @@ def lineup_decision(lineup: dict, others: list[dict], progress: dict | None = No
 def _assignment(row: dict) -> str:
     if not row.get("champion") or not row.get("item") or row.get("wearable") is False:
         return ""
+    if row.get("equipped_component") and row.get("components_used"):
+        return worn_component_move(row) + "。"
     prefix = "等这张牌上场并确认有空格，" if row.get("location") == "bench" else "确认有空装备格后，"
     if row.get("preview_required"):
         prefix = "先核对合成预览和空格，"

@@ -2,6 +2,7 @@ import asyncio
 import time
 from unittest.mock import AsyncMock, Mock
 
+import pytest
 from plugin.plugins.jcc_yui_companion.advisor import (
     TOPIC_FACTS,
     TOPICS,
@@ -12,8 +13,10 @@ from plugin.plugins.jcc_yui_companion.advisor import (
 )
 from plugin.plugins.jcc_yui_companion.catalogue import Season
 from plugin.plugins.jcc_yui_companion.companion import CompanionSession
+from plugin.plugins.jcc_yui_companion.equipment import analyze as plan_equipment
 from plugin.plugins.jcc_yui_companion.equipment_rules import BASIC, NORMAL
 from plugin.plugins.jcc_yui_companion.reference_queries import ReferenceQueries
+from plugin.plugins.jcc_yui_companion.tactical_dialogue import analysis_decision
 from plugin.plugins.jcc_yui_companion.tactics import TacticsPanel
 
 # 19.19.1 rules list 蓝霸符 as a mana item, which the loadout check relies on.
@@ -94,6 +97,85 @@ def test_craft_lists_options_and_spends_a_shared_component_once():
 
 def test_craft_asks_for_components_first():
     assert run({"board": [{"name": "坦克甲"}]}, topic="craft")["status"] == "needs_components"
+
+
+@pytest.mark.parametrize(("holder", "worn", "loose", "item"), [
+    ("坦克甲", "腰带", "锁子甲", "坚盾甲"),
+    ("法师丙", "女神之泪", "女神之泪", "蓝霸符"),
+])
+def test_craft_uses_the_holders_component_like_the_equipment_coach(holder, worn, loose, item):
+    facts = {
+        "board": [{"name": holder, "equipment": [worn], "equipment_complete": True}],
+        "components": [loose],
+    }
+    direct, _ = plan_equipment(SEASON, DATA, facts, {"champion": holder})
+    result = run(facts, topic="craft")
+    assert direct["actions"][0]["item"] == item
+    assert len(result["plan"]) == 1
+    step = result["plan"][0]
+    assert step["champion"] == holder and step["item"] == item
+    assert step["equipped_component"] == worn and step["components_used"] == [loose]
+    assert not result["leftover_components"]
+    assert item not in {row["item"] for row in result["one_away"]}
+    assert "已有" in result["next"] and holder in result["next"]
+
+
+@pytest.mark.parametrize("spare_belt", [False, True])
+def test_craft_spends_each_worn_component_once_and_keeps_loose_copies(spare_belt):
+    facts = {
+        "board": [{"name": "坦克甲", "equipment": ["腰带"], "equipment_complete": True}],
+        "components": ["锁子甲", "斗篷"] + (["腰带"] if spare_belt else []),
+    }
+    result = run(facts, topic="craft")
+    assert {row["item"] for row in result["craftable"]} == {"坚盾甲", "魔抗衣"}
+    assert len(result["plan"]) == (2 if spare_belt else 1)
+    assert sum(row.get("equipped_component") == "腰带" for row in result["plan"]) == 1
+    used = [part for step in result["plan"] for part in step["components_used"]]
+    assert sorted(used + result["leftover_components"]) == sorted(facts["components"])
+    assert facts["board"][0]["equipment"] == ["腰带"]
+
+
+def test_craft_never_lends_a_worn_component_to_a_better_holder():
+    result = run({
+        "board": [
+            {"name": "射手乙", "equipment": ["腰带"], "equipment_complete": True},
+            {"name": "坦克甲", "equipment": [], "equipment_complete": True},
+        ],
+        "components": ["锁子甲"],
+    }, topic="craft")
+    assert result["craftable"][0]["champion"] == "射手乙"
+    assert not result["plan"] and result["leftover_components"] == ["锁子甲"]
+
+
+def test_craft_does_not_assume_multiple_free_slots_on_an_incomplete_board():
+    facts = {"board": [{"name": "坦克甲"}], "components": ["腰带", "锁子甲", "腰带", "斗篷"]}
+    result = run(facts, topic="craft")
+    assert len(result["plan"]) == 1 and len(result["leftover_components"]) == 2
+    assert "空装备格" in result["next"]
+    without_board = run({"components": facts["components"]}, topic="craft")
+    assert len(without_board["craftable"]) == 2 and not without_board["plan"]
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_craft_preview_is_preserved_in_both_panel_and_chat(full):
+    session, references, panel = make_panel()
+    references.catalogue.tables = AsyncMock(return_value=(SEASON, DATA, {"status": "ok"}))
+    worn = ("腰带", "坚盾甲", "魔抗衣") if full else ("腰带",)
+    session.match.update({
+        "board": ({"name": "坦克甲", "equipment": worn, "equipment_complete": full},),
+        "components": ("锁子甲", "斗篷"),
+    }, "player", time.monotonic())
+
+    async def check():
+        assert (await panel.analyze({"topic": "craft"}))["status"] == "ok"
+        for answer in (panel.state()["analysis"]["craft"], await references.advise(topic="craft")):
+            assert len(answer["plan"]) == 1 and answer["plan"][0]["preview_required"]
+            assert "预览" in answer["next"] and "坦克甲" in answer["next"]
+            assert len(answer["leftover_components"]) == 1
+            alternative = analysis_decision("craft", answer).alternative
+            assert "预览" in alternative and "已有腰带" in alternative and "空格" not in alternative
+
+    asyncio.run(check())
 
 
 def test_loadout_scores_a_misfit_and_points_to_a_better_holder():

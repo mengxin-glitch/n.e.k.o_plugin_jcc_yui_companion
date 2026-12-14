@@ -9,12 +9,14 @@ from .augments import existing_skill_crit, resolve_option
 from .catalogue_entries import NameKey, canonical_name, champion_traits, matching_forms, name_key_for
 from .equipment_rules import (
     NORMAL,
+    apply_craft,
     champion_profile,
     find_item,
     gear_items,
     loadouts,
     occupied_slots,
     suggestion,
+    worn_component_move,
 )
 from .knowledge import WEBSITE, Season, clean, normalize, reference_records
 from .pool import catalogue_roster
@@ -279,13 +281,9 @@ def analyze(season: Season, data: dict[str, dict], facts: dict, request: dict) -
             _, index, item, option = best
             if option["availability"] == "ready":
                 budget_inventory[item.name] -= 1
+                worn_now[index].append(item.name)
             else:
-                budget_components.subtract(option["components_used"])
-                if equipped_component := option.get("equipped_component"):
-                    worn_now[index] = [
-                        name for name in worn_now[index] if name_key(name) != name_key(equipped_component)
-                    ]
-            worn_now[index].append(item.name)
+                apply_craft(option, worn_now[index], budget_components, name_key)
             covered.update(item.utility)
             actions.append(option)
             if option.get("preview_required"):
@@ -296,11 +294,8 @@ def analyze(season: Season, data: dict[str, dict], facts: dict, request: dict) -
         item = first["item"]
         champion = first["champion"]
         craft = first["availability"] == "craft"
-        if equipped_component := first.get("equipped_component"):
-            component = first["components_used"][0]
-            move = f"{champion}已有{equipped_component}，再给{champion}{component}就能合{item}"
-            if first["preview_required"] or first["location"] in ("reference", "owned"):
-                move = f"{champion}已有{equipped_component}，先把{component}拖过去看预览，显示{item}再放下"
+        if first.get("equipped_component"):
+            move = worn_component_move(first)
         elif first["location"] != "board":
             move = f"手里的散件能合{item}，可以考虑留给{champion}" if craft else f"手里的{item}可以考虑留给{champion}"
         else:

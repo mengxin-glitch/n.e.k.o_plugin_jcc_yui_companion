@@ -26,6 +26,7 @@ from .equipment_rules import (
     NORMAL,
     Champion,
     Item,
+    apply_craft,
     champion_profile,
     equipment_fit,
     find_item,
@@ -33,6 +34,7 @@ from .equipment_rules import (
     loadouts,
     occupied_slots,
     suggestion,
+    worn_component_move,
 )
 from .knowledge import Season, clean, hero_records, normalize, reference_records
 from .lineups import LineupRecord, fit_lineups, lineup_detail, lineup_records
@@ -408,15 +410,34 @@ def craft(ctx: Context, facts: dict) -> dict:
     recipes = [item for item in ctx.items.values() if item.kind == NORMAL and item.supported and len(item.recipe) == 2]
 
     def best_holder(item: Item, budget: Counter, worn_now: dict[int, list[str]]) -> tuple[int, Champion, dict] | None:
+        if not any(budget[part] for part in item.recipe):
+            return None
         best = None
         for index, champion in enumerate(champions):
-            score, option = ctx.score(champion, item, worn_now[index], Counter(), budget, utility, crit)
-            if not option["wearable"]:
+            if not champion.complete and worn_now[index] != champion.worn:
                 continue
-            order = (score, champion.location == "board", champion.stars or 0)
+            score, option = ctx.score(champion, item, worn_now[index], Counter(), budget, utility, crit)
+            if not option["wearable"] or option["availability"] != "craft":
+                continue
+            order = (score, not option.get("preview_required"), champion.location == "board",
+                     -len(option["components_used"]), champion.stars or 0)
             if best is None or order > best[0]:
                 best = (order, index, champion, option, score)
         return None if best is None else (best[4], best[2], best[3] | {"_index": best[1]})
+
+    def craft_step(item: Item, score: int, champion: Champion, option: dict) -> dict:
+        step = {key: option[key] for key in (
+            "item", "champion", "form", "location", "recipe", "components_used", "equipped_component",
+            "preview_required", "free_slots", "slots_needed",
+        ) if key in option}
+        step["fit"] = rating(score)
+        timing = craft_timing(champion, item, pressure)
+        if option.get("preview_required"):
+            timing = "先核对合成预览，确认成装再放下"
+        if part := option.get("equipped_component"):
+            timing = f"{champion.name}已有{part}，{timing}"
+        step["timing"] = timing
+        return step
 
     worn_start = {index: list(champion.worn) for index, champion in enumerate(champions)}
     craftable, one_away, uses = [], [], {}
@@ -425,15 +446,13 @@ def craft(ctx: Context, facts: dict) -> dict:
         held = [part for part in dict.fromkeys(item.recipe) if components[part]]
         for part in held:
             uses.setdefault(part, []).append(item.name)
-        if need.total() == 0:
+        holder = best_holder(item, components, worn_start)
+        if not need or holder:
             entry = {"item": item.name, "recipe": item.recipe, "stats": item.stats}
-            if holder := best_holder(item, components, worn_start):
+            if holder:
                 score, champion, option = holder
-                entry |= {
-                    "champion": champion.name, "form": champion.form, "location": champion.location,
-                    "fit": rating(score), "fit_grade": grade(rating(score)), "reasons": option["reasons"][:3],
-                    "timing": craft_timing(champion, item, pressure),
-                }
+                entry.update(craft_step(item, score, champion, option))
+                entry.update(fit_grade=grade(entry["fit"]), reasons=option["reasons"][:3])
             craftable.append(entry)
         elif need.total() == 1 and held:
             one_away.append({"item": item.name, "have": held, "missing": next(iter(need))})
@@ -444,20 +463,16 @@ def craft(ctx: Context, facts: dict) -> dict:
     for _ in range(4):
         best = None
         for item in recipes:
-            if Counter(item.recipe) - budget:
-                continue
             if (holder := best_holder(item, budget, worn_now)) and holder[0] >= 3:
                 if best is None or holder[0] > best[0][0]:
                     best = (holder, item)
         if best is None:
             break
         (score, champion, option), item = best
-        budget.subtract(item.recipe)
-        worn_now[option["_index"]].append(item.name)
-        plan.append({
-            "item": item.name, "champion": champion.name, "components_used": item.recipe,
-            "fit": rating(score), "timing": craft_timing(champion, item, pressure),
-        })
+        apply_craft(option, worn_now[option["_index"]], budget, ctx.name_key)
+        plan.append(craft_step(item, score, champion, option))
+        if option.get("preview_required"):
+            break
     left = sorted((+budget).elements())
     contested = {part: names for part, names in uses.items() if len(names) > 1}
     result = {
@@ -477,7 +492,13 @@ def craft(ctx: Context, facts: dict) -> dict:
         result["unmatched_champions"] = unmatched
     if plan:
         first = plan[0]
-        result["next"] = f"先用{'和'.join(first['components_used'])}合{first['item']}给{first['champion']}。"
+        if first.get("equipped_component"):
+            result["next"] = worn_component_move(first) + "。"
+        else:
+            move = f"先用{'和'.join(first['components_used'])}合{first['item']}给{first['champion']}。"
+            if first["free_slots"] is None:
+                move = f"如果{first['champion']}还有至少{first['slots_needed']}个空装备格，" + move
+            result["next"] = move
     elif craftable:
         result["next"] = "手里的散件能合，但没有特别适合当前弈子的，可以先留着。"
     else:
