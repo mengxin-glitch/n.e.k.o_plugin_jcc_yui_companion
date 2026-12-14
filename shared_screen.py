@@ -11,6 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from .capture import Window, capture_game, is_board_target, windows_api
+from .host_ports import main_port
 from .voice_status import connection_state, read_connection
 
 MAX_FRAME_AGE = 5.0
@@ -87,12 +88,20 @@ async def read_shared_board(host, role: str, path: str, pid: int | None, *, sinc
         read = frame_reader(host)
         if not callable(read) or not authorized():
             return None
+        port = main_port()
+        if port is None:
+            return None
+
+        def still_authorized():
+            return port == main_port() and authorized()
+
         window = foreground_board(path, pid)
         if window is None:
             return None
         async with asyncio.timeout(READ_TIMEOUT):
             # Some realtime clients omit lanlan_name. Always check the active voice role.
-            if connection_state(await asyncio.to_thread(read_connection, role)) != "connected" or not authorized():
+            state = connection_state(await asyncio.to_thread(read_connection, role))
+            if state != "connected" or not still_authorized():
                 return None
             # The SDK facade can return a list directly, or an awaitable.
             options = dict(max_count=1, filter={"source": "screen"}, timeout=READ_TIMEOUT,
@@ -105,7 +114,7 @@ async def read_shared_board(host, role: str, path: str, pid: int | None, *, sinc
                     records = await records
         if hasattr(records, "unwrap_or"):
             records = records.unwrap_or([])
-        if not records or not authorized():
+        if not records or not still_authorized():
             return None
         record = records[0]
         if (record.source != "screen" or getattr(record, "lanlan_name", None) not in (role, None, "")
@@ -115,13 +124,13 @@ async def read_shared_board(host, role: str, path: str, pid: int | None, *, sinc
                 or not 0 <= time.time() - record.captured_at <= MAX_FRAME_AGE):
             return None
         fingerprint = await asyncio.to_thread(_fingerprint, record.image_base64)
-        if not fingerprint or not authorized() or foreground_board(path, pid) != window:
+        if not fingerprint or not still_authorized() or foreground_board(path, pid) != window:
             return None
         local = await asyncio.to_thread(capture_game, path, fingerprint_only=True)
         if local is None or local.window != window or not matches_board(fingerprint, local.fingerprint):
             return None
         age = time.time() - record.captured_at
-        if not 0 <= age <= MAX_FRAME_AGE or not authorized() or foreground_board(path, pid) != window:
+        if not 0 <= age <= MAX_FRAME_AGE or not still_authorized() or foreground_board(path, pid) != window:
             return None
         return SharedBoard(record.frame_id, time.monotonic() - age, fingerprint, window,
                            base64.b64decode(record.image_base64, validate=True))

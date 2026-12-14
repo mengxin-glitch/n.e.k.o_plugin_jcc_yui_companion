@@ -1,4 +1,5 @@
 import asyncio
+import sys
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -35,6 +36,42 @@ def test_connection_only_reads_a_local_role_status_and_rejects_redirects(monkeyp
     response.read.assert_not_called()
 
 
+@pytest.mark.parametrize("port", [0, 65536, "48911/other", "http://example.invalid:48911", True])
+def test_invalid_host_port_cannot_read_another_instances_voice_status(monkeypatch, port):
+    monkeypatch.setitem(sys.modules, "config", SimpleNamespace(MAIN_SERVER_PORT=port))
+    connect = Mock()
+    monkeypatch.setattr(voice_status.http.client, "HTTPConnection", connect)
+    assert read_connection("YUI") == {}
+    connect.assert_not_called()
+
+
+@pytest.mark.parametrize("configured, expected", [(49211, 49211), (None, 48911)])
+def test_older_host_uses_its_configured_main_port_or_default(monkeypatch, configured, expected):
+    monkeypatch.setitem(sys.modules, "config", SimpleNamespace(MAIN_SERVER_PORT=configured) if configured else None)
+    monkeypatch.delitem(sys.modules, "config.network", raising=False)
+    connect = Mock()
+    connect.return_value.getresponse.return_value.status = 503
+    monkeypatch.setattr(voice_status.http.client, "HTTPConnection", connect)
+    assert read_connection("YUI") == {}
+    connect.assert_called_once_with("127.0.0.1", expected, timeout=0.65)
+
+
+def test_voice_status_drops_response_when_host_changes_during_read(monkeypatch):
+    monkeypatch.setitem(sys.modules, "config", SimpleNamespace(MAIN_SERVER_PORT=48911))
+    connect = Mock()
+    response = connect.return_value.getresponse.return_value
+    response.status = 200
+
+    def change_port(_limit):
+        sys.modules["config"].MAIN_SERVER_PORT = 49311
+        return b'{"is_current":true,"is_voice_mode":true,"is_active":true}'
+
+    response.read.side_effect = change_port
+    monkeypatch.setattr(voice_status.http.client, "HTTPConnection", connect)
+    assert read_connection("YUI") == {}
+    connect.return_value.close.assert_called_once()
+
+
 def setup(monkeypatch, granted=True):
     host = Mock()
     permissions = host.ctx.permissions.get.return_value
@@ -50,6 +87,58 @@ def setup(monkeypatch, granted=True):
         "is_current": True, "is_active": True, "is_voice_mode": True,
     }))
     return VoiceStatus(host), watcher, clock, callbacks
+
+
+def test_main_port_switch_with_same_role_refreshes_immediately_and_retires_old_playback(monkeypatch):
+    status, first_watcher, clock, callbacks = setup(monkeypatch)
+    monkeypatch.setitem(sys.modules, "config", SimpleNamespace(MAIN_SERVER_PORT=48911))
+
+    async def check():
+        await status.refresh("YUI")
+        previous = callbacks.copy()
+        reply = SimpleNamespace(character="YUI", id="r", input_id="one", audio_expected=True)
+        audio = SimpleNamespace(reply_id="r", presentation_id="p", turn_id="one")
+        previous["reply.started"](SimpleNamespace(reply=reply))
+        previous["playback.started"](audio)
+        assert status.busy(clock.now)
+        next_watcher = Mock(start=AsyncMock(), stop=AsyncMock())
+        next_watcher.subscribe.side_effect = first_watcher.subscribe.side_effect
+        status.host.bus.conversations_v2.watch.return_value = next_watcher
+        sys.modules["config"].MAIN_SERVER_PORT = 49311
+        clock.now += 0.1
+        await status.refresh("YUI")
+        assert voice_status.read_connection.call_count == 2
+        first_watcher.stop.assert_awaited_once()
+        next_watcher.start.assert_awaited_once()
+        assert not status.busy(clock.now)
+        callbacks["reply.started"](SimpleNamespace(reply=reply))
+        previous["playback.stopped"](audio)
+        assert status.view({}, clock.now)["activity"] == "responding"
+        await status.close()
+
+    asyncio.run(check())
+
+
+def test_switch_while_polling_rejects_old_status_then_retries_on_the_next_refresh(monkeypatch):
+    status, watcher, clock, _ = setup(monkeypatch)
+    monkeypatch.setitem(sys.modules, "config", SimpleNamespace(MAIN_SERVER_PORT=48911))
+
+    def switch(_role):
+        sys.modules["config"].MAIN_SERVER_PORT = 49311
+        return {"is_current": True, "is_active": True, "is_voice_mode": True, "is_listening": True}
+
+    async def check():
+        voice_status.read_connection.side_effect = switch
+        await status.refresh("YUI")
+        assert status.view({}, clock.now) == {"connection": "unknown", "activity": "idle", "receipts": False}
+        watcher.start.assert_not_awaited()
+        voice_status.read_connection.side_effect = None
+        await status.refresh("YUI")
+        assert status.view({}, clock.now) == {"connection": "connected", "activity": "idle", "receipts": True}
+        watcher.start.assert_awaited_once()
+        await status.close()
+
+    asyncio.run(check())
 
 
 def test_missing_permission_does_not_open_a_watcher_or_invent_microphone_activity(monkeypatch):

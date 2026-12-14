@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from plugin.plugins.jcc_yui_companion import panel_window
+from plugin.plugins.jcc_yui_companion import panel_window, voice_status
 from plugin.plugins.jcc_yui_companion.capture import Window
 
 EDGE = r"c:\program files (x86)\microsoft\edge\application\msedge.exe"
@@ -98,6 +98,46 @@ def test_reopen_after_port_change_leaves_the_previous_instance_alone(desktop, mo
     assert panel_window.open_panel(host) == ""
     assert [call.args[0] for call in panel_window.raise_panel.call_args_list] == [5, 6]
     panel_window.os.startfile.assert_not_called()
+
+
+@pytest.mark.parametrize("has_resolver", [True, False])
+def test_same_role_uses_the_current_pair_of_host_ports(desktop, monkeypatch, has_resolver):
+    host, api = desktop
+    sys.modules["config"].MAIN_SERVER_PORT = 49311
+    if has_resolver:
+        network = SimpleNamespace(resolve_user_plugin_base=lambda: "http://127.0.0.1:49316")
+        monkeypatch.setitem(sys.modules, "config.network", network)
+    else:
+        sys.modules["config"].USER_PLUGIN_SERVER_PORT = 49316
+    windows = {5: Window(5, 1), 6: Window(6, 2)}
+    api.visible_windows.return_value = list(windows.values())
+    api.title.side_effect = lambda win: f"金铲铲 · Yui 陪伴 [{48916 if win.handle == 5 else 49316}]"
+    api.window.side_effect = windows.get
+    api.executable.return_value = EDGE
+    connect = Mock()
+    response = connect.return_value.getresponse.return_value
+    response.status = 200
+    response.read.return_value = b'{"is_current":true,"is_voice_mode":true,"is_active":true}'
+    monkeypatch.setattr(voice_status.http.client, "HTTPConnection", connect)
+
+    assert panel_window.open_panel(host) == ""
+    panel_window.raise_panel.assert_called_once_with(6)
+    panel_window.os.startfile.assert_not_called()
+    assert voice_status.connection_state(voice_status.read_connection("YUI")) == "connected"
+    connect.assert_called_once_with("127.0.0.1", 49311, timeout=0.65)
+
+
+@pytest.mark.parametrize("has_resolver", [True, False])
+def test_custom_panel_with_no_known_main_port_cannot_query_the_default_instance(desktop, monkeypatch, has_resolver):
+    if has_resolver:
+        network = SimpleNamespace(resolve_user_plugin_base=lambda: "http://127.0.0.1:49316")
+        monkeypatch.setitem(sys.modules, "config.network", network)
+    else:
+        sys.modules["config"].USER_PLUGIN_SERVER_PORT = 49316
+    connect = Mock()
+    monkeypatch.setattr(voice_status.http.client, "HTTPConnection", connect)
+    assert voice_status.read_connection("YUI") == {}
+    connect.assert_not_called()
 
 
 @pytest.mark.parametrize("status", ["denied", "undecided", "unavailable"])

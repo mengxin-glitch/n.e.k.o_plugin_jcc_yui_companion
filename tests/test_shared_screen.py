@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import io
+import sys
 import threading
 import time
 from types import SimpleNamespace
@@ -319,6 +320,22 @@ def test_do_not_read_shared_pixels_while_out_of_scope(game, case):
     assert result["status"] == ("waiting_for_window" if case == "other_pid" else "shared_unavailable")
     game.host.bus.frames.get.assert_not_awaited()
     game.host.ctx.images.upload.assert_not_awaited()
+    assert game.session.match.view(time.monotonic())[0] == {}
+
+
+def test_same_role_main_port_change_during_frame_read_discards_the_old_board(game, monkeypatch):
+    monkeypatch.setitem(sys.modules, "config", SimpleNamespace(MAIN_SERVER_PORT=48911))
+    game.record.lanlan_name = None
+
+    async def change_host(**_):
+        sys.modules["config"].MAIN_SERVER_PORT = 49311
+        return Ok([game.record])
+
+    game.host.bus.frames.get.side_effect = change_host
+    result = asyncio.run(game.tools["jcc_coach"](source="shared", screen_context=OWN, snapshot={"gold": 90}))
+    assert result["status"] == "shared_unavailable"
+    game.host.bus.frames.get.assert_awaited_once()
+    game.local.assert_not_called()
     assert game.session.match.view(time.monotonic())[0] == {}
 
 

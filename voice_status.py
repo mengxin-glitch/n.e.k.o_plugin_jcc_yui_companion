@@ -9,6 +9,8 @@ import time
 from collections import deque
 from urllib.parse import quote
 
+from .host_ports import main_port
+
 CONVERSATION_PERMISSION = "plugin_sdk.main_agent.conversations:read"
 EVENTS = ("input.submitted", "reply.started", "reply.closed", "playback.started", "playback.stopped")
 ACTIVE_PHASES = ("heard", "responding", "awaiting_audio", "playing")
@@ -18,21 +20,17 @@ MAX_PLAYBACKS = 32  # Host conversation service limit per reply.
 def read_connection(role: str) -> dict:
     if not role or len(role) > 100 or role in (".", "..") or any(char in role for char in "/\\"):
         return {}
-    try:
-        from config import MAIN_SERVER_PORT
-    except ImportError:
-        # Older desktop distributions ship the default main-server port.
-        MAIN_SERVER_PORT = 48911
-    if type(MAIN_SERVER_PORT) is not int or not 1 <= MAIN_SERVER_PORT <= 65535:
+    port = main_port()
+    if port is None:
         return {}
-    client = http.client.HTTPConnection("127.0.0.1", MAIN_SERVER_PORT, timeout=0.65)
+    client = http.client.HTTPConnection("127.0.0.1", port, timeout=0.65)
     try:
         client.request("GET", f"/api/characters/catgirl/{quote(role, safe='')}/voice_mode_status")
         response = client.getresponse()
         if response.status != 200:
             return {}
         data = json.loads(response.read(4097))
-        return data if isinstance(data, dict) else {}
+        return data if isinstance(data, dict) and port == main_port() else {}
     except (http.client.HTTPException, OSError, ValueError):
         return {}
     finally:
@@ -58,6 +56,7 @@ class VoiceStatus:
         self.host = host
         self._watcher = None
         self._role = ""
+        self._port: int | None = None
         self._lock = asyncio.Lock()
         self._connection = "unknown"
         self._receipt_mode = "unknown"
@@ -215,11 +214,15 @@ class VoiceStatus:
             if self._closed:
                 return
             now = self._last_panel = time.monotonic()
-            if self._role != role:
+            port = main_port()
+            if self._role != role or self._port != port:
                 await self._stop()
-                self._role = role
-                self._receipt_mode = "unknown"
+                self._role, self._port = role, port
+                self._connection = self._receipt_mode = "unknown"
+                self._listening = False
                 self._next_read = self._retry_watch = 0
+            if port is None:
+                return
             if now >= self._next_read:
                 self._next_read = now + 1.5
                 try:
@@ -227,6 +230,11 @@ class VoiceStatus:
                         data = await asyncio.to_thread(read_connection, role)
                 except (TimeoutError, OSError, ValueError, ImportError):
                     data = {}
+                if port != main_port():
+                    await self._stop()
+                    self._connection, self._listening = "unknown", False
+                    self._next_read = 0
+                    return
                 await self._update_connection(data)
             if not self._granted() or self._receipt_mode in ("other_role", "inactive"):
                 if self._watcher:
