@@ -618,6 +618,12 @@ class CompanionSession:
         """Stop screenshots after 金铲铲之战 closes; keep the match record for a relaunch."""
         with self.lock:
             self.position_until = 0.0
+            self.position_active = False
+            self.input_game_pid = None
+            self.input_notice_pids.clear()
+            self.input_notice_retry_at = 0.0
+            self.match_board_pid = None
+            self.waiting_for_board = False
             if self.mode != "watching":
                 return ""
             self.mode = "quiet"

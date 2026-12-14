@@ -351,6 +351,27 @@ def test_closing_jcc_pauses_watching_and_keeps_the_match(monkeypatch, preference
     assert session.pause_for_game_exit() == ""
 
 
+def test_game_exit_clears_transient_mouse_and_position_state_but_keeps_preference(monkeypatch):
+    clock, session = session_with_clock(monkeypatch)
+    session.mode = "quiet"
+    session.input_enabled = True
+    session.input_always_pass = True
+    session.position_until = 55
+    session.position_active = True
+    session.input_game_pid = 123
+    session.input_notice_pids = {123}
+    session.input_notice_retry_at = 50
+    session.match_board_pid = 123
+    session.waiting_for_board = True
+
+    assert session.pause_for_game_exit() == ""
+    assert session.input_enabled and session.input_always_pass
+    assert not session.position_until and not session.position_active
+    assert session.input_game_pid is None
+    assert not session.input_notice_pids and session.input_notice_retry_at == 0
+    assert session.match_board_pid is None and not session.waiting_for_board
+
+
 def test_read_only_queries_answer_within_budget_and_finish_in_background():
     async def check():
         live = LiveDialogue()
