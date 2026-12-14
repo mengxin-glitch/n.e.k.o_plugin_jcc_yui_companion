@@ -210,7 +210,7 @@ def is_current_board_window(window: Window, configured_path: str) -> bool:
     return foreground in (None, window) or not game_window_executable(api, foreground, configured_path)
 
 
-def capture_game(configured_path: str = "") -> Frame | None:
+def capture_game(configured_path: str = "", *, fingerprint_only: bool = False) -> Frame | None:
     if sys.platform != "win32":
         raise CaptureUnavailable(LookStatus.WINDOWS_REQUIRED)
 
@@ -243,7 +243,8 @@ def capture_game(configured_path: str = "") -> Frame | None:
                     if high - low < 12:
                         raise CaptureUnavailable(LookStatus.DARK_FRAME)
                     fingerprint = sample.tobytes()
-                image.save(output, "JPEG", quality=84)
+                if not fingerprint_only:
+                    image.save(output, "JPEG", quality=84)
                 return Frame(jpeg=output.getvalue(), fingerprint=fingerprint, window=window)
     except (OSError, TypeError, ValueError) as error:
         raise CaptureUnavailable(LookStatus.CAPTURE_ERROR) from error

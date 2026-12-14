@@ -30,6 +30,7 @@ function context(id, locale, messages) {
       "tactics_explain", "tactics_auto_explain"];
   const state = main ? {
     role: "YUI", mode: "quiet", game_installation: { status: "checking" },
+    last_board_source: "shared", last_board_age: 3, sharing_supported: true,
     launch_invitation: "1".repeat(24),
     voice: { connection: "connected", activity: "analyzing", receipts: false },
     live: {
@@ -118,6 +119,7 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
       await page.locator(".jcc-urgent").waitFor({ state: "hidden" });
       await page.getByText(messages["panel.voiceConnection.connected"], { exact: true }).first().waitFor();
       await page.getByText(messages["panel.voiceActivity.analyzing"], { exact: true }).first().waitFor();
+      await page.locator(".jcc-toolbar-voice").getByText(messages["panel.sharedBoard"].replace("{seconds}", "3")).waitFor();
       const toggle = page.getByRole("checkbox", { name: messages["tactics.autoExplain"] });
       await toggle.check();
       await page.waitForFunction(() => window.__NEKO_PAYLOAD.state.auto_explain === true);
@@ -150,6 +152,7 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
       assert.equal(await toggle.isChecked(), true);
       await page.locator(".jcc-nav-button").filter({ hasText: messages["desktop.companion"] }).click();
       await page.getByText(messages["panel.noPlaybackReceipt"]).waitFor();
+      await page.getByText(messages["panel.sharedBoard"].replace("{seconds}", "3"), { exact: true }).waitFor();
       await page.locator(".jcc-call-history summary").click();
       for (const status of ["still_working", "clarify", "no_offer"]) {
         await page.getByText(messages[`panel.toolStatus.${status}`], { exact: true }).waitFor();

@@ -5,7 +5,7 @@ from enum import StrEnum
 LOOK_WINDOW_SECONDS = 25
 LOOK_CONFIRM_SECONDS = 90
 LOOK_ACK_SECONDS = 40
-VISION_NOTICE = "截图会交给你在猫娘计划中配置的视觉模型。若使用第三方云服务，图片会发送到该服务。"
+VISION_NOTICE = "优先在本机核对语音共享画面与前台棋盘。无法复用时，棋盘截图会交给你配置的视觉模型，使用第三方云服务时图片会发送到该服务。"
 
 
 class LookStatus(StrEnum):

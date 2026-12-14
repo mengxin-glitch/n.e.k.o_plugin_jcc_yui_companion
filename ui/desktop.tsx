@@ -187,6 +187,11 @@ export default function Desktop({ client }: { client: DesktopClient }) {
               <div className="jcc-toolbar-voice" role="status" data-connection={voice.connection}>
                 <span>{t(`panel.voiceConnection.${voice.connection}`)}</span>
                 {voice.activity !== "idle" && <strong>{t(`panel.voiceActivity.${voice.activity}`)}</strong>}
+                {section !== "companion" && pending?.last_board_source && (
+                  <span>{t(pending.last_board_source === "shared" ? "panel.sharedBoard" : "panel.windowBoard", {
+                    seconds: pending.last_board_age ?? 0,
+                  })}</span>
+                )}
               </div>
             )}
             {connected && catalogue && (

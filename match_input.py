@@ -176,12 +176,12 @@ TOOL_PARAMETERS = {
         },
         "source": {
             "type": "string",
-            "enum": ["player", "screen", "example"],
-            "description": "player 是玩家口述确认的事实。screen 是刚收到的带编号截图，填写 screen_context。example 用于假设题。",
+            "enum": ["player", "screen", "shared", "example"],
+            "description": "player 是玩家口述。screen 用于有观察编号的画面。shared 用于实时语音刚看到的无编号共享棋盘。两种画面都填 screen_context。example 用于假设题。",
         },
         "observation_id": {
             "type": "string",
-            "description": "source=screen 时填写本次随截图收到的编号。",
+            "description": "source=screen 时填写本次观察编号。shared 时省略。",
         },
         "screen_context": {
             **SCREEN_CONTEXT_SCHEMA,

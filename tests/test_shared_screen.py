@@ -1,0 +1,233 @@
+import asyncio
+import base64
+import io
+import time
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+from PIL import Image
+from plugin.plugins.jcc_yui_companion import coach, observation, shared_screen
+from plugin.plugins.jcc_yui_companion.capture import Frame, Window
+from plugin.plugins.jcc_yui_companion.companion import CompanionSession
+from plugin.plugins.jcc_yui_companion.reference_queries import ReferenceQueries
+from plugin.plugins.jcc_yui_companion.tool_registration import register_tools
+from plugin.sdk.plugin import Ok
+
+BOARD = Window(101, 919)
+OWN = {"view": "own_board", "evidence": "自己的棋盘标记"}
+CONNECTED = {"is_current": True, "is_active": True, "is_voice_mode": True}
+
+
+def board_image():
+    with Image.new("RGB", (640, 360), "#151827") as image, io.BytesIO() as output:
+        image.paste("#c2a669", (90, 75, 540, 265))
+        image.paste("#356285", (140, 140, 465, 223))
+        image.save(output, "JPEG")
+        return base64.b64encode(output.getvalue()).decode("ascii")
+
+
+@pytest.fixture
+def game(monkeypatch):
+    host = Mock()
+    host.push_message.return_value = {"submitted": True}
+    host.ctx.images.upload = AsyncMock(return_value={"type": "image", "url": "/temporary"})
+    session = CompanionSession(host)
+    refs = ReferenceQueries(session)
+    register_tools(host, session, refs, coach.MatchCoach(session, refs, host.logger))
+    tools = {call.kwargs["name"]: call.kwargs["handler"] for call in host.register_llm_tool.call_args_list}
+    monkeypatch.setattr(session, "_capture_problem", lambda: "")
+    monkeypatch.setattr(session.voice, "refresh", AsyncMock())
+    monkeypatch.setattr(observation, "check_launch_invitation", AsyncMock())
+    monkeypatch.setattr(observation, "is_current_board_window", lambda *args: True)
+    session.start_watching(time.monotonic())
+    api = Mock()
+    api.foreground.return_value = BOARD
+    api.mouse_button_down.return_value = False
+    api.title.return_value = "jkchess_hd"
+    api.executable.return_value = r"D:\game\jkchess_hd.exe"
+    monkeypatch.setattr(shared_screen, "windows_api", lambda: api)
+    monkeypatch.setattr(shared_screen, "read_connection", Mock(return_value=CONNECTED))
+    record = SimpleNamespace(frame_id="frame-1", source="screen", lanlan_name="YUI", mime="image/jpeg",
+                             captured_at=time.time(), image_base64=board_image())
+    host.bus.frames.get = AsyncMock(return_value=Ok([record]))
+    signature = shared_screen._fingerprint(record.image_base64)
+    local = Mock(return_value=Frame(b"", signature, BOARD))
+    monkeypatch.setattr(shared_screen, "capture_game", local)
+    fallback = Mock(return_value=Frame(b"verified-window", signature, BOARD))
+    monkeypatch.setattr(observation, "capture_game", fallback)
+    return SimpleNamespace(host=host, session=session, tools=tools, record=record, local=local, fallback=fallback,
+                           api=api, observer=observation.BoardObservation(host, session))
+
+
+@pytest.mark.parametrize("requested", [True, False])
+def test_host_frame_gets_one_number_and_no_second_upload(game, requested):
+    async def check():
+        if requested:
+            await game.session.companion(action="look", from_panel=True, details="看一下装备")
+            game.record.captured_at = time.time()
+        await game.observer.observe_board()
+        current = game.session.screen_observation
+        assert current.shared_id == "frame-1" and current.requested == requested
+        assert game.host.bus.frames.get.await_args.kwargs["filter"] == {"source": "screen"}
+        assert game.host.bus.frames.get.await_args.kwargs["max_count"] == 1
+        game.host.ctx.images.upload.assert_not_awaited()
+        game.fallback.assert_not_called()
+        game.local.assert_called_once_with("", fingerprint_only=True)
+        parts = game.host.push_message.call_args.kwargs["parts"]
+        assert len(parts) == 1 and current.token in parts[0]["text"] and "共享画面" in parts[0]["text"]
+        state = await game.session.companion(action="status", from_panel=True)
+        assert state["last_board_source"] == "shared" and "frame-1" not in str(state)
+        assert game.record.image_base64 not in str(state)
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("bad", [
+    {"source": "camera"}, {"source": "plugin"}, {"source": "user"}, {"source": "unknown"},
+    {"lanlan_name": "Other"}, {"frame_id": ""}, {"mime": "image/png"},
+    {"captured_at": 1}, {"captured_at": float("nan")}, {"captured_at": time.time() + 600},
+    {"image_base64": "broken"}, {"image_base64": "A" * (1024 * 1024 + 1)},
+], ids=["camera", "plugin", "user", "unknown", "other-role", "no-id", "png", "expired", "nan", "future",
+        "broken", "oversize"])
+def test_untrusted_frames_only_allow_normal_authorized_window_fallback(game, bad):
+    vars(game.record).update(bad)
+    asyncio.run(game.observer.observe_board())
+    game.host.ctx.images.upload.assert_awaited_once_with(b"verified-window", mime="image/jpeg", timeout=3.0)
+    assert not game.session.screen_observation.shared_id
+    assert game.host.push_message.call_count == 1
+
+
+@pytest.mark.parametrize("case", ["mouse", "hidden", "other_pid", "launcher", "other_role", "voice_off", "quiet"])
+def test_do_not_read_shared_pixels_while_out_of_scope(game, case):
+    if case == "mouse":
+        game.api.mouse_button_down.return_value = True
+    elif case == "hidden":
+        game.api.foreground.return_value = None
+    elif case == "other_pid":
+        game.session.match_board_pid = 777
+    elif case == "launcher":
+        game.api.title.return_value = "金铲铲之战PC版"
+        game.api.executable.return_value = r"D:\金铲铲之战PC版.exe"
+    elif case == "other_role":
+        shared_screen.read_connection.return_value = {**CONNECTED, "is_current": False}
+    elif case == "voice_off":
+        shared_screen.read_connection.return_value = {**CONNECTED, "is_voice_mode": False}
+    else:
+        game.session.set_mode("quiet")
+    result = asyncio.run(game.tools["jcc_coach"](source="shared", screen_context=OWN, snapshot={"gold": 90}))
+    assert result["status"] == ("waiting_for_window" if case == "other_pid" else "shared_unavailable")
+    game.host.bus.frames.get.assert_not_awaited()
+    game.host.ctx.images.upload.assert_not_awaited()
+    assert game.session.match.view(time.monotonic())[0] == {}
+
+
+@pytest.mark.parametrize("case", ["different_window", "switch", "unavailable", "timeout", "paused", "new_match", "before_watch"])
+def test_failing_frame_validation_cannot_write_a_voice_snapshot(game, case, monkeypatch):
+    if case == "different_window":
+        game.local.return_value = Frame(b"", bytes([20] * 336), BOARD)
+    elif case == "switch":
+        game.api.foreground.side_effect = [BOARD, None]
+    elif case == "unavailable":
+        game.host.bus.frames = None
+    elif case == "timeout":
+        monkeypatch.setattr(shared_screen, "READ_TIMEOUT", 0.02)
+
+        async def never(**kwargs):
+            await asyncio.Event().wait()
+
+        game.host.bus.frames.get.side_effect = never
+    elif case == "before_watch":
+        game.record.captured_at = game.session.vision_since - 0.01
+    else:
+        async def changed(**kwargs):
+            await game.session.companion(action="quiet" if case == "paused" else "new_match")
+            return [game.record]
+
+        game.host.bus.frames.get.side_effect = changed
+    result = asyncio.run(game.tools["jcc_coach"](source="shared", screen_context=OWN, snapshot={"gold": 90}))
+    assert result["status"] == "shared_unavailable" and game.session.screen_observation is None
+    assert not game.session.match.view(time.monotonic())[0]
+
+
+def test_shared_voice_turn_without_role_field_reuses_one_frame_and_preserves_enemy_boundary(game):
+    game.record.lanlan_name = None
+    ask = game.tools["jcc_coach"]
+
+    async def check():
+        answer = await ask(source="shared", focus="position", screen_context=OWN,
+                           snapshot={"gold": 37, "round": "3-2", "board": [{"name": "金克丝"}]})
+        assert answer["status"] == "ok" and answer["facts"]["gold"] == 37
+        revision = game.session.match_revision
+        second = await ask(source="shared", focus="position", screen_context=OWN, snapshot={"gold": 99})
+        assert game.session.match_revision == revision and second["facts"]["gold"] == 37
+        game.record.frame_id, game.record.captured_at = "frame-2", time.time()
+        enemy = await ask(source="shared", focus="position",
+                          screen_context={"view": "opponent_board", "evidence": "对手名字"},
+                          snapshot={"gold": 77, "board": [{"name": "安妮"}]})
+        assert enemy["screen"]["view"] == "opponent_board"
+        assert enemy["facts"]["board"] == [{"name": "金克丝"}] and enemy["facts"]["gold"] == 37
+        game.host.ctx.images.upload.assert_not_awaited()
+        game.host.push_message.assert_not_called()
+
+    asyncio.run(check())
+
+
+def test_early_checks_skip_duplicates_and_only_trigger_for_major_changes(game):
+    async def check():
+        await game.observer.observe_board()
+        assert game.host.push_message.call_count == 1
+        game.session.next_shared_check = 0
+        await game.observer.observe_board()
+        assert game.host.push_message.call_count == 1
+        game.session.next_shared_check = 0
+        game.record.frame_id, game.record.captured_at = "new", time.time()
+        game.session.last_frame = bytes([15] * 336)
+        await game.observer.observe_board()
+        assert game.host.push_message.call_count == 2
+        await game.observer.observe_board()
+        assert game.host.push_message.call_count == 2
+        game.session.next_shared_check = 0
+        game.host.bus.frames.get.return_value = []
+        await game.observer.observe_board()
+        game.fallback.assert_not_called()
+        game.host.ctx.images.upload.assert_not_awaited()
+
+    asyncio.run(check())
+
+
+def test_large_shop_changes_trigger_early_checks_and_small_animations_do_not():
+    board = bytes([60] * 336)
+    assert shared_screen.major_change(board[:-48] + bytes([95] * 48), board)
+    assert not shared_screen.major_change(board[:-3] + bytes([220] * 3), board)
+    assert not shared_screen.matches_board(board[:-48] + bytes([95] * 48), board)
+
+
+@pytest.mark.parametrize("stop", ["quiet", "new_match", "expiry", "deliver"])
+def test_stale_voice_frame_queues_one_bounded_board_retry(game, stop):
+    game.session.match_board_pid = BOARD.process_id
+    game.host.bus.frames.get.return_value = []
+
+    async def check():
+        ask = game.tools["jcc_coach"]
+        args = {"source": "shared", "focus": "lineup", "screen_context": OWN, "snapshot": {"gold": 91}}
+        assert (await ask(**args))["status"] == "waiting_for_window"
+        request = game.session.pending_look
+        assert request.shared_retry
+        assert (await ask(**args))["status"] == "waiting_for_window"
+        assert request is game.session.pending_look
+        assert not game.session.match.view(time.monotonic())[0]
+        if stop == "expiry":
+            game.session.expire_watch(game.session.watch_until)
+        elif stop != "deliver":
+            await game.session.companion(action=stop)
+        await game.observer.observe_board()
+        assert game.session.pending_look is None
+        if stop == "deliver":
+            game.host.ctx.images.upload.assert_awaited_once()
+            assert game.host.push_message.call_args.kwargs["coalesce_key"] == "jcc-look"
+            assert not game.session.screen_observation.shared_id
+        else:
+            game.host.ctx.images.upload.assert_not_awaited()
+
+    asyncio.run(check())

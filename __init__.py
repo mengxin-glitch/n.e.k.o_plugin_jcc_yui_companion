@@ -32,6 +32,7 @@ from .observation import BoardObservation
 from .personas import PERSONA_PARAMETER
 from .reactions import OUTCOME_PARAMETER
 from .reference_queries import ReferenceQueries
+from .shared_screen import frame_reader
 from .tactics import LINEUP_MODES, SEARCH_CATEGORIES, TacticsPanel
 from .tool_registration import register_tools
 
@@ -120,6 +121,7 @@ class YuiJccCompanion(NekoPluginBase):
     @ui.context(id="companion_state")
     async def companion_state(self):
         status = await self.session.companion(action="status", from_panel=True)
+        status["sharing_supported"] = callable(frame_reader(self))
         status["dedicated_panel_available"] = self.dedicated_panel_available
         status["catalogue"] = self.references.catalogue.season_status()
         status["equipment_catalogue"] = self.references.catalogue.resource_status("equipurl")

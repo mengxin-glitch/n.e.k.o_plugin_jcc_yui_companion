@@ -56,6 +56,9 @@ type CompanionState = {
   look_failed?: boolean
   look_feedback?: string
   vision_acknowledged?: boolean
+  sharing_supported?: boolean
+  last_board_source?: "shared" | "window"
+  last_board_age?: number
   vision_tokens?: { look: string; watch: string }
   match_needs_confirmation?: boolean
   match_confirmation_round?: string | null
@@ -107,6 +110,7 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
     unavailable: t("panel.toolStatus.unavailable"),
     expired: t("panel.toolStatus.expired"),
     vision_confirmation: t("panel.toolStatus.vision_confirmation"),
+    shared_unavailable: t("panel.toolStatus.shared_unavailable"),
     match_confirmation: t("panel.toolStatus.match_confirmation"),
     round_confirmation: t("panel.toolStatus.match_confirmation"),
     view_required: t("panel.toolStatus.view_required"),
@@ -299,6 +303,13 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
             )}
             {state?.watch_expired && mode === "quiet" && (
               <Alert tone="info" message={t("panel.watchExpired")} />
+            )}
+            {state?.last_board_source ? (
+              <Text>{t(state.last_board_source === "shared" ? "panel.sharedBoard" : "panel.windowBoard", {
+                seconds: state.last_board_age ?? 0,
+              })}</Text>
+            ) : mode === "watching" && (
+              <Text>{t(state?.sharing_supported === false ? "panel.windowOnly" : "panel.awaitBoard")}</Text>
             )}
             {state?.mouse_passthrough_issue && (
               <Alert tone="warning" message={t(`mouse.${state.mouse_passthrough_issue}`)} />

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Awaitable, Callable
+from secrets import token_hex
 from typing import TYPE_CHECKING
 
 from . import live_dialogue
@@ -14,10 +15,12 @@ from .augment_pool import report as augment_pool_report
 from .augments import clean_options, clean_rarity, resolve_option, selection_rules
 from .catalogue_entries import name_key_for
 from .chase import chase_count_advice
+from .companion import LookRequest, ScreenObservation
 from .equipment import clean_request as clean_equipment_request
 from .event_cues import atmosphere_hint, match_event_cues
 from .knowledge import clean, reference_records
 from .lineups import coach_lineups
+from .look_feedback import LOOK_WINDOW_SECONDS
 from .match_input import FOCUSES, clean_round, clean_snapshot, round_key
 from .match_state import MatchContext
 from .personas import PERSONAS
@@ -39,13 +42,14 @@ from .screen_context import (
     screen_facts,
 )
 from .season_rules import chat_names_for, rules_for, spoken_advice
+from .shared_screen import MIN_COMMENT_INTERVAL, read_shared_board
 from .shop import completing_offers, price_offers
 from .tactical_cues import tactical_decision
 from .tactical_dialogue import analysis_decision, lineup_decision
 from .turn_advice import confirm_number, turn_advice
 
 if TYPE_CHECKING:
-    from .companion import CompanionSession, ScreenObservation
+    from .companion import CompanionSession
     from .reference_queries import ReferenceQueries
 
 LOOKUP_TIMEOUT = "图鉴查询超时，稍后可以再问。"
@@ -68,13 +72,78 @@ class MatchCoach:
         self.references = references
         self.logger = logger
 
+    async def _shared_question(self, focus: str) -> str:
+        """Bind a voice question to a verified board without another image or character turn."""
+        session = self.session
+        with session.lock:
+            session.expire_watch(time.monotonic())
+            if (session.mode != "watching" or session.match_needs_confirmation or session.waiting_for_board
+                    or session.path_error or session.pending_look or not session.vision_acknowledged):
+                return ""
+            context = session.decision_context()
+            revision, question = session.watch_revision, session.live.latest_analysis
+            role, path, pid, since = session.role, session.game_executable, session.match_board_pid, session.vision_since
+
+        def authorized():
+            with session.lock:
+                return (session.mode == "watching" and time.monotonic() < session.watch_until
+                        and revision == session.watch_revision and context == session.decision_context()
+                        and question == session.live.latest_analysis and not session.pending_look
+                        and not session.waiting_for_board and session.match_board_pid == pid
+                        and not session.match_needs_confirmation)
+
+        shared = await read_shared_board(session.host, role, path, pid, since=since, authorized=authorized)
+        if not authorized():
+            return ""
+        with session.lock:
+            now = time.monotonic()
+            session.expire_watch(now)
+            if session.mode != "watching" or revision != session.watch_revision:
+                return ""
+            if shared is None:
+                if pid is not None and not session.match_outcome:
+                    session.clear_observation()
+                    session.pending_look = LookRequest(
+                        f"请结合玩家刚才的问题重新核实当前棋盘，分析方向为 {focus}。",
+                        min(now + LOOK_WINDOW_SECONDS, session.watch_until), shared_retry=True,
+                    )
+                return ""
+            if pid not in (None, shared.window.process_id):
+                return ""
+            current = session.screen_observation
+            if current and current.shared_id == shared.frame_id:
+                return current.token
+            if current and current.observed_at >= shared.observed_at:
+                return ""
+            observation = ScreenObservation(token_hex(6), shared.observed_at, requested=True, shared_id=shared.frame_id)
+            session.screen_observation = observation
+            session.last_frame = shared.fingerprint
+            session.next_watch = now + session.watch_interval
+            session.next_shared_check = now + MIN_COMMENT_INTERVAL
+            return observation.token
+
     async def coach(self, *, focus: str = "auto", snapshot: dict | None = None, source: str = "player",
                     observation_id: str = "", equipment: dict | None = None, screen_context: dict | None = None, **_):
         deadline = asyncio.get_running_loop().time() + live_dialogue.READ_ONLY_BUDGET_SECONDS
         session = self.session
-        if focus not in FOCUSES or source not in ("player", "screen", "example"):
+        if focus not in FOCUSES or source not in ("player", "screen", "shared", "example"):
             return {"status": "invalid_input", "message": "请选择一个对局问题，并说明信息来自玩家还是截图。"}
 
+        if source == "shared":
+            observation_id = await self._shared_question(focus)
+            if not observation_id:
+                if session.pending_look:
+                    return {
+                        "status": "waiting_for_window",
+                        "message": "正在等前台棋盘，拿到最新画面后接着回答。",
+                        "answer_guide": "已安排一次看图，等待新画面，别重复请求或复述旧局面。",
+                    }
+                return {
+                    "status": "shared_unavailable",
+                    "message": "当前没有核对到共享棋盘。需要看图时请用「看一眼棋盘」，也可以直接告诉我这轮情况。",
+                    "answer_guide": "不要把刚才的画面记成口述。玩家已要求看棋盘时调用 jcc_companion 的 look，按返回的确认提示处理。",
+                }
+            source = "screen"
         persona = PERSONAS[session.persona_id]
         reply_guide = session.reply_guide(live=True, persona=persona)
         if isinstance(snapshot, dict) and snapshot.get("round") and not clean_round(snapshot["round"]):

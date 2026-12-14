@@ -13,7 +13,8 @@ from .event_cues import atmosphere_hint
 from .event_narration import NarrationDecision
 from .invitation import check_launch_invitation
 from .look_feedback import LOOK_FAILED, LOOK_TEXT, LookStatus
-from .prompts import AUTOMATIC_OBSERVATION_GUIDE, EVENT_NARRATION_GUIDE, OBSERVATION_GUIDE
+from .prompts import AUTOMATIC_OBSERVATION_GUIDE, EVENT_NARRATION_GUIDE, OBSERVATION_GUIDE, SHARED_OBSERVATION_GUIDE
+from .shared_screen import CHECK_INTERVAL, MIN_COMMENT_INTERVAL, major_change, read_shared_board
 
 if TYPE_CHECKING:
     from plugin.sdk.plugin import NekoPluginBase
@@ -161,12 +162,18 @@ class BoardObservation:
             if narration_decision.action == "ready" and session.event_narration.settings.preview:
                 session.event_narration.mark_previewed(narration_decision, now)
             narrating = session.event_narration.begin_submission(narration_decision)
+            early = request is None and now < session.next_watch
             if not narrating and request is None:
-                if session.mode != "watching" or now < session.next_watch:
+                if session.mode != "watching":
+                    return
+                if early and (now < session.next_shared_check or not session.last_frame or not session.vision_acknowledged):
                     return
                 if player_busy:
-                    self._postpone_automatic_watch(now)
+                    if not early:
+                        self._postpone_automatic_watch(now)
                     return
+                if early:
+                    session.next_shared_check = now + CHECK_INTERVAL
         if narrating:
             try:
                 text = self._narration_text(narration_decision)
@@ -182,19 +189,40 @@ class BoardObservation:
                         session.settle_tip(narration_decision.events, submitted_at)
                     session.next_watch = max(session.next_watch, submitted_at + AUTOMATIC_RETRY_SECONDS)
             return
-        await self._capture(key, request, role)
+        await self._capture(key, request, role, early=early)
 
-    async def _capture(self, key: tuple[int, int], request: LookRequest | None, role: str):
+    async def _capture(self, key: tuple[int, int], request: LookRequest | None, role: str, *, early: bool = False):
         session = self.session
+
+        def authorized():
+            with session.lock:
+                return self._still_wanted(key, request) and role == session.role
+
         try:
-            frame = await asyncio.to_thread(capture_game, session.game_executable)
+            shared = None
+            if session.vision_acknowledged and not (request and request.shared_retry):
+                shared = await read_shared_board(
+                    self.host, role, session.game_executable, session.match_board_pid, since=session.vision_since,
+                    authorized=authorized,
+                )
+            if early and shared is None:
+                return
+            with session.lock:
+                if not self._still_wanted(key, request):
+                    return
+            frame = shared or await asyncio.to_thread(capture_game, session.game_executable)
             if frame is None:
                 return
-            captured_at = time.monotonic()
+            captured_at = shared.observed_at if shared else time.monotonic()
             with session.lock:
                 if not self._still_wanted(key, request):
                     return
                 if session.match_board_pid not in (None, frame.window.process_id):
+                    return
+                previous = session.screen_observation
+                if shared and previous and (shared.frame_id == previous.shared_id or captured_at <= previous.observed_at):
+                    return
+                if early and not major_change(frame.fingerprint, session.last_frame):
                     return
                 if request is None and session.last_frame:
                     change = sum(abs(a - b) for a, b in zip(frame.fingerprint, session.last_frame))
@@ -204,15 +232,19 @@ class BoardObservation:
 
             if not is_current_board_window(frame.window, session.game_executable):
                 return
-            async with asyncio.timeout(UPLOAD_TIMEOUT_SECONDS):
-                image = await self.host.ctx.images.upload(frame.jpeg, mime="image/jpeg", timeout=UPLOAD_TIMEOUT_SECONDS)
+            image = None
+            if shared is None:
+                async with asyncio.timeout(UPLOAD_TIMEOUT_SECONDS):
+                    image = await self.host.ctx.images.upload(frame.jpeg, mime="image/jpeg", timeout=UPLOAD_TIMEOUT_SECONDS)
             if not is_current_board_window(frame.window, session.game_executable):
                 return
             with session.lock:
                 if not self._still_wanted(key, request) or session.match_board_pid not in (None, frame.window.process_id):
                     return
-                observation = ScreenObservation(token_hex(6), captured_at, requested=request is not None)
-                prompt = OBSERVATION_GUIDE + f"本次观察编号是 {observation.token}。"
+                observation = ScreenObservation(token_hex(6), captured_at, requested=request is not None,
+                                                shared_id=shared.frame_id if shared else "")
+                prompt = (SHARED_OBSERVATION_GUIDE if shared else "这是刚取得的游戏窗口快照。")
+                prompt += OBSERVATION_GUIDE + f"本次观察编号是 {observation.token}。"
                 if request is None:
                     prompt += AUTOMATIC_OBSERVATION_GUIDE
                 elif request.question:
@@ -237,6 +269,7 @@ class BoardObservation:
                     session.pending_look = None
                     session.last_frame = frame.fingerprint
                     session.next_watch = time.monotonic() + session.watch_interval
+                    session.next_shared_check = time.monotonic() + MIN_COMMENT_INTERVAL
                     if request is not None:
                         self.host.logger.info("金铲铲看图已将画面提交给角色会话")
                 else:

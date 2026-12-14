@@ -98,7 +98,8 @@ COACH_TOOL_DESCRIPTION = (
     "purchase.basis 复用上一条 facts.chase.own_reference。手上没有编号时先用 chase_count 查一次。"
     "同一笔购买的重试沿用原编号。提示重新核对时问买完后总数，有总数再填 own。"
     "在 snapshot.chase 填本次新确认的追牌信息。追这张牌期间的留钱底线填 match_gold_floor，仅本轮填 gold_floor。"
-    "假设题用 example。记录实战回合时用 player。看图建议用 screen，并附截图里的观察编号。"
+    "假设题用 example，口述用 player。带编号看图用 screen，附观察编号。实时语音刚看到的无编号共享棋盘用 source=shared，"
+    "填写 screen_context 和刚看清的 snapshot。遇到 shared_unavailable 按提示处理，禁止把画面当成玩家口述。"
     "玩家刚补充信息或更正数字时重算，缺重要信息只问一个最关键的问题。"
 )
 

@@ -9,6 +9,7 @@ import time
 from dataclasses import dataclass, replace
 from secrets import token_hex
 from threading import Lock
+from time import time as wall_time
 from typing import TYPE_CHECKING
 
 from plugin.sdk.plugin import Err, Ok, SdkError
@@ -65,6 +66,7 @@ class LookRequest:
     question: str
     expires_at: float
     status: LookStatus = LookStatus.WINDOW
+    shared_retry: bool = False
 
 
 @dataclass(frozen=True)
@@ -84,6 +86,7 @@ class ScreenObservation:
     match_round: str | None = None
     matchup: dict | None = None
     matchup_basis: dict | None = None
+    shared_id: str = ""
 
 
 class CompanionSession:
@@ -107,6 +110,8 @@ class CompanionSession:
         self.vision_acknowledged = False
         self.watch_until = 0.0
         self.next_watch = 0.0
+        self.vision_since = 0.0
+        self.next_shared_check = 0.0
         # Set when watch mode times out, so the panel and chat can say why screenshots stopped.
         self.watch_expired = False
         self.watch_expired_notice = False
@@ -273,6 +278,8 @@ class CompanionSession:
 
     def clear_observation(self):
         self.retire_tips()
+        self.vision_since = wall_time()
+        self.next_shared_check = 0.0
         self.watch_revision += 1
         self.pending_look = None
         self.vision_confirmation = None
@@ -283,6 +290,7 @@ class CompanionSession:
 
     def reset_match(self, *, keep_plan: bool = False):
         self.pending_tip = None
+        self.vision_since = wall_time()
         self.voice.clear()
         self.screen_observation = None
         self.last_decision = None
@@ -375,10 +383,13 @@ class CompanionSession:
             self.require_match_confirmation()
             return True
         if board_pid is not None:
+            if self.waiting_for_board:
+                self.vision_since = wall_time()
             self.match_board_pid = board_pid
             self.waiting_for_board = False
         elif self.match_board_pid is not None and not self.waiting_for_board:
             self.waiting_for_board = True
+            self.vision_since = wall_time()
             # Expire the old image and any upload underway. A pending look can still use the returning board.
             self.watch_revision += 1
             self.screen_observation = None
@@ -407,7 +418,7 @@ class CompanionSession:
                 self.reset_match(keep_plan=keep_plan)
             self.set_mode("watching")
             self.watch_until = until
-        message = f"边看边聊已开启。切回游戏后我会看一眼，有变化时两次点评至少间隔 {self.watch_interval} 秒。"
+        message = f"边看边聊已开启。优先跟随语音共享的棋盘，画面明显变化时可提前分析。普通观察间隔 {self.watch_interval} 秒。"
         if not self.vision_acknowledged:
             self.vision_acknowledged = True
             message += VISION_NOTICE
@@ -473,6 +484,8 @@ class CompanionSession:
             self.match.clear_event_basis()
             self.watch_expired = True
             self.watch_expired_notice = True
+            if self.pending_look and self.pending_look.shared_retry:
+                self.pending_look = None
             self._panel_tokens = {action: token_hex(16) for action in ("look", "watch")}
             self.last_frame = None
             if self.screen_observation and not self.screen_observation.requested:
@@ -744,6 +757,9 @@ class CompanionSession:
                     result["vision_tokens"] = self._panel_tokens.copy()
                 if from_panel:
                     result["voice"] = self.voice.view(result["live"], now)
+                    if self.screen_observation:
+                        result["last_board_source"] = "shared" if self.screen_observation.shared_id else "window"
+                        result["last_board_age"] = max(0, int(now - self.screen_observation.observed_at))
                 if (
                     from_panel and self.can_receive_invitation() and self.launch.is_open
                     and invitation and not invitation.resolution and invitation.launch == self.launch.number
