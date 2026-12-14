@@ -142,6 +142,7 @@ class CompanionSession:
         self.automatic_reaction: MatchReaction | None = None
         self.match_outcome: str | None = None
         self.input_enabled = True
+        self.input_always_pass = False
         self.position_until = 0.0
         self.position_active = False
         self.input_game_pid: int | None = None
@@ -266,6 +267,7 @@ class CompanionSession:
     def set_mode(self, mode: str):
         if mode == "idle":
             self.input_enabled = False
+            self.input_always_pass = False
             self.position_until = 0.0
             self.position_active = False
             self.match_launch = 0
@@ -668,9 +670,10 @@ class CompanionSession:
                 self.position_until = 0.0
                 return {"mode": self.mode, "position_seconds": 0,
                         "message": "已结束临时调整。" if self.input_enabled else "桌宠和对话框已可点按。"}
-            if action in ("restore_mouse", "pass_mouse"):
+            if action in ("restore_mouse", "pass_mouse", "auto_mouse"):
                 self.position_until = 0.0
-                self.input_enabled = action == "pass_mouse"
+                self.input_enabled = action != "restore_mouse"
+                self.input_always_pass = action == "pass_mouse"
                 if self.input_enabled:
                     self.input_notice_pids.clear()
                     self.input_notice_retry_at = 0.0
@@ -761,6 +764,7 @@ class CompanionSession:
                     "waiting_for_board": self.waiting_for_board,
                     "watch_expired": self.watch_expired and self.mode == "quiet",
                     "mouse_assist": self.input_enabled,
+                    "mouse_always_pass": self.input_always_pass,
                     "game_detected": self.launch.is_open,
                     "board_window_available": self.launch.board_pid is not None,
                     "game_installation": {"status": installation_status},

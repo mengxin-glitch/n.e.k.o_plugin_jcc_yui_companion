@@ -30,11 +30,12 @@ Lanlan 实时语音回合恢复和离线思考请求的 17 张图片上限需要
 
 ## 近期更新
 
+- 0.10.5 默认可以直接拖动已解锁的 Yui 和聊天框顶栏。从棋盘拖装备时，遮住游戏的桌宠和聊天框临时让开，松开鼠标后恢复。战术面板可切换「直接拖动」与「全程穿透」。
+- **Move Yui and chat.** Drag the unlocked character or the chat title bar directly. Drags that start on the board pass through overlapping windows until release. Choose **Always pass through** if an overlay covers the start of a drag, then **Direct drag** when ready.
 - 0.10.4 主动点「看一眼」后会保留这次请求，等候对局分析。超过 40 秒未收到回执，自动发图暂停，已开启的本地识别继续运行。收到这次分析或手动重试成功后恢复。接受开局邀请后会核实战术窗口是否出现，启动较慢时给出手动入口。
 - 0.10.3 在开局浮窗或聊天邀请里点「边看边聊」或「安静陪聊」，会一并打开本机战术面板。已打开的独立窗口会恢复显示。点「这次跳过」或直接在面板回应时不会重复打开。
 - **Invitation and tactics.** Accepting a pop-up or chat invitation opens the local tactics page in a Microsoft Edge app window. On hosts with permission controls, this uses the optional **Start external programs** permission. You can also open the page from the companion panel.
-- 0.10.2 在棋盘前台按住 `Ctrl` 和左侧 `Alt`，用鼠标左键拖动 Yui 本体或对话框顶栏，松手后放开快捷键。角色位置锁定时先点开小锁。也可以在战术面板或陪伴页点「调整位置」，或说「让我挪一下你」。临时调整持续 20 秒，点「完成调整」可提前结束。时间到了还在拖动时，等鼠标松开再恢复棋盘穿透。
-- **Move Yui and chat.** With the game in front, hold Ctrl and left Alt to drag the unlocked character or the chat title bar. Alternatively, choose **Move Yui & chat** for a 20-second adjustment window. Mouse passthrough resumes after you finish dragging.
+- 选择「全程穿透」后，仍可按住 `Ctrl` 和左侧 `Alt` 临时拖动角色，或在陪伴页点「临时调整位置」。临时调整持续 20 秒，正在拖动时会等待松手。
 - 0.10.1 加入本地读盘。开启「边看边聊」后，空闲时约每 6 秒检查一次前台棋盘。战术面板「本局」显示最多 12 秒的候选读数。可问「本地读到了什么」，或在陪伴页点「本地识别自检」检查内置 OCR，样例在内存中生成。
 - 本地识别使用猫娘计划附带的中文 RapidOCR。回合按位置和格式核对，金币需有文字或金币图标，血量需有明确文字或本人标识。商店按画面从左到右显示读到的弈子，保留重名。装备名按赛季图鉴核对，基础装备与常规成装还会比对官网图标。画面可见装备仅供核对归属，空闲背包与已穿装备仍需单独确认。
 - 在己方视角得到确认后，教练只用最近 3 秒内、画面特征吻合且回合相容的读数补缺。玩家口述和当前问题中已有的数字优先。OCR 在本机运行，图标比对会下载官网公开参考图。单次看图、云端视觉和语音共享仍按各自的授权处理。
@@ -255,9 +256,9 @@ Lanlan 实时语音回合恢复和离线思考请求的 17 张图片上限需要
 
 确认看图后，插件读取宿主已经发给模型的最新屏幕帧，限授权后 5 秒内的近期画面，并在本机提取前台棋盘窗口的缩略特征进行比对。匹配时复用共享画面，只发送分析提示。普通观察或主动提问需要补看时，会把游戏窗口截图交给你在猫娘计划中配置的视觉模型。若使用第三方云服务，图片会发送到该服务。原图只在内存中处理，插件记录最近的画面编号、时间和缩略特征。画面匹配存在误差，重要信息请结合游戏界面核对。
 
-在 Windows 原版猫娘计划里，插件启动后默认开启游戏鼠标放行。金铲铲棋盘在前台时，桌宠及其触控层会放行鼠标，盖住棋盘的聊天浮窗会退到游戏后面。切出游戏或结束陪伴后，聊天浮窗恢复置顶和点按。可以在陪伴面板单独切换「放行游戏鼠标」和「恢复桌宠点按」。「边看边聊」和「安静陪聊」都支持放行，暂停看图后也会继续保护棋盘。按着鼠标拖装备时，插件等松手后再取图。
+在 Windows 原版猫娘计划里，直接按住 Yui 本体或聊天框顶栏即可拖动。角色锁定时先点开小锁。插件只在前台棋盘判断拖动起点，起点坐标只在本机保留到松手。拖装备途中，桌宠与触控层暂时放行鼠标，聊天浮窗退到游戏后方。松手或切出游戏时恢复。若装备起点被遮住，在战术面板选「全程穿透」，随后可点「直接拖动」。陪伴页「关闭拖动保护」将鼠标交互交回猫娘计划。暂停看图后拖动保护依然有效。
 
-Game mouse protection starts with the plugin on Windows. While a verified game board is in the foreground, the desktop pet passes mouse input through and overlapping N.E.K.O. chat windows move behind the game. Switching away from the game restores chat window interaction. The companion panel includes a manual mouse-protection toggle.
+When the game is in front, the plugin keeps the drag origin in memory only until release. The companion panel also lets you turn off drag protection or move Yui temporarily while **Always pass through** is active.
 
 第一次确认鼠标已放行时，插件会往 YUI 聊天发一条文字提示。未开启连续观察时，从聊天请求「看一眼」或「边看边聊」，Yui 会先说明截图去向和使用范围。请在 90 秒内确认原来的操作。单次确认只授权看这一张。连续观察期间可以主动看图，切换到新一局也沿用最初的 90 分钟截止时间。面板里点「边看边聊」会弹出确认框，也可以直接在邀请卡上选择。陪伴面板会显示等待游戏窗口、画面已提交、角色已读取或等待时间较长。角色已读取表示她已经开始处理截图，回复和语音以角色会话为准。
 
@@ -284,13 +285,13 @@ Game mouse protection starts with the plugin on Windows. While a verified game b
 - **出现黑屏**。等棋盘加载完成，或把游戏切换到无边框窗口模式再喊 Yui 看一次。也可以从猫娘计划里手动共享游戏窗口。
 - **Yui 看不到图**。确认猫娘计划的视觉模型可用，先在 Yui 的文字聊天里试一句「看一下金铲铲棋盘」，再切回游戏窗口。
 - **桌宠没有自动放行鼠标**。面板会提示猫娘计划版本或安装目录不匹配。可以启用猫娘计划自己的鼠标穿透，或把桌宠移出棋盘。
-- **插件意外退出后桌宠点不动或聊天窗沉底**。先切到桌面，再重新启动「Yui 金铲铲陪伴」以恢复它记录过的窗体。旧版留下的窗口状态需要从系统托盘退出并重新启动猫娘计划。也可以在陪伴面板点「恢复桌宠点按」关闭下一次鼠标放行。
+- **插件意外退出后桌宠点不动或聊天窗沉底**。先切到桌面，再重新启动「Yui 金铲铲陪伴」以恢复它记录过的窗体。旧版留下的窗口状态需要从系统托盘退出并重新启动猫娘计划。也可以在陪伴面板点「关闭拖动保护」。
 
 ## 源码入口
 
 - 猫娘计划加载 `__init__.py`。陪伴状态在 `companion.py`，五项聊天工具在 `tool_registration.py` 注册。
 - `prompts.py` 保存主要的模型回复指引，`tool_copy.py` 保存五项工具的整体描述。参数说明随各工具的输入定义维护，例如 `match_input.py`、`screen_context.py`、`chase.py` 和 `augment_pool.py`。人设指引在 `personas.py`，实际回复和追问随对应规则维护。
-- 开局邀请在 `invitation.py`。看图时机和消息回传在 `observation.py`，抓取游戏窗口在 `capture.py`，桌宠鼠标放行在 `desktop_input.py`。
+- 开局邀请在 `invitation.py`。看图时机和消息回传在 `observation.py`，抓取游戏窗口在 `capture.py`，拖动起点判断在 `board_drag.py`，桌宠鼠标放行在 `desktop_input.py`。
 - `game_process.py` 核对 Windows 当前桌面会话的游戏进程，`game_chat.py` 管理模式和静默提示。
 - 对局工具由 `coach.py` 处理。`match_input.py` 校验对局数据，`screen_context.py` 负责截图归属、时效和哪些信息能进入本局记忆，`match_state.py` 保存本局信息，`turn_advice.py` 用已知局势给下一步建议。
 - `catalogue.py` 读取和校验官网数据，`catalogue_entries.py` 匹配名称和图鉴条目，`knowledge.py` 负责搜索，`lineups.py` 读取阵容攻略并根据手牌和装备匹配。`reference_queries.py` 供聊天和对局工具查询。

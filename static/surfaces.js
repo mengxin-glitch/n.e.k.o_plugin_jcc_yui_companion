@@ -100,6 +100,7 @@ const chatModes = ["auto", "game", "daily"]
 
 
 
+
  function Panel(props) {
   const { state, actions, t } = props
   const [error, setError] = _pluginui.useState.call(void 0, "")
@@ -297,7 +298,9 @@ const chatModes = ["auto", "game", "daily"]
                 )
                 , _optionalChain([state, 'optionalAccess', _47 => _47.position_seconds]) || _optionalChain([state, 'optionalAccess', _48 => _48.position_active])
                   ? h(_pluginui.StatusBadge, { tone: "info",}, t("panel.moving"))
-                  : _optionalChain([state, 'optionalAccess', _49 => _49.mouse_passthrough]) && h(_pluginui.StatusBadge, { tone: "success",}, t("panel.mouseReady"))
+                  : _optionalChain([state, 'optionalAccess', _49 => _49.mouse_passthrough]) && h(_pluginui.StatusBadge, { tone: "success",}
+                      , t(state.mouse_always_pass ? "panel.mouseReady" : "panel.dragReady")
+                    )
                 , _optionalChain([state, 'optionalAccess', _50 => _50.role]) && h(_pluginui.Text, null, t("panel.role", { role: state.role }))
               )
               , h(_pluginui.Inline, { gap: 8, wrap: true,}
@@ -410,7 +413,7 @@ const chatModes = ["auto", "game", "daily"]
                   )
                 )
               )
-              , control && _optionalChain([state, 'optionalAccess', _60 => _60.mouse_assist]) && !state.mouse_passthrough_issue && (
+              , control && _optionalChain([state, 'optionalAccess', _60 => _60.mouse_assist]) && (state.mouse_always_pass || state.position_seconds) && !state.mouse_passthrough_issue && (
                 h(_pluginui.ActionButton, {
                   action: control,
                   values: { action: state.position_seconds ? "finish_position" : "adjust_position" },
@@ -426,14 +429,24 @@ const chatModes = ["auto", "game", "daily"]
                   )
                 )
               )
-              , control && state && !state.position_seconds && (!state.mouse_passthrough_issue || state.mouse_assist) && (
+              , control && state && !state.position_seconds && !state.mouse_passthrough_issue && (
                 h(_pluginui.ActionButton, {
                   action: control,
-                  values: { action: state.mouse_assist ? "restore_mouse" : "pass_mouse" },
+                  values: { action: state.mouse_assist && !state.mouse_always_pass ? "pass_mouse" : "auto_mouse" },
                   onResult: clearError,
                   onError: showError,}
 
-                  , t(state.mouse_assist ? "panel.restoreMouse" : "panel.passMouse")
+                  , t(state.mouse_assist && !state.mouse_always_pass ? "panel.passMouse" : "panel.autoMouse")
+                )
+              )
+              , control && _optionalChain([state, 'optionalAccess', _61 => _61.mouse_assist]) && !state.position_seconds && (
+                h(_pluginui.ActionButton, {
+                  action: control,
+                  values: { action: "restore_mouse" },
+                  onResult: clearError,
+                  onError: showError,}
+
+                  , t("panel.restoreMouse")
                 )
               )
               , control && matchNeedsConfirmation && (
@@ -485,7 +498,7 @@ const chatModes = ["auto", "game", "daily"]
           )
         )
 
-        , _optionalChain([state, 'optionalAccess', _61 => _61.voice]) && (
+        , _optionalChain([state, 'optionalAccess', _62 => _62.voice]) && (
           h('div', { className: "jcc-voice-status", role: "status",}
             , h(_pluginui.Inline, { gap: 8, wrap: true, align: "center",}
               , h(_pluginui.StatusBadge, { tone: state.voice.connection === "connected" ? "success" : "default",}
@@ -501,12 +514,12 @@ const chatModes = ["auto", "game", "daily"]
             , h(_pluginui.ActionButton, { action: localTest, values: {}, tone: "default", onResult: clearError, onError: showError,}
               , t("panel.localTest")
             )
-            , _optionalChain([state, 'optionalAccess', _62 => _62.local_test]) === "ready" && h(_pluginui.StatusBadge, { tone: "success",}, t("panel.localReady"))
-            , _optionalChain([state, 'optionalAccess', _63 => _63.local_test]) === "failed" && h(_pluginui.StatusBadge, { tone: "warning",}, t("panel.localFailed"))
-            , _optionalChain([state, 'optionalAccess', _64 => _64.local_test]) === "checking" && h(_pluginui.Text, null, t("panel.localChecking"))
+            , _optionalChain([state, 'optionalAccess', _63 => _63.local_test]) === "ready" && h(_pluginui.StatusBadge, { tone: "success",}, t("panel.localReady"))
+            , _optionalChain([state, 'optionalAccess', _64 => _64.local_test]) === "failed" && h(_pluginui.StatusBadge, { tone: "warning",}, t("panel.localFailed"))
+            , _optionalChain([state, 'optionalAccess', _65 => _65.local_test]) === "checking" && h(_pluginui.Text, null, t("panel.localChecking"))
           )
         )
-        , _optionalChain([state, 'optionalAccess', _65 => _65.live]) && (
+        , _optionalChain([state, 'optionalAccess', _66 => _66.live]) && (
           h('details', { className: "jcc-call-history",}
             , h('summary', null
               , t("panel.toolActivity"), " · "  , state.live.in_progress
@@ -548,7 +561,7 @@ const chatModes = ["auto", "game", "daily"]
           )
         )
 
-        , _optionalChain([state, 'optionalAccess', _66 => _66.recent_events]) && state.recent_events.length > 0 && (
+        , _optionalChain([state, 'optionalAccess', _67 => _67.recent_events]) && state.recent_events.length > 0 && (
           h(_pluginui.Card, null
             , h(_pluginui.Stack, { gap: 8,}
               , h(_pluginui.Inline, { gap: 8, align: "center", justify: "space-between", wrap: true,}
@@ -576,7 +589,7 @@ const chatModes = ["auto", "game", "daily"]
                 , h(_pluginui.Heading, null, t("panel.eventNarration"))
                 , h(_pluginui.StatusBadge, { tone: narration.pending_count ? "info" : "default",}
                   , t(
-                    `panel.eventNarration.${_nullishCoalesce(_optionalChain([narration, 'access', _67 => _67.last_decision, 'optionalAccess', _68 => _68.action]), () => ( "idle"))}`,
+                    `panel.eventNarration.${_nullishCoalesce(_optionalChain([narration, 'access', _68 => _68.last_decision, 'optionalAccess', _69 => _69.action]), () => ( "idle"))}`,
                     { defaultValue: t("panel.eventNarration.idle") },
                   )
                 )
@@ -609,7 +622,7 @@ const chatModes = ["auto", "game", "daily"]
                     , h(_pluginui.Text, null, t("panel.narrationPreviewHint"))
                   )
                   , h(_pluginui.Inline, { gap: 8, wrap: true,}
-                    , _optionalChain([narration, 'access', _69 => _69.event_types, 'optionalAccess', _70 => _70.map, 'call', _71 => _71((event) => {
+                    , _optionalChain([narration, 'access', _70 => _70.event_types, 'optionalAccess', _71 => _71.map, 'call', _72 => _72((event) => {
                       const enabled = !narrationSettings.muted_events.includes(event)
                       return (
                         h(_pluginui.ActionButton, {
@@ -633,7 +646,7 @@ const chatModes = ["auto", "game", "daily"]
           )
         )
 
-        , invitation && typeof _optionalChain([state, 'optionalAccess', _72 => _72.invite_on_launch]) === "boolean" && (
+        , invitation && typeof _optionalChain([state, 'optionalAccess', _73 => _73.invite_on_launch]) === "boolean" && (
           h(_pluginui.Card, null
             , h(_pluginui.Inline, { gap: 12, wrap: true, align: "center", justify: "space-between",}
               , h(_pluginui.Stack, { gap: 4,}
@@ -683,7 +696,7 @@ const chatModes = ["auto", "game", "daily"]
         , h(_pluginui.Card, null
           , h(_pluginui.Stack, { gap: 8,}
             , h(_pluginui.Heading, null, t("panel.dataTitle"))
-            , _optionalChain([state, 'optionalAccess', _73 => _73.catalogue])
+            , _optionalChain([state, 'optionalAccess', _74 => _74.catalogue])
               ? h(_pluginui.Text, null, t(state.catalogue.stale ? "panel.catalogueStale" : "panel.catalogueVersion", {
                   season: state.catalogue.season,
                   version: state.catalogue.version,
@@ -694,7 +707,7 @@ const chatModes = ["auto", "game", "daily"]
               version: _nullishCoalesce(equipment.version, () => ( "")),
               time: formatTime(equipment.checked_at),
             }))
-            , control && _optionalChain([state, 'optionalAccess', _74 => _74.catalogue, 'optionalAccess', _75 => _75.issues, 'optionalAccess', _76 => _76.filter, 'call', _77 => _77(({ resource }) => resource !== "equipurl"), 'access', _78 => _78.map, 'call', _79 => _79((issue) => (
+            , control && _optionalChain([state, 'optionalAccess', _75 => _75.catalogue, 'optionalAccess', _76 => _76.issues, 'optionalAccess', _77 => _77.filter, 'call', _78 => _78(({ resource }) => resource !== "equipurl"), 'access', _79 => _79.map, 'call', _80 => _80((issue) => (
               h(_pluginui.Text, { key: issue.resource,}, t(
                 issue.status === "stale" && issue.checked_at ? "panel.catalogueTableStale" : "panel.catalogueTableUnavailable",
                 {
@@ -2954,6 +2967,8 @@ function MatchControls({ companion, ended }) {
   const [snapshot, setSnapshot] = _pluginui.useState.call(void 0, client.snapshot)
   const [section, setSection] = _pluginui.useState("match")
   const [refreshing, setRefreshing] = _pluginui.useState.call(void 0, false)
+  const [savingMouse, setSavingMouse] = _pluginui.useState.call(void 0, false)
+  const [mouseError, setMouseError] = _pluginui.useState.call(void 0, "")
   const { companion, tactics, connected, error } = snapshot
   const t = tactics.t
   const role = _nullishCoalesce(_optionalChain([companion, 'access', _5 => _5.state, 'optionalAccess', _6 => _6.role]), () => ( "Yui"))
@@ -2965,35 +2980,50 @@ function MatchControls({ companion, ended }) {
   // The companion panel does not poll inside this window, so refresh faster while a prompt waits for the player.
   const pending = companion.state
   const positionControl = companion.actions.find(action => action.id === "companion_control")
-  const voice = _optionalChain([pending, 'optionalAccess', _13 => _13.voice])
-  const persona = _optionalChain([pending, 'optionalAccess', _14 => _14.personas, 'optionalAccess', _15 => _15.find, 'call', _16 => _16(item => item.id === pending.persona)])
-  const catalogue = _optionalChain([pending, 'optionalAccess', _17 => _17.catalogue])
-  const activePrompt = _optionalChain([pending, 'optionalAccess', _18 => _18.match_needs_confirmation]) || (mode !== "watching" && _optionalChain([pending, 'optionalAccess', _19 => _19.launch_invitation]))
-  const lookStatus = _optionalChain([pending, 'optionalAccess', _20 => _20.look_status])
+  const mouseAction = _optionalChain([pending, 'optionalAccess', _13 => _13.mouse_always_pass]) ? "pass_mouse" : "auto_mouse"
+  const voice = _optionalChain([pending, 'optionalAccess', _14 => _14.voice])
+  const persona = _optionalChain([pending, 'optionalAccess', _15 => _15.personas, 'optionalAccess', _16 => _16.find, 'call', _17 => _17(item => item.id === pending.persona)])
+  const catalogue = _optionalChain([pending, 'optionalAccess', _18 => _18.catalogue])
+  const activePrompt = _optionalChain([pending, 'optionalAccess', _19 => _19.match_needs_confirmation]) || (mode !== "watching" && _optionalChain([pending, 'optionalAccess', _20 => _20.launch_invitation]))
+  const lookStatus = _optionalChain([pending, 'optionalAccess', _21 => _21.look_status])
     ? t(`look.${pending.look_status}`, { role, defaultValue: t("panel.waitingForBoard") })
-    : _optionalChain([pending, 'optionalAccess', _21 => _21.look_feedback])
+    : _optionalChain([pending, 'optionalAccess', _22 => _22.look_feedback])
   const needsFastRefresh = Boolean(
-    _optionalChain([pending, 'optionalAccess', _22 => _22.look_pending]) || _optionalChain([pending, 'optionalAccess', _23 => _23.look_status]) === "sent" || _optionalChain([pending, 'optionalAccess', _24 => _24.launch_invitation]) || _optionalChain([pending, 'optionalAccess', _25 => _25.position_seconds])
-    || _optionalChain([voice, 'optionalAccess', _26 => _26.connection]) === "connected" || _optionalChain([voice, 'optionalAccess', _27 => _27.connection]) === "connecting" || (voice && voice.activity !== "idle")
-    || _optionalChain([pending, 'optionalAccess', _28 => _28.match_needs_confirmation]) || _optionalChain([pending, 'optionalAccess', _29 => _29.waiting_for_board]) || _optionalChain([pending, 'optionalAccess', _30 => _30.event_narration, 'optionalAccess', _31 => _31.pending_count]),
+    _optionalChain([pending, 'optionalAccess', _23 => _23.look_pending]) || _optionalChain([pending, 'optionalAccess', _24 => _24.look_status]) === "sent" || _optionalChain([pending, 'optionalAccess', _25 => _25.launch_invitation]) || _optionalChain([pending, 'optionalAccess', _26 => _26.position_seconds])
+    || _optionalChain([voice, 'optionalAccess', _27 => _27.connection]) === "connected" || _optionalChain([voice, 'optionalAccess', _28 => _28.connection]) === "connecting" || (voice && voice.activity !== "idle")
+    || _optionalChain([pending, 'optionalAccess', _29 => _29.match_needs_confirmation]) || _optionalChain([pending, 'optionalAccess', _30 => _30.waiting_for_board]) || _optionalChain([pending, 'optionalAccess', _31 => _31.event_narration, 'optionalAccess', _32 => _32.pending_count]),
   )
 
   _pluginui.useEffect.call(void 0, () => client.subscribe(setSnapshot), [client])
   _pluginui.useEffect.call(void 0, () => {
     window.scrollTo(0, 0)
-    _optionalChain([document, 'access', _32 => _32.querySelector, 'call', _33 => _33(".jcc-nav-button.is-active"), 'optionalAccess', _34 => _34.scrollIntoView, 'call', _35 => _35({ block: "nearest", inline: "nearest" })])
+    _optionalChain([document, 'access', _33 => _33.querySelector, 'call', _34 => _34(".jcc-nav-button.is-active"), 'optionalAccess', _35 => _35.scrollIntoView, 'call', _36 => _36({ block: "nearest", inline: "nearest" })])
   }, [section])
   _pluginui.useEffect.call(void 0, () => {
     const refresh = () => {
       if (document.visibilityState === "visible") void client.refresh().catch(() => {})
     }
-    const timer = setInterval(refresh, _optionalChain([pending, 'optionalAccess', _36 => _36.position_seconds]) ? 1000 : needsFastRefresh ? 2000 : 5000)
+    const timer = setInterval(refresh, _optionalChain([pending, 'optionalAccess', _37 => _37.position_seconds]) ? 1000 : needsFastRefresh ? 2000 : 5000)
     document.addEventListener("visibilitychange", refresh)
     return () => {
       clearInterval(timer)
       document.removeEventListener("visibilitychange", refresh)
     }
-  }, [client, needsFastRefresh, Boolean(_optionalChain([pending, 'optionalAccess', _37 => _37.position_seconds]))])
+  }, [client, needsFastRefresh, Boolean(_optionalChain([pending, 'optionalAccess', _38 => _38.position_seconds]))])
+
+  async function changeMouseMode(action) {
+    if (!positionControl || savingMouse || action === mouseAction) return
+    setSavingMouse(true)
+    setMouseError("")
+    try {
+      await companion.api.call(positionControl.id, { action })
+      await client.refresh()
+    } catch (problem) {
+      setMouseError(problem instanceof Error ? problem.message : t("panel.actionFailed"))
+    } finally {
+      setSavingMouse(false)
+    }
+  }
 
   async function refresh() {
     setRefreshing(true)
@@ -3052,7 +3082,7 @@ function MatchControls({ companion, ended }) {
               h('div', { className: "jcc-toolbar-voice", role: "status", 'data-connection': voice.connection,}
                 , h('span', null, t(`panel.voiceConnection.${voice.connection}`))
                 , voice.activity !== "idle" && h('strong', null, t(`panel.voiceActivity.${voice.activity}`))
-                , section !== "companion" && _optionalChain([pending, 'optionalAccess', _38 => _38.last_board_source]) && (
+                , section !== "companion" && _optionalChain([pending, 'optionalAccess', _39 => _39.last_board_source]) && (
                   h('span', null, t(pending.last_board_source === "shared" ? "panel.sharedBoard" : "panel.windowBoard", {
                     seconds: _nullishCoalesce(pending.last_board_age, () => ( 0)),
                   }))
@@ -3062,7 +3092,7 @@ function MatchControls({ companion, ended }) {
             , connected && catalogue && (
               h('span', { className: "jcc-toolbar-season",}
                 , catalogue.season, " · "  , catalogue.version
-                , (catalogue.stale || Boolean(_optionalChain([catalogue, 'access', _39 => _39.issues, 'optionalAccess', _40 => _40.length]))) && (
+                , (catalogue.stale || Boolean(_optionalChain([catalogue, 'access', _40 => _40.issues, 'optionalAccess', _41 => _41.length]))) && (
                   h('button', { type: "button", onClick: () => setSection("library"),}, t("desktop.catalogueWarning"))
                 )
               )
@@ -3070,17 +3100,19 @@ function MatchControls({ companion, ended }) {
           )
           , h('div', { className: "jcc-toolbar-actions",}
             , connected && section !== "companion" && !activePrompt && (
-              h(MatchControls, { companion: companion, ended: Boolean(_optionalChain([tactics, 'access', _41 => _41.state, 'optionalAccess', _42 => _42.match_outcome])),} )
+              h(MatchControls, { companion: companion, ended: Boolean(_optionalChain([tactics, 'access', _42 => _42.state, 'optionalAccess', _43 => _43.match_outcome])),} )
             )
-            , connected && section !== "companion" && positionControl && _optionalChain([pending, 'optionalAccess', _43 => _43.mouse_assist]) && !pending.mouse_passthrough_issue && (
-              h(_pluginui.ActionButton, { action: positionControl, tone: pending.position_seconds ? "primary" : "default",
-                values: { action: pending.position_seconds ? "finish_position" : "adjust_position" },}
-                , h('span', { className: "jcc-move-label",}
-                  , h('span', { 'aria-hidden': "true", className: pending.position_seconds ? "jcc-icon jcc-icon-done" : "jcc-icon jcc-icon-move",} )
-                  , pending.position_seconds
-                    ? t("panel.finishPosition", { seconds: pending.position_seconds })
-                    : t("panel.adjustPosition")
+            , connected && section !== "companion" && positionControl && _optionalChain([pending, 'optionalAccess', _44 => _44.mouse_assist]) && !pending.mouse_passthrough_issue && (
+              pending.position_seconds ? (
+                h(_pluginui.ActionButton, { action: positionControl, tone: "primary", values: { action: "finish_position" },}
+                  , t("panel.finishPosition", { seconds: pending.position_seconds })
                 )
+              ) : (
+                h(_pluginui.SegmentedControl, { value: mouseAction, disabled: savingMouse, onChange: changeMouseMode,
+                  options: [
+                    { value: "auto_mouse", label: t("panel.directMouse") },
+                    { value: "pass_mouse", label: t("panel.passMouse") },
+                  ],} )
               )
             )
             , h('button', { type: "button", className: "jcc-refresh", disabled: refreshing, onClick: refresh,
@@ -3089,25 +3121,25 @@ function MatchControls({ companion, ended }) {
             )
           )
         )
-        , connected && section !== "companion" && (_optionalChain([pending, 'optionalAccess', _44 => _44.position_seconds]) || _optionalChain([pending, 'optionalAccess', _45 => _45.position_active])) && (
+        , connected && section !== "companion" && (_optionalChain([pending, 'optionalAccess', _45 => _45.position_seconds]) || _optionalChain([pending, 'optionalAccess', _46 => _46.position_active])) && (
           h('div', { className: "jcc-feedback", role: "status",}, t("panel.moving"))
         )
-        , error && (
+        , (error || mouseError) && (
           h('div', { className: "jcc-connection-error",}
-            , h(_pluginui.Alert, { tone: "warning", message: error,} )
+            , h(_pluginui.Alert, { tone: "warning", message: error || mouseError,} )
           )
         )
         , connected && section !== "companion" && activePrompt && (
           h('div', { className: "jcc-urgent", role: "status",}
-            , h('strong', null, t(_optionalChain([pending, 'optionalAccess', _46 => _46.match_needs_confirmation]) ? "panel.confirmMatch" : "panel.invite"))
+            , h('strong', null, t(_optionalChain([pending, 'optionalAccess', _47 => _47.match_needs_confirmation]) ? "panel.confirmMatch" : "panel.invite"))
             , h('div', { className: "jcc-toolbar-actions",}, h(MatchControls, { companion: companion,} ))
           )
         )
-        , connected && section !== "companion" && !activePrompt && (lookStatus || _optionalChain([pending, 'optionalAccess', _47 => _47.look_pending]) || _optionalChain([pending, 'optionalAccess', _48 => _48.mouse_passthrough_issue])) && (
+        , connected && section !== "companion" && !activePrompt && (lookStatus || _optionalChain([pending, 'optionalAccess', _48 => _48.look_pending]) || _optionalChain([pending, 'optionalAccess', _49 => _49.mouse_passthrough_issue])) && (
           h('div', { className: "jcc-feedback", role: "status",}
-            , _optionalChain([pending, 'optionalAccess', _49 => _49.mouse_passthrough_issue])
+            , _optionalChain([pending, 'optionalAccess', _50 => _50.mouse_passthrough_issue])
               ? t(`mouse.${pending.mouse_passthrough_issue}`)
-              : _optionalChain([pending, 'optionalAccess', _50 => _50.look_failed]) ? t("look.failed", { message: lookStatus }) : lookStatus || t("panel.waitingForBoard")
+              : _optionalChain([pending, 'optionalAccess', _51 => _51.look_failed]) ? t("look.failed", { message: lookStatus }) : lookStatus || t("panel.waitingForBoard")
             , h(_pluginui.Button, { tone: "default", onClick: () => setSection("companion"),}, t("desktop.companion"))
           )
         )

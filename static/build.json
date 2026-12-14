@@ -8,10 +8,10 @@
     }
   },
   "sources": {
-    "ui/panel.tsx": "6268dd1f7f95298ef76cb8ccdc6408091fcdb0396538aaa442c68ca2b05f9559",
+    "ui/panel.tsx": "abecf40e18d546123a80fb190d9a6c616e32ce178ac4f5e7bee60953c319729f",
     "ui/tactics.tsx": "1d0d14ac6a76692c9428305a6d28ef1fd502ade0c6c66ee0eed72830e4190ea4",
-    "ui/desktop.tsx": "e0a5337c25241adf369e99849832952ad742b90cebafadbc07d04d1c75ff7f49",
-    "i18n/en.json": "b12d67c1e3750d39e980b666a1a0ff360aab7cb06f9095594b2d608d6a860585",
-    "i18n/zh-CN.json": "04ace0b0d5fa516a001d3a7954e52c65d78e86e03445da6477fc3b4df696a661"
+    "ui/desktop.tsx": "3d6b8cc994d58c02016a72224d6223663c8a9d13726bd3971f835a2d9530486e",
+    "i18n/en.json": "18fe987bd9a71c4d7f18477539be8d956da90cc7b044767e626a9a3e6425d749",
+    "i18n/zh-CN.json": "bb2a383f0a1e1ddc95583435607c4c1b46791a8c47cd7582ad908381119af4b1"
   }
 }

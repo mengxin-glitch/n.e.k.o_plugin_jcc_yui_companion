@@ -27,7 +27,8 @@ WATCH_EXPIRED_NOTICE = (
     f"边看边聊已满 {WATCH_DURATION_SECONDS // 60} 分钟，先转为安静陪聊，本局记录还在。"
     "想继续让我看，在陪伴面板点「边看边聊」或直接喊我。"
 )
-MOUSE_NOTICE = "金铲铲棋盘已放行鼠标，聊天浮窗已退到游戏后面。"
+MOUSE_NOTICE = "可以直接拖动 Yui 和对话框顶栏了。从棋盘拖装备时会自动让开。"
+FULL_PASS_NOTICE = "已开启全程穿透，聊天浮窗已退到游戏后面。"
 
 
 class BoardObservation:
@@ -105,7 +106,8 @@ class BoardObservation:
                     or not session.input_enabled or session.waiting_for_board):
                 return
             generation, role = session.match_generation, session.role
-        sent = self._send(role, MOUSE_NOTICE, "jcc-mouse-passthrough", notice=True)
+            notice = FULL_PASS_NOTICE if session.input_always_pass else MOUSE_NOTICE
+        sent = self._send(role, notice, "jcc-mouse-passthrough", notice=True)
         with session.lock:
             if generation != session.match_generation or pid != session.input_game_pid or not session.input_enabled:
                 return

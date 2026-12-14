@@ -91,7 +91,14 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
           } else if (action === "companion_control") {
             if (body.args.action === "adjust_position") states.main.state.position_seconds = 20;
             else if (body.args.action === "finish_position") delete states.main.state.position_seconds;
-            else errors.push(`Unexpected mouse action ${body.args.action}`);
+            else if (body.args.action === "pass_mouse") states.main.state.mouse_always_pass = true;
+            else if (body.args.action === "auto_mouse") {
+              states.main.state.mouse_assist = true;
+              states.main.state.mouse_always_pass = false;
+            } else if (body.args.action === "restore_mouse") {
+              states.main.state.mouse_assist = false;
+              states.main.state.mouse_always_pass = false;
+            } else errors.push(`Unexpected mouse action ${body.args.action}`);
           } else if (action === "test_local_board") {
             states.main.state.local_test = "ready";
           } else if (action === "tactics_auto_explain") {
@@ -135,7 +142,16 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
         await page.getByRole("button", { name: messages["panel.finishPosition"].replace("{seconds}", "20"), exact: true }).click();
         await adjust.waitFor();
       }
-      await adjustPosition();
+      const passMouse = page.getByRole("button", { name: messages["panel.passMouse"], exact: true });
+      const autoMouse = page.getByRole("button", { name: messages["panel.autoMouse"], exact: true });
+      const direct = page.getByRole("tab", { name: messages["panel.directMouse"], exact: true });
+      const full = page.getByRole("tab", { name: messages["panel.passMouse"], exact: true });
+      assert.equal(await direct.getAttribute("aria-selected"), "true");
+      await full.click();
+      await page.getByRole("tab", { name: messages["panel.passMouse"], selected: true }).waitFor();
+      await direct.click();
+      await page.getByRole("tab", { name: messages["panel.directMouse"], selected: true }).waitFor();
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
       await page.locator(".jcc-urgent").getByRole("button", { name: messages["panel.skipInvite"] }).click();
       await page.locator(".jcc-urgent").waitFor({ state: "hidden" });
       await page.getByText(messages["panel.voiceConnection.connected"], { exact: true }).first().waitFor();
@@ -173,7 +189,12 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
       assert.equal(await toggle.isChecked(), true);
       await page.locator(".jcc-nav-button").filter({ hasText: messages["desktop.companion"] }).click();
       await page.getByText(messages["panel.noPlaybackReceipt"]).waitFor();
+      await passMouse.click();
       await adjustPosition();
+      await autoMouse.click();
+      await page.getByRole("button", { name: messages["panel.restoreMouse"], exact: true }).click();
+      await autoMouse.click();
+      await passMouse.waitFor();
       await page.getByRole("button", { name: messages["panel.localTest"] }).click();
       await page.getByText(messages["panel.localReady"], { exact: true }).waitFor();
       await page.getByText(messages["panel.sharedBoard"].replace("{seconds}", "3"), { exact: true }).waitFor();

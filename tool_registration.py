@@ -53,7 +53,7 @@ TOOL_PARAMETERS = {
             "type": "string",
             "enum": [
                 "start", "new_match", "resume_match", "look", "watch", "quiet", "review", "finish", "stop", "status",
-                "persona", "game_mode", "restore_mouse", "pass_mouse", "adjust_position", "finish_position",
+                "persona", "game_mode", "restore_mouse", "pass_mouse", "auto_mouse", "adjust_position", "finish_position",
                 "reaction", "follow_up",
             ],
             "description": COMPANION_ACTION_DESCRIPTION,

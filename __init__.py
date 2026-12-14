@@ -39,7 +39,7 @@ from .tool_registration import register_tools
 
 PANEL_ACTIONS = (
     "start", "quiet", "stop", "new_match", "resume_match", "restore_mouse", "pass_mouse",
-    "adjust_position", "finish_position",
+    "auto_mouse", "adjust_position", "finish_position",
 )
 
 

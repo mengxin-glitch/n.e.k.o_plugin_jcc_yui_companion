@@ -1,4 +1,4 @@
-import { ActionButton, Alert, Button, useEffect, useState } from "@neko/plugin-ui"
+import { ActionButton, Alert, Button, SegmentedControl, useEffect, useState } from "@neko/plugin-ui"
 import Panel from "./panel"
 import Tactics from "./tactics"
 
@@ -90,6 +90,8 @@ export default function Desktop({ client }: { client: DesktopClient }) {
   const [snapshot, setSnapshot] = useState(client.snapshot)
   const [section, setSection] = useState<Section>("match")
   const [refreshing, setRefreshing] = useState(false)
+  const [savingMouse, setSavingMouse] = useState(false)
+  const [mouseError, setMouseError] = useState("")
   const { companion, tactics, connected, error } = snapshot
   const t = tactics.t
   const role = companion.state?.role ?? "Yui"
@@ -101,6 +103,7 @@ export default function Desktop({ client }: { client: DesktopClient }) {
   // The companion panel does not poll inside this window, so refresh faster while a prompt waits for the player.
   const pending = companion.state
   const positionControl = companion.actions.find(action => action.id === "companion_control")
+  const mouseAction = pending?.mouse_always_pass ? "pass_mouse" : "auto_mouse"
   const voice = pending?.voice
   const persona = pending?.personas?.find(item => item.id === pending.persona)
   const catalogue = pending?.catalogue
@@ -130,6 +133,20 @@ export default function Desktop({ client }: { client: DesktopClient }) {
       document.removeEventListener("visibilitychange", refresh)
     }
   }, [client, needsFastRefresh, Boolean(pending?.position_seconds)])
+
+  async function changeMouseMode(action: string) {
+    if (!positionControl || savingMouse || action === mouseAction) return
+    setSavingMouse(true)
+    setMouseError("")
+    try {
+      await companion.api.call(positionControl.id, { action })
+      await client.refresh()
+    } catch (problem) {
+      setMouseError(problem instanceof Error ? problem.message : t("panel.actionFailed"))
+    } finally {
+      setSavingMouse(false)
+    }
+  }
 
   async function refresh() {
     setRefreshing(true)
@@ -209,15 +226,17 @@ export default function Desktop({ client }: { client: DesktopClient }) {
               <MatchControls companion={companion} ended={Boolean(tactics.state?.match_outcome)} />
             )}
             {connected && section !== "companion" && positionControl && pending?.mouse_assist && !pending.mouse_passthrough_issue && (
-              <ActionButton action={positionControl} tone={pending.position_seconds ? "primary" : "default"}
-                values={{ action: pending.position_seconds ? "finish_position" : "adjust_position" }}>
-                <span className="jcc-move-label">
-                  <span aria-hidden="true" className={pending.position_seconds ? "jcc-icon jcc-icon-done" : "jcc-icon jcc-icon-move"} />
-                  {pending.position_seconds
-                    ? t("panel.finishPosition", { seconds: pending.position_seconds })
-                    : t("panel.adjustPosition")}
-                </span>
-              </ActionButton>
+              pending.position_seconds ? (
+                <ActionButton action={positionControl} tone="primary" values={{ action: "finish_position" }}>
+                  {t("panel.finishPosition", { seconds: pending.position_seconds })}
+                </ActionButton>
+              ) : (
+                <SegmentedControl value={mouseAction} disabled={savingMouse} onChange={changeMouseMode}
+                  options={[
+                    { value: "auto_mouse", label: t("panel.directMouse") },
+                    { value: "pass_mouse", label: t("panel.passMouse") },
+                  ]} />
+              )
             )}
             <button type="button" className="jcc-refresh" disabled={refreshing} onClick={refresh}
               title={t(refreshing ? "desktop.refreshing" : "panel.refresh")} aria-label={t("panel.refresh")}>
@@ -228,9 +247,9 @@ export default function Desktop({ client }: { client: DesktopClient }) {
         {connected && section !== "companion" && (pending?.position_seconds || pending?.position_active) && (
           <div className="jcc-feedback" role="status">{t("panel.moving")}</div>
         )}
-        {error && (
+        {(error || mouseError) && (
           <div className="jcc-connection-error">
-            <Alert tone="warning" message={error} />
+            <Alert tone="warning" message={error || mouseError} />
           </div>
         )}
         {connected && section !== "companion" && activePrompt && (

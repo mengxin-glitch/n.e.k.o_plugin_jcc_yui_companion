@@ -12,6 +12,7 @@ from pathlib import Path
 from threading import Event, Thread
 from typing import TYPE_CHECKING
 
+from .board_drag import BoardDrag, BoardPointer
 from .capture import Window, Windows, is_board_target, normalize_executable, windows_api
 
 if TYPE_CHECKING:
@@ -56,6 +57,7 @@ class DesktopWindows:
         self.capture = capture
         self.executable = normalize_executable(str(executable))
         user32 = ctypes.WinDLL("user32", use_last_error=True)
+        self.pointer = BoardPointer(capture, user32)
         self.find_window = user32.FindWindowExW
         self.find_window.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
         self.find_window.restype = wintypes.HWND
@@ -213,6 +215,7 @@ class GameMousePassthrough:
         self.overlays: set[Window] = set()
         self.rescan_at = 0.0
         self.adjusting = False
+        self.drag = BoardDrag()
 
     @classmethod
     def for_current_host(cls, game_executable: str) -> GameMousePassthrough | None:
@@ -249,46 +252,65 @@ class GameMousePassthrough:
         if failure is not None:
             raise failure
 
-    def update(self, enabled: bool, now: float, *, adjust_until: float = 0.0) -> bool:
+    def update(self, enabled: bool, now: float, *, adjust_until: float = 0.0, always_pass: bool = False) -> bool:
         api = self.desktop.capture
         foreground = api.foreground() if enabled else None
         if foreground != self.foreground:
             self.restore()
+            self.drag.leave_board()
             self.foreground = foreground
             self.game = None
             self.rescan_at = 0.0
-        if self.adjusting and self.game is None and (not enabled or not api.mouse_button_down()):
-            self.adjusting = False
+        if self.game is None and (self.drag.held or self.adjusting):
+            if not enabled or not api.mouse_button_down():
+                self.drag.held = False
+                self.adjusting = False
         if foreground is None:
             return False
         if now >= self.rescan_at:
             # The board can acquire its title after its foreground window is created.
             if not is_board_target(api, foreground, self.game_executable):
                 self.restore()
+                self.drag.leave_board()
                 self.game = None
                 self.rescan_at = now + 0.25
                 return False
             self.game = foreground
-        if self.game is None or api.foreground() != self.game:
+        if self.game is None:
             return False
         # Avoid changing the target of a drag that is already in progress.
+        held = api.mouse_button_down()
         requested = now < adjust_until or api.position_chord()
-        if requested != self.adjusting and not api.mouse_button_down():
+        if requested != self.adjusting and not held:
             self.adjusting = requested
             self.rescan_at = 0.0
         if self.adjusting:
             self.restore()
+            self.drag.leave_board()
             if now >= self.rescan_at:
                 self.rescan_at = now + 0.25
             return False
-        if now >= self.rescan_at:
+        was_passing = self.drag.passing
+        passing = self.drag.update(self.game, self.desktop.pointer, held, always_pass)
+        if not passing:
+            if self.overlays:
+                self.restore()
+            if now >= self.rescan_at:
+                self.rescan_at = now + 0.25
+            return True
+        if now >= self.rescan_at or not was_passing:
             self.rescan_at = now + 0.25
             visible = self.desktop.visible_overlays(foreground, self.overlays)
             for disappeared in self.overlays - visible:
                 self._restore_overlay(disappeared)
             self.overlays.update(visible)
         if api.foreground() != self.game:
+            self.restore()
+            self.drag.leave_board()
             return False
+        return self._pass_overlays()
+
+    def _pass_overlays(self) -> bool:
         protected = bool(self.overlays)
         for overlay in tuple(self.overlays):
             style = self.desktop.style(overlay)
@@ -355,11 +377,12 @@ class GameInputMonitor:
                 with session.lock:
                     active = session.input_enabled and not session.path_error
                     adjust_until = session.position_until
+                    always_pass = session.input_always_pass
                 try:
                     if not recovered:
                         guard.recover()
                         recovered = True
-                    current = guard.update(active, now, adjust_until=adjust_until)
+                    current = guard.update(active, now, adjust_until=adjust_until, always_pass=always_pass)
                 except Exception as error:
                     if not isinstance(error, OSError):
                         unexpected_failures += 1
@@ -378,13 +401,16 @@ class GameInputMonitor:
                     continue
                 unexpected_failures = 0
                 if current != protected:
-                    self.logger.info("金铲铲桌宠正在放行鼠标" if current else "金铲铲桌宠已恢复鼠标交互")
+                    self.logger.info("金铲铲拖动保护已就绪" if current else "金铲铲拖动保护已暂停")
                     protected = current
                 with session.lock:
                     session.input_game_pid = guard.game.process_id if current and guard.game else None
                     session.position_active = guard.adjusting is True
                     session.input_issue = ""
-                self._shutdown.wait(0.05 if active else 0.25)
+                if active and guard.game:
+                    self._shutdown.wait(0.012)
+                else:
+                    self._shutdown.wait(0.05 if active else 0.25)
         except OSError as error:
             with session.lock:
                 session.input_issue = "failed"

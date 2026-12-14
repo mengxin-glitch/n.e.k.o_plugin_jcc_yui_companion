@@ -8,6 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 from plugin.plugins.jcc_yui_companion import YuiJccCompanion, companion, desktop_input
+from plugin.plugins.jcc_yui_companion.board_drag import BoardPointer
 from plugin.plugins.jcc_yui_companion.capture import Window, windows_api
 from plugin.plugins.jcc_yui_companion.companion import CompanionSession
 from plugin.plugins.jcc_yui_companion.desktop_input import (
@@ -43,6 +44,12 @@ class Desktop:
         )
         self.chord = self.held = False
         self.foreground = BOARD
+        self.point = (10, 10)
+        self.target = BOARD
+        self.pointer = SimpleNamespace(
+            position=lambda: self.point,
+            started_on_board=lambda board, point: self.target == board,
+        )
         self.styles = {PET: WS_EX_TOPMOST, TOUCH: WS_EX_LAYERED, UNRELATED: APP_WINDOW}
         self.visible = {PET, TOUCH}
         self.saved = {}
@@ -85,11 +92,105 @@ class Desktop:
         return True
 
 
+@pytest.mark.parametrize("target", [PET, TOUCH, CHAT, UNRELATED, None])
+def test_native_drag_stays_interactive_when_it_crosses_the_board(target):
+    desktop = Desktop()
+    desktop.styles[CHAT] = WS_EX_TOPMOST
+    desktop.visible.add(CHAT)
+    original = desktop.styles.copy()
+    guard = GameMousePassthrough(desktop, "")
+    assert guard.update(True, 1)
+    assert desktop.styles == original and not desktop.saved
+    desktop.target, desktop.held = target, True
+    assert guard.update(True, 2)
+    desktop.point, desktop.target = (800, 300), BOARD
+    assert guard.update(True, 23)
+    assert desktop.styles == original and not desktop.saved
+    desktop.held = False
+    assert guard.update(True, 24)
+    assert desktop.styles == original
+
+
+def test_board_drag_passes_through_both_overlays_only_until_release():
+    desktop = Desktop()
+    desktop.styles[CHAT] = WS_EX_TOPMOST
+    desktop.visible.add(CHAT)
+    original = desktop.styles.copy()
+    guard = GameMousePassthrough(desktop, "")
+    assert guard.update(True, 1)
+    desktop.held = True
+    assert guard.update(True, 1.01)
+    desktop.point = (11, 12)
+    assert guard.update(True, 1.02)
+    assert desktop.styles == original
+    desktop.point, desktop.target = (450, 64), CHAT
+    assert guard.update(True, 1.03)
+    assert all(desktop.styles[w] & MOUSE_PASSTHROUGH == MOUSE_PASSTHROUGH for w in (PET, CHAT, TOUCH))
+    assert not desktop.styles[CHAT] & WS_EX_TOPMOST
+    desktop.styles[PET] = WS_EX_TOPMOST
+    assert guard.update(True, 1.04)
+    assert desktop.styles[PET] & MOUSE_PASSTHROUGH == MOUSE_PASSTHROUGH
+    desktop.held = False
+    assert guard.update(True, 1.05)
+    assert desktop.styles == original and not desktop.saved
+    desktop.held = True
+    assert guard.update(True, 1.06)
+    desktop.point = (0, 0)
+    assert guard.update(True, 1.07)
+    assert desktop.styles == original
+
+
+def test_drag_source_uses_capture_before_child_hit_and_checks_process():
+    pointer = BoardPointer.__new__(BoardPointer)
+    pointer.capture = SimpleNamespace(window={1: BOARD, 2: PET}.get)
+    pointer.root = lambda hwnd, _: {11: 1, 22: 2}[hwnd]
+    pointer.window_at = lambda _: 22
+
+    def captured(_, info):
+        info._obj.hwndCapture = 11
+        return True
+
+    pointer.thread_info = captured
+    assert pointer.started_on_board(BOARD, (30, 30))
+    assert not pointer.started_on_board(Window(1, 999), (30, 30))
+    pointer.thread_info = lambda *_: False
+    assert not pointer.started_on_board(BOARD, (30, 30))
+    pointer.window_at = lambda _: 11
+    assert pointer.started_on_board(BOARD, (30, 30))
+
+
+def test_focus_change_during_pet_drag_waits_for_release_before_accepting_a_board_drag():
+    desktop = Desktop()
+    guard = GameMousePassthrough(desktop, "")
+    desktop.target, desktop.held = PET, True
+    assert guard.update(True, 1)
+    desktop.foreground = None
+    assert not guard.update(True, 1.1)
+    desktop.target = desktop.foreground = BOARD
+    assert guard.update(True, 1.2)
+    desktop.point = (200, 50)
+    assert guard.update(True, 1.3)
+    assert not desktop.saved and guard.drag.origin is None
+    desktop.held = False
+    assert guard.update(True, 1.4)
+    desktop.held = True
+    assert guard.update(True, 1.5)
+    desktop.point = (100, 50)
+    assert guard.update(True, 1.6)
+    assert desktop.saved
+    desktop.foreground = None
+    assert not guard.update(True, 1.7)
+    assert not desktop.saved and guard.drag.origin is None
+
+
 @pytest.mark.parametrize("exit_path", ["switch_window", "end_companion", "shutdown"])
 def test_restore_clears_only_bits_added_by_the_plugin(exit_path):
     desktop = Desktop()
     guard = GameMousePassthrough(desktop, "")
 
+    desktop.held = True
+    assert guard.update(True, 0.95)
+    desktop.point = (40, 60)
     assert guard.update(True, 1.0)
     assert desktop.styles[PET] == WS_EX_TOPMOST | MOUSE_PASSTHROUGH
     assert desktop.styles[TOUCH] == MOUSE_PASSTHROUGH
@@ -109,14 +210,14 @@ def test_restore_clears_only_bits_added_by_the_plugin(exit_path):
 def test_hidden_overlay_restores_and_reused_window_handle_stays_untouched():
     desktop = Desktop()
     guard = GameMousePassthrough(desktop, "")
-    assert guard.update(True, 1.0)
+    assert guard.update(True, 1.0, always_pass=True)
 
     replacement = Window(TOUCH.handle, UNRELATED.process_id)
     del desktop.styles[TOUCH]
     desktop.styles[replacement] = APP_WINDOW
     desktop.visible.clear()
 
-    assert not guard.update(True, 2.0)
+    assert not guard.update(True, 2.0, always_pass=True)
     assert desktop.styles[PET] == WS_EX_TOPMOST
     assert desktop.styles[replacement] == APP_WINDOW
     assert not guard.overlays
@@ -163,10 +264,10 @@ def test_mouse_monitor_recovers_after_a_temporary_window_failure(monkeypatch, er
 def test_desktop_interaction_returns_when_the_same_window_is_no_longer_a_board():
     desktop = Desktop()
     guard = GameMousePassthrough(desktop, "")
-    assert guard.update(True, 1.0)
+    assert guard.update(True, 1.0, always_pass=True)
 
     desktop.capture.title = lambda _: "A different window title"
-    assert not guard.update(True, 2.0)
+    assert not guard.update(True, 2.0, always_pass=True)
     assert desktop.styles == {PET: WS_EX_TOPMOST, TOUCH: WS_EX_LAYERED, UNRELATED: APP_WINDOW}
 
 
@@ -187,7 +288,13 @@ def test_panel_can_restore_pet_interaction_without_losing_match_or_stopping_watc
         assert session.match.current_round == "4-2"
 
         await session.companion(action="pass_mouse")
-        assert guard.update(session.input_enabled, 3)
+        assert guard.update(session.input_enabled, 3, always_pass=session.input_always_pass)
+        assert desktop.saved
+        result = await YuiJccCompanion.companion_control(SimpleNamespace(session=session), action="auto_mouse")
+        assert result.unwrap()["mouse_assist"]
+        assert not (await session.companion(action="status"))["mouse_always_pass"]
+        assert guard.update(session.input_enabled, 3.05, always_pass=session.input_always_pass)
+        assert not desktop.saved and desktop.styles[PET] == WS_EX_TOPMOST
         await session.companion(action="quiet")
         assert guard.update(session.input_enabled, 4)
         assert session.mode == "quiet"
@@ -258,13 +365,13 @@ def test_touch_layer_has_its_own_bounds_and_stays_bound_to_the_verified_owner(ow
     overlay.get_window = lambda handle, kind: PET.handle
     desktop.visible_overlays = overlay.visible_overlays
     guard = GameMousePassthrough(desktop, "")
-    assert guard.update(True, 1)
+    assert guard.update(True, 1, always_pass=True)
     assert guard.overlays == {TOUCH}
     assert desktop.styles[TOUCH] == MOUSE_PASSTHROUGH
     assert desktop.styles[PET] == WS_EX_TOPMOST
 
     overlay.get_window = lambda handle, kind: foreign_owner.handle
-    assert not guard.update(True, 2)
+    assert not guard.update(True, 2, always_pass=True)
     assert desktop.styles[TOUCH] == WS_EX_LAYERED
     assert not desktop.saved
 
@@ -290,10 +397,10 @@ def test_lowered_chat_stays_behind_board_when_host_reclaims_mouse():
     desktop.styles[CHAT] = WS_EX_TOPMOST
     desktop.visible.add(CHAT)
     guard = GameMousePassthrough(desktop, "")
-    assert guard.update(True, 1)
+    assert guard.update(True, 1, always_pass=True)
     assert not desktop.styles[CHAT] & WS_EX_TOPMOST
     desktop.styles[CHAT] &= ~MOUSE_PASSTHROUGH
-    assert guard.update(True, 2)
+    assert guard.update(True, 2, always_pass=True)
     assert not desktop.styles[CHAT] & WS_EX_TOPMOST
     assert desktop.saved_style(CHAT) & WS_EX_TOPMOST
     assert not guard.update(False, 3)
@@ -308,7 +415,7 @@ def test_reposition_restores_pet_touch_and_chat_and_waits_for_release(trigger):
     desktop.visible.add(CHAT)
     original = desktop.styles.copy()
     guard = GameMousePassthrough(desktop, "")
-    assert guard.update(True, 1)
+    assert guard.update(True, 1, always_pass=True)
     protected = desktop.styles.copy()
     desktop.chord = trigger == "keys"
     until = 22 if trigger == "timer" else 0
@@ -327,7 +434,7 @@ def test_reposition_restores_pet_touch_and_chat_and_waits_for_release(trigger):
     desktop.foreground = BOARD
     assert not guard.update(True, 23.10)
     desktop.held = False
-    assert guard.update(True, 23.15)
+    assert guard.update(True, 23.15, always_pass=True)
     assert not guard.adjusting and desktop.styles == protected
     guard.restore()
     assert desktop.styles == original
@@ -406,7 +513,7 @@ def test_disabling_passthrough_retries_failed_chat_restore(monkeypatch):
     desktop.visible.add(CHAT)
     original = desktop.styles.copy()
     guard = GameMousePassthrough(desktop, "")
-    assert guard.update(True, 1)
+    assert guard.update(True, 1, always_pass=True)
 
     with monkeypatch.context() as patch:
         patch.setattr(desktop, "restore_chat", lambda _: False)
@@ -426,7 +533,7 @@ def test_restart_recovers_saved_click_through_and_chat_order_before_the_next_boa
     desktop.visible.add(CHAT)
     original = desktop.styles.copy()
     first_worker = GameMousePassthrough(desktop, "")
-    assert first_worker.update(True, 1)
+    assert first_worker.update(True, 1, always_pass=True)
     assert desktop.saved_style(TOUCH)
     assert not desktop.styles[CHAT] & WS_EX_TOPMOST
 
@@ -440,7 +547,7 @@ def test_restart_recovers_saved_click_through_and_chat_order_before_the_next_boa
 def test_failed_recovery_keeps_saved_style_for_a_retry():
     desktop = Desktop()
     original = desktop.styles.copy()
-    assert GameMousePassthrough(desktop, "").update(True, 1)
+    assert GameMousePassthrough(desktop, "").update(True, 1, always_pass=True)
 
     restarted_worker = GameMousePassthrough(desktop, "")
     set_style = desktop.set_style
@@ -468,10 +575,11 @@ def test_native_chat_overlay_passes_mouse_to_board_and_restores(monkeypatch):
     api = windows_api()
     foreground_before = api.foreground()
     try:
-        for title, x in (("Jcc test board", 40), ("Unrelated test overlay", 62), ("YUI" + CHAT_TITLE_SUFFIX, 40)):
+        for title, x, width in (("Jcc test board", 20, 38), ("Unrelated test overlay", 62, 18),
+                                ("YUI" + CHAT_TITLE_SUFFIX, 40, 18)):
             handle = win32gui.CreateWindowEx(
                 WS_EX_TOPMOST | WS_EX_LAYERED | 0x08000000,
-                atom, title, 0x80000000, x, 40, 18, 18, 0, 0, 0, None,
+                atom, title, 0x80000000, x, 40, width, 18, 0, 0, 0, None,
             )
             handles.append(handle)
             win32gui.SetLayeredWindowAttributes(handle, 0, 255, 2)
@@ -495,17 +603,39 @@ def test_native_chat_overlay_passes_mouse_to_board_and_restores(monkeypatch):
 
         guard = GameMousePassthrough(native, "")
         assert guard.update(True, 1)
+        assert win32gui.WindowFromPoint((45, 45)) == chat.handle
+        # The machine's actual foreground thread may be capturing a mouse
+        # elsewhere. Only use our own test windows for the hit test.
+        native.pointer.thread_info = lambda *_: False
+        native.pointer.position = lambda: (45, 45)
+        capture.mouse_button_down = lambda: True
+        assert guard.update(True, 1.005)
+        native.pointer.position = lambda: (25, 45)
+        assert guard.update(True, 1.01)
+        assert win32gui.WindowFromPoint((45, 45)) == chat.handle
+        capture.mouse_button_down = lambda: False
+        assert guard.update(True, 1.015)
+        capture.mouse_button_down = lambda: True
+        assert guard.update(True, 1.02)
+        native.pointer.position = lambda: (45, 45)
+        assert guard.update(True, 1.03)
+        assert win32gui.WindowFromPoint((45, 45)) == board.handle
+        capture.mouse_button_down = lambda: False
+        assert guard.update(True, 1.04)
+        assert win32gui.WindowFromPoint((45, 45)) == chat.handle
+        assert native.style(chat) == before and not native.saved_style(chat)
+        assert guard.update(True, 1.05, always_pass=True)
         assert win32gui.WindowFromPoint((45, 45)) == board.handle
         assert native.style(unrelated) == unrelated_before
         assert not native.style(chat) & WS_EX_TOPMOST
         native.set_style(chat, native.style(chat) & ~MOUSE_PASSTHROUGH)
         assert win32gui.WindowFromPoint((45, 45)) == board.handle
-        assert guard.update(True, 2)
+        assert guard.update(True, 2, always_pass=True)
         assert chat in guard.overlays
         assert not guard.update(True, 2.05, adjust_until=22)
         assert win32gui.WindowFromPoint((45, 45)) == chat.handle
         assert native.style(chat) == before
-        assert guard.update(True, 22, adjust_until=22)
+        assert guard.update(True, 22, adjust_until=22, always_pass=True)
         assert win32gui.WindowFromPoint((45, 45)) == board.handle
 
         GameMousePassthrough(native, "").recover()
@@ -564,6 +694,8 @@ def test_native_host_touch_surface_is_tracked_outside_the_character_bounds(monke
         assert not native.overlaps(pet, board_window)
         assert win32gui.WindowFromPoint((65, 45)) == touch_handle
         assert guard.update(True, 1)
+        assert win32gui.WindowFromPoint((65, 45)) == touch_handle
+        assert guard.update(True, 1.02, always_pass=True)
         assert win32gui.WindowFromPoint((65, 45)) == board
         assert guard.overlays == {touch}
 
@@ -571,7 +703,7 @@ def test_native_host_touch_surface_is_tracked_outside_the_character_bounds(monke
         assert not guard.update(True, 1.05)
         assert win32gui.WindowFromPoint((65, 45)) == touch_handle
         capture.position_chord = lambda: False
-        assert guard.update(True, 1.1)
+        assert guard.update(True, 1.1, always_pass=True)
         assert win32gui.WindowFromPoint((65, 45)) == board
         assert not guard.update(False, 2)
         assert native.style(touch) == touch_before
@@ -615,7 +747,7 @@ def test_native_style_restore_touches_only_passthrough_bits():
         guard = GameMousePassthrough(desktop, "")
         before = native.style(window)
         assert before is not None
-        assert guard.update(True, 1)
+        assert guard.update(True, 1, always_pass=True)
         assert native.style(window) == before | MOUSE_PASSTHROUGH
         assert native.saved_style(window)
         GameMousePassthrough(desktop, "").recover()
