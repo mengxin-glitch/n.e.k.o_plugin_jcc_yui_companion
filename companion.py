@@ -92,6 +92,7 @@ class ScreenObservation:
     matchup_basis: dict | None = None
     shared_id: str = ""
     fingerprint: bytes = b""
+    local_read_blocked: bool = False
 
 
 class CompanionSession:

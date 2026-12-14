@@ -229,6 +229,11 @@ class MatchCoach:
                         observation.matchup_basis = None
                     observation.screen = screen
                     snapshot = {}
+                if first_screen_read and session.local_board:
+                    # An unclear view can still be clarified on the same observation.
+                    observation.local_read_blocked = screen["view"] not in ("own_board", "own_combat")
+                    if observation.local_read_blocked:
+                        session.local_board.clear()
                 response = self._screen_reply(observation, screen, focus, remembered, observations, now, reply_guide)
                 if response is not None:
                     return response

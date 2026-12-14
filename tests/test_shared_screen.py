@@ -129,6 +129,109 @@ def test_direct_voice_question_uses_local_ocr_only_for_a_confirmed_own_frame(gam
     asyncio.run(check())
 
 
+@pytest.mark.parametrize("first_view", ["own_board", "opponent_board", "unknown"])
+def test_similar_followup_frame_cannot_inherit_an_earlier_scan(game, monkeypatch, first_view):
+    session = game.session
+    reader = session.local_board = local_board.LocalBoardReader(session, ReferenceQueries(session).catalogue)
+    reader.ocr.read = Mock(side_effect=[
+        {"gold": 71, "equipment": ["反曲之弓"]},
+        {"gold": 24, "equipment": ["锁子甲"]},
+    ])
+    monkeypatch.setattr(local_board, "foreground_board", lambda *args: BOARD)
+    ask = game.tools["jcc_coach"]
+
+    async def check():
+        session.vision_since = time.time() - 2
+        session.match_board_pid = BOARD.process_id
+        game.record.captured_at = time.time() - 1
+        await game.observer.observe_board()
+        await reader.task
+        first = session.screen_observation
+        await ask(source="screen", observation_id=first.token, focus="position",
+                  screen_context={"view": first_view, "evidence": "归属标志"})
+        if first_view != "own_board":
+            assert "gold" not in reader.view(time.monotonic())
+            # The automatic timer may tick again while the same board is still on screen.
+            monkeypatch.setattr(session, "conversation_busy", lambda now: False)
+            monkeypatch.setattr(local_board, "capture_game", game.fallback)
+            reader.schedule()
+            if reader.task:
+                await reader.task
+            game.fallback.assert_not_called()
+            assert "gold" not in reader.view(time.monotonic())
+
+        # The tiny board fingerprint can stay identical across a scout or a purchase.
+        game.record.frame_id, game.record.captured_at = "frame-2", time.time()
+        answer = await ask(source="shared", focus="position", screen_context=OWN)
+        assert answer["facts"]["gold"] == 24
+        assert answer["visible_equipment"] == ["锁子甲"]
+        assert reader.ocr.read.call_count == 2
+        await ask(source="shared", focus="position", screen_context=OWN)
+        assert reader.ocr.read.call_count == 2
+        game.host.ctx.images.upload.assert_not_awaited()
+        await reader.close()
+
+    asyncio.run(check())
+
+
+def test_opponent_identification_retires_an_unfinished_scan(game, monkeypatch):
+    session = game.session
+    reader = session.local_board = local_board.LocalBoardReader(session, ReferenceQueries(session).catalogue)
+    started, release = threading.Event(), threading.Event()
+
+    def slow(*args):
+        started.set()
+        release.wait(3)
+        return {"gold": 71, "equipment": ["反曲之弓"]}
+
+    reader.ocr.read = Mock(side_effect=slow)
+    monkeypatch.setattr(local_board, "foreground_board", lambda *args: BOARD)
+
+    async def check():
+        await game.observer.observe_board()
+        try:
+            assert await asyncio.to_thread(started.wait, 2)
+            answer = await game.tools["jcc_coach"](
+                source="screen", observation_id=session.screen_observation.token, focus="position",
+                screen_context={"view": "opponent_board", "evidence": "对手名字"},
+            )
+            assert answer["screen"]["view"] == "opponent_board"
+        finally:
+            release.set()
+        await reader.task
+        assert reader.reading is None
+        assert reader.view(time.monotonic()) == {"status": "waiting"}
+        assert not session.match.view(time.monotonic())[0]
+        await reader.close()
+
+    asyncio.run(check())
+
+
+def test_clarifying_an_unknown_board_reenables_local_scans(game, monkeypatch):
+    session = game.session
+    session.match_board_pid = BOARD.process_id
+    reader = session.local_board = local_board.LocalBoardReader(session, ReferenceQueries(session).catalogue)
+    reader.ocr.read = Mock(return_value={"gold": 24})
+    monkeypatch.setattr(local_board, "foreground_board", lambda *args: BOARD)
+    monkeypatch.setattr(local_board, "capture_game", game.fallback)
+    monkeypatch.setattr(session, "conversation_busy", lambda now: False)
+
+    async def check():
+        ask = game.tools["jcc_coach"]
+        unknown = await ask(source="shared", focus="position", screen_context={"view": "unknown"})
+        assert unknown["status"] == "view_required"
+        reader.schedule()
+        assert reader.task is None
+        confirmed = await ask(source="shared", focus="position", screen_context=OWN, snapshot={"gold": 27})
+        assert confirmed["facts"]["gold"] == 27
+        await reader.schedule()
+        assert reader.view(time.monotonic())["gold"] == 24
+        assert session.match.view(time.monotonic())[0]["gold"] == 27
+        await reader.close()
+
+    asyncio.run(check())
+
+
 def test_shared_question_does_not_wait_for_slow_ocr_or_write_its_late_result(game, monkeypatch):
     reader = game.session.local_board = local_board.LocalBoardReader(game.session, ReferenceQueries(game.session).catalogue)
     release = threading.Event()

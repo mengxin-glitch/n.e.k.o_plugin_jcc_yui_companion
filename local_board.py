@@ -96,6 +96,9 @@ class LocalBoardReader:
         """Caller holds the session lock. Do not return pixels or unrestricted OCR text."""
         if not self._active(self._context(), now):
             return None
+        observation = self.session.screen_observation
+        if observation and observation.local_read_blocked:
+            return {"status": "waiting"}
         reading = self.reading
         if not reading or reading.context != self._context() or not 0 <= now - reading.observed_at <= READING_TTL:
             if self.status == "reading" and self.task and not self.task.done():
@@ -111,6 +114,11 @@ class LocalBoardReader:
     def matching(self, fingerprint: bytes, now: float) -> dict:
         reading = self.reading
         if not reading or len(fingerprint) != 336 or len(reading.fingerprint) != 336:
+            return {}
+        # The observation and its OCR job share one capture timestamp. Identical
+        # thumbnails on separate frames can hide a purchase or a change of player.
+        observation = self.session.screen_observation
+        if observation is not None and reading.observed_at != observation.observed_at:
             return {}
         state = self.view(now)
         if not state or state["status"] != "read":
@@ -131,6 +139,9 @@ class LocalBoardReader:
         requested = requested and frame is not None
         if (not self._active(context, now) or self.session.pending_look
                 or (not requested and self.session.conversation_busy(now))):
+            return
+        observation = self.session.screen_observation
+        if observation and observation.local_read_blocked and (frame is None or captured_at == observation.observed_at):
             return
         if captured_at is not None and not 0 <= now - captured_at <= READING_TTL:
             return
