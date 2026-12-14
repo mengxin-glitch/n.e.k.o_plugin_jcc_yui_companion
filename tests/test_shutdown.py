@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from plugin.plugins.jcc_yui_companion import YuiJccCompanion
 from plugin.plugins.jcc_yui_companion.companion import CompanionSession
+from plugin.plugins.jcc_yui_companion.reference_queries import ReferenceQueries
 
 
 def plugin_for_shutdown():
@@ -12,7 +13,8 @@ def plugin_for_shutdown():
     session.mode = "quiet"
     session.game_chat.close = Mock()
     return SimpleNamespace(
-        session=session, game_input=SimpleNamespace(stop=AsyncMock()), _warmup=None, _preview_task=None,
+        session=session, references=ReferenceQueries(session), game_input=SimpleNamespace(stop=AsyncMock()),
+        _warmup=None, _preview_task=None,
     )
 
 

@@ -83,6 +83,12 @@ class VoiceStatus:
         if self._activity not in ("responding", "playing") or self._until <= now:
             self._activity, self._until = "waiting", now + 20
 
+    def busy(self, now: float) -> bool:
+        """Yield automatic commentary to confirmed speech, input and playback."""
+        if not self._watcher or now - self._last_panel > 20 or not self._granted():
+            return False
+        return now < self._until and self._activity in ("heard", "responding", "awaiting_audio", "playing")
+
     def receive(self, kind: str, event, now: float):
         if self._closed or not self._granted() or now - self._last_panel > 20:
             return
@@ -181,7 +187,7 @@ class VoiceStatus:
 
     def view(self, live: dict, now: float) -> dict:
         activity = self._activity if now < self._until else "idle"
-        if live.get("in_progress") or live.get("background_queries"):
+        if activity != "playing" and (live.get("in_progress") or live.get("background_queries")):
             activity = "analyzing"
         elif activity == "idle" and self._listening:
             activity = "listening"

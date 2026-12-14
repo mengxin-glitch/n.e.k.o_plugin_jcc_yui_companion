@@ -18,18 +18,24 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
-READ_ONLY_BUDGET_SECONDS = 6.0
+READ_ONLY_BUDGET_SECONDS = 2.0
 FINISHED_RESULT_SECONDS = 90.0
+MAX_PENDING = 6
+MAX_FINISHED = 12
 # A player turn this recent means Yui is probably still answering; hold automatic cues.
 FLOOR_SECONDS = 10.0
 REPLY_GRACE_SECONDS = 3.0
-SLOW_SECONDS = 5.0
+SLOW_SECONDS = READ_ONLY_BUDGET_SECONDS
 RECENT_TURNS = 6
 
 STILL_WORKING = {
     "status": "still_working",
     "message": "资料还在查。先用已知的内容简短回答，结果查好后玩家再问一次就能直接给出。",
     "answer_guide": "先简短回答已知部分，告诉玩家几秒后再问一次。不要编造还没查到的数值。",
+}
+AT_CAPACITY = {
+    "status": "unavailable",
+    "message": "正在核对多条资料，先按已知局面回答。稍后可以再查这条。",
 }
 
 
@@ -82,6 +88,7 @@ class LiveDialogue:
         self.clock = clock
         self.turns: deque[Turn] = deque(maxlen=RECENT_TURNS)
         self.total = 0
+        self.latest_analysis = 0
         self._running = 0
         self.slow = 0
         self.deferred = 0
@@ -98,13 +105,15 @@ class LiveDialogue:
 
     def wrap(self, tool: str, handler: Callable[..., Awaitable[Any]], *, budget: float | None = None,
              parameters: dict | None = None, cache_context: Callable[[dict], Any | None] | None = None,
-             cache_version: Callable[[dict], Any] | None = None):
+             cache_version: Callable[[dict], Any] | None = None,
+             on_answer: Callable[[dict, dict], None] | None = None):
         """Record each call; with a budget, answer in time and finish the lookup in the background."""
 
         fields = frozenset((parameters or {}).get("properties", {}))
 
         async def call(**arguments):
             turn = self._start(tool)
+            number = self.total
             status = "ok"
             try:
                 if budget is None:
@@ -113,6 +122,10 @@ class LiveDialogue:
                     result = await self._within_budget(tool, handler, arguments, budget, fields, cache_context, cache_version)
                 if isinstance(result, dict) and isinstance(result.get("status"), str):
                     status = result["status"]
+                # A lookup may complete after the player has moved on, or
+                # finish in the background with no answer delivered at all.
+                if on_answer and number == self.latest_analysis and status == "ok" and isinstance(result, dict):
+                    on_answer(arguments, result)
                 return result
             except asyncio.CancelledError:
                 status = "cancelled"
@@ -140,6 +153,8 @@ class LiveDialogue:
                 return answer
         task = self._pending.get(key) if key else None
         if task is None:
+            if len(self._pending) >= MAX_PENDING:
+                return dict(AT_CAPACITY)
             task = asyncio.ensure_future(handler(**arguments))
             if key:
                 self._pending[key] = task
@@ -160,10 +175,11 @@ class LiveDialogue:
     def _keep(self, key: str, task: asyncio.Task, arguments: dict,
               cache_context: Callable[[dict], Any | None] | None, context: Any,
               cache_version: Callable[[dict], Any] | None) -> None:
+        failed = task.cancelled() or task.exception() is not None
         if self._pending.get(key) is not task:
             return
         del self._pending[key]
-        if task.cancelled() or task.exception() is not None:
+        if failed:
             return
         answer = task.result()
         if isinstance(answer, dict) and answer.get("status") in ("unavailable", "expired", "error", "still_working"):
@@ -172,12 +188,17 @@ class LiveDialogue:
             return
         # The lookup itself can populate the catalogue. Only reuse a finished answer for that version.
         version = cache_version(arguments) if cache_version else None
+        if len(self._finished) >= MAX_FINISHED:
+            self._finished.pop(next(iter(self._finished)))
         self._finished[key] = (self.clock(), answer, version)
 
     def _start(self, tool: str) -> Turn:
         now = self.clock()
         self.last_heard = now
         self.total += 1
+        # A simultaneous status or catalogue lookup must not break a tactical follow-up.
+        if tool in ("jcc_coach", "jcc_advisor"):
+            self.latest_analysis = self.total
         self._running += 1
         turn = Turn(tool, now)
         self.turns.append(turn)

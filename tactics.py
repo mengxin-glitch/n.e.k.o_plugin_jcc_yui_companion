@@ -313,7 +313,7 @@ class TacticsPanel:
         with session.lock:
             settings = session.event_narration.settings
             if automatic and (not session.auto_explain or session.mode == "idle" or settings.preview
-                              or "tactical_tip" in settings.muted_events or session.live.player_recently_spoke(now)):
+                              or "tactical_tip" in settings.muted_events or session.conversation_busy(now)):
                 return {"status": "quiet"}
             facts, _ = session.match.view(now)
             analysis = self._current_analysis(facts)

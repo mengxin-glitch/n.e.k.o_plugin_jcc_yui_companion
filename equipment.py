@@ -98,7 +98,7 @@ def equipment_topic(request: dict, reference: dict, name_key: NameKey = canonica
     topic = {key: request[key] for key in ("champion", "form", "role") if key in request}
     builds = reference.get("builds", [])
     actions = reference.get("actions", [])
-    subjects = {(row["champion"], row["form"]) for row in builds or actions}
+    subjects = {(row["champion"], row.get("form", "")) for row in builds or actions}
     if len(subjects) == 1:
         champion, form = next(iter(subjects))
         topic["champion"] = champion

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from collections.abc import Sequence
 
@@ -213,6 +214,12 @@ class OfficialKnowledge(OfficialCatalogue):
         season, data, result = await self.tables(resources)
         if season is None:
             return result
+        return await asyncio.to_thread(
+            self._search, category, categories, names, stars, board, tier, season, data, result,
+        )
+
+    @staticmethod
+    def _search(category, categories, names, stars, board, tier, season, data, result):
         available = [
             group for group in categories
             if all(resource in data for resource in CATEGORY_RESOURCES[group])

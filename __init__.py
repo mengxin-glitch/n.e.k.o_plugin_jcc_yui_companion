@@ -72,6 +72,7 @@ class YuiJccCompanion(NekoPluginBase):
                 await dismiss_invitation(self, invitation)
             await cancel_background_tasks(tasks)
             await self.session.live.close()
+            await self.references.catalogue.close()
             await self.session.voice.close()
             self.session.game_chat.close(self.session.role)
         finally:
@@ -91,7 +92,8 @@ class YuiJccCompanion(NekoPluginBase):
         transition = await self.session.game_chat.refresh(self.session.role)
         if transition is None:
             return
-        if transition.entered(JCC_GAME):
+        warmup = getattr(self, "_warmup", None)
+        if transition.entered(JCC_GAME) and (warmup is None or warmup.done()):
             # Keep a reference so the warm-up is not collected before it finishes.
             self._warmup = asyncio.ensure_future(self.references.warm())
         if transition.left(JCC_GAME) and (notice := self.session.pause_for_game_exit()):

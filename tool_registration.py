@@ -6,10 +6,11 @@ import time
 from functools import wraps
 from typing import TYPE_CHECKING
 
-from .advisor import MATCH_FACT_TOPICS, advice_facts, tables_for, topic_facts
+from .advisor import MATCH_FACT_TOPICS, advice_facts, topic_facts
 from .advisor import TOOL_PARAMETERS as ADVISOR_PARAMETERS
 from .advisor import clean_request as clean_advisor_request
 from .augment_pool import TOOL_PARAMETERS as AUGMENT_POOL_PARAMETERS
+from .chat_results import chat_result
 from .game_chat import CHAT_GAME_PARAMETER, CHAT_MODE_PARAMETER
 from .knowledge import TOOL_PARAMETERS as KNOWLEDGE_PARAMETERS
 from .live_dialogue import READ_ONLY_BUDGET_SECONDS
@@ -118,16 +119,21 @@ def register_tools(
                     context["scout"] = (scout.token, scout.screen["opponent_units"]) if scout else None
             return context
 
-    def advisor_cache_version(arguments: dict):
-        resources = tables_for(clean_advisor_request(arguments))
-        season = references.catalogue.season_status()
-        return {
-            "season_version": season.get("version") if season else None,
-            "table_revisions": {
-                resource: references.catalogue.resource_status(resource).get("revision")
-                for resource in resources
-            },
-        }
+    def reference_version(_arguments: dict):
+        return session.persona_id, references.catalogue.answer_version()
+
+    @wraps(match_coach.coach)
+    async def coach_reply(**arguments):
+        result = await match_coach.coach(**arguments)
+        return chat_result(result, focus=arguments.get("focus") or "auto")
+
+    @wraps(references.knowledge)
+    async def knowledge_reply(**arguments):
+        return chat_result(await references.knowledge(**arguments))
+
+    @wraps(references.advise)
+    async def advisor_reply(**arguments):
+        return chat_result(await references.advise(**arguments))
 
     plugin.register_llm_tool(
         name=TOOL_NAME,
@@ -142,7 +148,8 @@ def register_tools(
         description=KNOWLEDGE_TOOL_DESCRIPTION,
         parameters=KNOWLEDGE_PARAMETERS,
         handler=live.wrap(
-            KNOWLEDGE_TOOL, references.knowledge, budget=READ_ONLY_BUDGET_SECONDS, parameters=KNOWLEDGE_PARAMETERS,
+            KNOWLEDGE_TOOL, knowledge_reply, budget=READ_ONLY_BUDGET_SECONDS, parameters=KNOWLEDGE_PARAMETERS,
+            cache_version=reference_version,
         ),
         timeout=14,
         role=session.role,
@@ -151,7 +158,7 @@ def register_tools(
         name=COACH_TOOL,
         description=COACH_TOOL_DESCRIPTION,
         parameters=COACH_PARAMETERS,
-        handler=live.wrap(COACH_TOOL, match_coach.coach),
+        handler=live.wrap(COACH_TOOL, coach_reply),
         timeout=14,
         role=session.role,
     )
@@ -159,7 +166,10 @@ def register_tools(
         name=POOL_TOOL,
         description=POOL_TOOL_DESCRIPTION,
         parameters=POOL_PARAMETERS,
-        handler=live.wrap(POOL_TOOL, references.pool, budget=READ_ONLY_BUDGET_SECONDS, parameters=POOL_PARAMETERS),
+        handler=live.wrap(
+            POOL_TOOL, references.pool, budget=READ_ONLY_BUDGET_SECONDS, parameters=POOL_PARAMETERS,
+            cache_version=reference_version,
+        ),
         timeout=14,
         role=session.role,
     )
@@ -178,8 +188,9 @@ def register_tools(
         parameters=ADVISOR_PARAMETERS,
         # Read-only: it never changes the match, so a slow catalogue can answer with a short holding line.
         handler=live.wrap(
-            ADVISOR_TOOL, references.advise, budget=READ_ONLY_BUDGET_SECONDS,
-            parameters=ADVISOR_PARAMETERS, cache_context=advisor_cache_context, cache_version=advisor_cache_version,
+            ADVISOR_TOOL, advisor_reply, budget=READ_ONLY_BUDGET_SECONDS,
+            parameters=ADVISOR_PARAMETERS, cache_context=advisor_cache_context, cache_version=reference_version,
+            on_answer=references.remember_advice,
         ),
         timeout=14,
         role=session.role,

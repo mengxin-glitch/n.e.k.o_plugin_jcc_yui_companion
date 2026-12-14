@@ -183,6 +183,9 @@ class CompanionSession:
     def decision_context(self) -> tuple:
         return self.role, self.persona_id, self.match_generation, self.match_revision, self.match.current_round
 
+    def conversation_busy(self, now: float) -> bool:
+        return self.live.player_recently_spoke(now) or self.voice.busy(now)
+
     def remember_decision(self, decision: Decision | None, now: float, *, scout_token: str = "", current=None):
         if decision and not self.match_needs_confirmation and not self.match_outcome:
             self.last_decision = RememberedDecision(

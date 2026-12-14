@@ -9,7 +9,6 @@ import re
 import time
 import urllib.error
 import urllib.request
-from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
@@ -17,6 +16,7 @@ from html import unescape
 from itertools import count
 from typing import Any
 
+from .live_dialogue import cancel_background_tasks
 from .prompts import CATALOGUE_GUIDE
 
 WEBSITE = "https://jcc.qq.com/"
@@ -160,7 +160,9 @@ def checked_rows(text: str, season: Season, resource: str) -> dict:
 
 class OfficialCatalogue:
     def __init__(self):
-        self._locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+        self._downloads: dict[str, asyncio.Task] = {}
+        self._generation = 0
+        self._closed = False
         self._cache: dict[str, CacheEntry] = {}
         self._manual_refresh_after = 0.0
         self._retry_after: dict[str, float] = {}
@@ -169,6 +171,11 @@ class OfficialCatalogue:
     def cached_season(self) -> Season | None:
         entry = self._cache.get("season")
         return entry.payload if entry and time.monotonic() < entry.expires else None
+
+    def answer_version(self) -> tuple:
+        """Invalidate deferred chat answers as soon as a table expires or is replaced."""
+        now = time.monotonic()
+        return tuple((entry.revision, now >= entry.expires) for entry in self._cache.values())
 
     def resource_status(self, resource: str) -> dict:
         season_entry = self._cache.get("season")
@@ -236,41 +243,71 @@ class OfficialCatalogue:
         return read_season(config, json.loads(versions))
 
     async def _load_rows(self, season: Season, resource: str, url: str) -> dict:
-        text = await asyncio.to_thread(download, url)
-        return checked_rows(text, season, resource)
+        def read_rows():
+            return checked_rows(download(url), season, resource)
+
+        return await asyncio.to_thread(read_rows)
+
+    async def close(self) -> None:
+        self._closed = True
+        tasks = list(self._downloads.values())
+        self._downloads.clear()
+        await cancel_background_tasks(tasks)
 
     async def _get(self, key: str, loader, *args) -> tuple[CacheEntry, bool]:
-        # A slow table only holds up callers that need the same versioned data.
-        async with self._locks[key]:
-            now = time.monotonic()
-            cached = self._cache.get(key)
-            if cached and now < cached.expires:
-                return cached, False
-            if now < self._retry_after.get(key, 0):
-                if cached:
-                    return cached, True
-                raise SourceUnavailable("官网资料暂未取得")
-            try:
+        if self._closed:
+            raise SourceUnavailable("图鉴查询已结束")
+        now = time.monotonic()
+        cached = self._cache.get(key)
+        if cached and now < cached.expires:
+            return cached, False
+        if now < self._retry_after.get(key, 0):
+            if cached:
+                return cached, True
+            raise SourceUnavailable("官网资料暂未取得")
+        task = self._downloads.get(key)
+        if task is None:
+            task = asyncio.create_task(self._fetch(key, cached, self._generation, loader, *args))
+            self._downloads[key] = task
+
+            def finished(done: asyncio.Task) -> None:
+                if self._downloads.get(key) is done:
+                    del self._downloads[key]
+                if not done.cancelled():
+                    done.exception()
+
+            task.add_done_callback(finished)
+        # A voice timeout must not abort a shared download needed by the panel
+        # or a follow-up. Only catalogue data, never a player action, continues.
+        return await asyncio.shield(task)
+
+    async def _fetch(self, key: str, cached: CacheEntry | None, generation: int, loader, *args) -> tuple[CacheEntry, bool]:
+        try:
+            async with asyncio.timeout(10):
                 payload = await loader(*args)
-            except (OSError, ValueError, http.client.HTTPException, SourceUnavailable) as error:
+        except (OSError, ValueError, http.client.HTTPException, SourceUnavailable) as error:
+            if generation == self._generation and not self._closed:
                 self._retry_after[key] = time.monotonic() + RETRY_SECONDS
                 if cached:
                     return cached, True
-                raise SourceUnavailable("官网资料暂未取得") from error
-            entry = CacheEntry(
-                payload=payload,
-                expires=time.monotonic() + REFRESH_SECONDS,
-                checked_at=datetime.now(CHINA_TIME).isoformat(timespec="minutes"),
-                revision=next(self._revisions),
-            )
-            if key == "season" and cached and cached.payload.version != payload.version:
-                self._forget_tables()
-            self._cache[key] = entry
-            self._retry_after.pop(key, None)
-            return entry, False
+            raise SourceUnavailable("官网资料暂未取得") from error
+        if generation != self._generation or self._closed:
+            raise SourceUnavailable("图鉴版本已变化")
+        entry = CacheEntry(
+            payload=payload,
+            expires=time.monotonic() + REFRESH_SECONDS,
+            checked_at=datetime.now(CHINA_TIME).isoformat(timespec="minutes"),
+            revision=next(self._revisions),
+        )
+        if key == "season" and cached and cached.payload.version != payload.version:
+            self._forget_tables()
+        self._cache[key] = entry
+        self._retry_after.pop(key, None)
+        return entry, False
 
     def _forget_tables(self) -> None:
         # Table keys carry the version, so tables from an earlier patch can never be served again.
+        self._generation += 1
         for key in [key for key in self._cache if key != "season"]:
             del self._cache[key]
         for key in [key for key in self._retry_after if key != "season"]:
@@ -306,6 +343,8 @@ class OfficialCatalogue:
         )
         data = {}
         revisions: dict[str, int] = {}
+        if self._cache.get("season") is not entry:
+            return None, {}, {"status": "unavailable", "message": "图鉴正在切换版本，请稍后再问。"}
         for resource, response in zip(resources, responses):
             if isinstance(response, BaseException):
                 if isinstance(response, SourceUnavailable):

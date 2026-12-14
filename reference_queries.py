@@ -44,7 +44,7 @@ class ReferenceQueries:
         """Fetch the tables live questions use most, so the first answer does not wait on the site."""
         try:
             async with asyncio.timeout(30):
-                await self.catalogue.tables((*EQUIPMENT_TABLES, "traiturl", "hexurl"))
+                await self.catalogue.tables((*EQUIPMENT_TABLES, "traiturl", "hexurl", "missionurl"))
         except Exception as error:
             self.session.host.logger.info(f"金铲铲资料预取未完成（{type(error).__name__}）")
 
@@ -276,13 +276,30 @@ class ReferenceQueries:
         if self.session.persona_id != DEFAULT_PERSONA:
             guide = self.session.reply_guide() + guide
         chat_names = chat_names_for(self.catalogue.cached_season())
-        if uses_match and (decision := analysis_decision(topic, result)):
-            with self.session.lock:
-                self.session.remember_decision(
-                    decision.spoken(chat_names), time.monotonic(), scout_token=scout.token if scout else "",
-                    current=lambda: self.current_tables({"table_revisions": revisions}),
-                )
         return {**spoken_advice(result, chat_names), "chat_names": chat_names, "answer_guide": guide}
+
+    def remember_advice(self, arguments: dict, result: dict) -> None:
+        """Remember only a live result actually returned to the current caller."""
+        topic = arguments.get("topic")
+        if arguments.get("use_match") is False or topic not in MATCH_FACT_TOPICS:
+            return
+        decision = analysis_decision(topic, result)
+        if decision is None:
+            return
+        revisions = {
+            resource: revision for resource in tables_for(clean_advisor_request(arguments))
+            if (revision := self.catalogue.resource_status(resource).get("revision")) is not None
+        }
+        session = self.session
+        with session.lock:
+            now = time.monotonic()
+            scout = session.current_scout(now) if result.get("opponent_source") == "screen" else None
+            if result.get("opponent_source") == "screen" and not scout:
+                return
+            session.remember_decision(
+                decision.spoken(result.get("chat_names", {})), now, scout_token=scout.token if scout else "",
+                current=lambda: self.current_tables({"table_revisions": revisions}),
+            )
 
     async def advice(self, facts: dict, request: dict, *, include_revisions: bool = False) -> dict:
         """Load the tables a topic needs and run it. Results carry season, version, source and check time."""

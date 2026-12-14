@@ -37,7 +37,7 @@ DAILY_CHAT_GUIDE = (
 
 
 LIVE_REPLY_GUIDE = (
-    "局内先用一句话说最值得做的动作，必要时补一句理由。"
+    "局内开口就说最值得做的动作，最多再补一句理由，跳过寒暄和复述。"
     "有决定性的未知信息时只问一项。玩家想细聊时再展开。"
 )
 
@@ -48,6 +48,13 @@ PERSONA_REPLY_GUIDE = (
 QUIET_REPLY_GUIDE = "简短回应，等玩家开口再聊操作。"
 PERSONA_CHANGED_GUIDE = "简短确认切换，接着聊玩家的问题。"
 
+
+LIVE_COACH_GUIDE = (
+    "优先答 rules.next，clarify 和 confirm_number 先问 question。facts 是已知局面，sample 仅为假设。"
+    "保留预算、买价核对、留钱底线和停搜条件。牌库估计为上限。已穿、空闲、未确认装备分开说，保留形态和空格条件。"
+    "羁绊计数有区间先核实星级或形态，补位检查掉档和空位。资料过期要说明。出现 event_response 按其处理，避免重复播报。"
+    "需要完整攻略或逐格站位用 jcc_knowledge 查询对应阵容。"
+)
 
 COACH_GUIDE = (
     "有需要时简短说什么时候重判断。"

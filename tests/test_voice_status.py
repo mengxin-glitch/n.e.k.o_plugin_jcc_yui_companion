@@ -78,6 +78,7 @@ def test_role_and_reply_correlation_and_no_transcript_retention(monkeypatch):
         submission = SimpleNamespace(character="YUI", id="one", input_source="voice", text="private test phrase")
         callbacks["input.submitted"](SimpleNamespace(submission=submission))
         assert status.view({}, clock.now)["activity"] == "heard"
+        assert status.busy(clock.now)
         assert "private test phrase" not in repr(vars(status))
         reply = SimpleNamespace(character="YUI", id="answer", input_id="one", audio_expected=True)
         callbacks["reply.started"](SimpleNamespace(reply=reply))
@@ -90,7 +91,10 @@ def test_role_and_reply_correlation_and_no_transcript_retention(monkeypatch):
         playback.reply_id = "answer"
         callbacks["playback.started"](playback)
         assert status.view({}, clock.now)["activity"] == "playing"
+        assert status.busy(clock.now) and not status.busy(clock.now + 61)
+        assert status.view({"background_queries": 1}, clock.now)["activity"] == "playing"
         callbacks["playback.stopped"](playback)
+        assert not status.busy(clock.now)
         callbacks["playback.started"](playback)
         assert status.view({}, clock.now)["activity"] == "idle"
         await status.close()

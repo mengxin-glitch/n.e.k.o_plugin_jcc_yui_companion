@@ -300,7 +300,7 @@ def test_observation_defers_automatic_comment_if_player_asks_during_capture_or_u
             await ask()
         return {"type": "image", "url": "/temporary-image"}
 
-    monkeypatch.setattr(observation, "asyncio", SimpleNamespace(to_thread=capture_frame))
+    monkeypatch.setattr(observation, "asyncio", SimpleNamespace(to_thread=capture_frame, timeout=asyncio.timeout))
     host.ctx.images.upload.side_effect = upload_frame
 
     async def check():
@@ -320,6 +320,53 @@ def test_observation_defers_automatic_comment_if_player_asks_during_capture_or_u
             assert session.screen_observation is None
             assert session.live.deferred == 1
             assert session.next_watch == clock.now + observation.AUTOMATIC_RETRY_SECONDS
+
+    asyncio.run(check())
+
+
+def test_stalled_upload_releases_capture_and_only_the_retry_reaches_the_host(monkeypatch):
+    frame = Frame(b"board", bytes([50] * 336), BOARD)
+    clock, host, session, board = setup_observation(monkeypatch, Mock(return_value=frame))
+    monkeypatch.setattr(observation, "UPLOAD_TIMEOUT_SECONDS", 0.03)
+
+    async def blocked(*args, **kwargs):
+        await asyncio.Event().wait()
+
+    async def check():
+        await session.companion(action="look", from_panel=True)
+        host.ctx.images.upload.side_effect = blocked
+        await asyncio.wait_for(board.observe_board(), timeout=1)
+        assert not session.capturing and not session.screen_observation
+        assert session.pending_look.status == LookStatus.PROCESSING_ERROR
+        host.push_message.assert_not_called()
+        host.ctx.images.upload.side_effect = None
+        clock.now += 2
+        await board.observe_board()
+        assert session.pending_look is None and session.screen_observation.requested
+        host.push_message.assert_called_once()
+
+    asyncio.run(check())
+
+
+def test_voice_playback_defers_capture_and_narration_until_the_player_can_hear(monkeypatch):
+    captures = Mock()
+    clock, host, session, board = setup_observation(monkeypatch, captures)
+    busy = Mock(return_value=True)
+    monkeypatch.setattr(session.voice, "busy", busy)
+
+    async def check():
+        await session.companion(action="watch", from_panel=True)
+        session.record_events([{"type": "star_up", "priority": "critical", "summary": "甲升到 3 星。"}],
+                              clock.now, narrate=True)
+        await board.observe_board()
+        captures.assert_not_called()
+        host.push_message.assert_not_called()
+        assert session.event_narration.view()["pending_count"] == 1
+        busy.return_value = False
+        clock.now += 2
+        await board.observe_board()
+        host.push_message.assert_called_once()
+        assert session.event_narration.view()["pending_count"] == 0
 
     asyncio.run(check())
 

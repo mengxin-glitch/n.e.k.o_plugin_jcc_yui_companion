@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from .companion import CompanionSession, LookRequest
 
 AUTOMATIC_RETRY_SECONDS = 10
+UPLOAD_TIMEOUT_SECONDS = 3.0
 WATCH_EXPIRED_NOTICE = (
     f"边看边聊已满 {WATCH_DURATION_SECONDS // 60} 分钟，先转为安静陪聊，本局记录还在。"
     "想继续让我看，在陪伴面板点「边看边聊」或直接喊我。"
@@ -79,7 +80,7 @@ class BoardObservation:
         if session.mode != "watching":
             return False
         # A new player turn can start while the capture or image upload is in flight.
-        if session.live.player_recently_spoke(now):
+        if session.conversation_busy(now):
             self._postpone_automatic_watch(now)
             return False
         return True
@@ -148,7 +149,7 @@ class BoardObservation:
                 return
             if session.waiting_for_board:
                 return
-            player_busy = session.live.player_recently_spoke(now)
+            player_busy = session.conversation_busy(now)
             session.expire_tip(now)
             narration_decision = session.event_narration.tick(
                 now,
@@ -203,7 +204,8 @@ class BoardObservation:
 
             if not is_current_board_window(frame.window, session.game_executable):
                 return
-            image = await self.host.ctx.images.upload(frame.jpeg, mime="image/jpeg", timeout=3.0)
+            async with asyncio.timeout(UPLOAD_TIMEOUT_SECONDS):
+                image = await self.host.ctx.images.upload(frame.jpeg, mime="image/jpeg", timeout=UPLOAD_TIMEOUT_SECONDS)
             if not is_current_board_window(frame.window, session.game_executable):
                 return
             with session.lock:

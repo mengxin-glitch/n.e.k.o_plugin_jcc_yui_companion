@@ -220,6 +220,8 @@ class MatchCoach:
                 observation.match_round = match.current_round
             conflicts = match.number_conflicts()
             revision = session.match_revision
+            turn_number = session.live.latest_analysis
+            prior_decision = session.last_decision
             automatic = bool(
                 screen and first_screen_read and not observation.requested and session.mode == "watching"
                 and screen["view"] == "own_board" and focus == "auto"
@@ -250,7 +252,7 @@ class MatchCoach:
                 screen["view"] == "own_combat" and (focus == "position" or screen.get("opponent_units"))
             ):
                 if screen.get("opponent_units"):
-                    return await self._scout(result, observation, deadline)
+                    return await self._scout(result, observation, deadline, turn_number)
                 if screen["view"] == "opponent_board":
                     result["rules"] = {"priority": "scouting", "question": "对面哪几张牌和装备能看清？"}
                     return result
@@ -290,7 +292,8 @@ class MatchCoach:
                         return {"status": "expired", "message": "这轮信息已经更新，请结合最新装备再算。"}
                     if equipment_answer is None:
                         return result
-                    if remember_topic and (facts.get("health") != 0 or "health" in conflicts):
+                    if (remember_topic and turn_number == session.live.latest_analysis and prior_decision is session.last_decision
+                            and persona is PERSONAS[session.persona_id] and (facts.get("health") != 0 or "health" in conflicts)):
                         match.name_key = name_key_for(self.references.catalogue.cached_season())
                         match.remember_equipment(equipment_request, result["official_equipment"], now)
                         decision = analysis_decision("equipment", result["official_equipment"], result["rules"])
@@ -369,7 +372,9 @@ class MatchCoach:
                     result.pop("automatic_equipment", None)
                 confirmed = {key: value for key, value in facts.items() if key not in conflicts}
                 match.review.advice(confirmed, result["rules"], persona_name=persona.label)
-                if (source == "player" or observation.requested) and not conflicts:
+                if ((source == "player" or observation.requested) and not conflicts
+                        and turn_number == session.live.latest_analysis and prior_decision is session.last_decision
+                        and persona is PERSONAS[session.persona_id]):
                     lineups = result.get("official_lineups", {})
                     if wants_augments and result["rules"].get("option"):
                         decision = analysis_decision("augments", result.get("official_augments", {}), result["rules"])
@@ -382,7 +387,7 @@ class MatchCoach:
                             session.remember_decision(decision.spoken(result["chat_names"]), time.monotonic())
         return result
 
-    async def _scout(self, result: dict, observation: ScreenObservation, deadline: float) -> dict:
+    async def _scout(self, result: dict, observation: ScreenObservation, deadline: float, turn_number: int) -> dict:
         """Analyze confirmed enemies outside the session lock and publish only for this exact view."""
         session = self.session
         screen = result["screen"]
@@ -394,6 +399,7 @@ class MatchCoach:
             if session.current_scout(time.monotonic()) is not observation or screen != observation.screen:
                 return expired
             cached = observation.matchup if observation.matchup_basis == basis else None
+            prior_decision = session.last_decision
         if cached and self.references.current_tables(cached):
             report = cached
         else:
@@ -417,7 +423,8 @@ class MatchCoach:
                 advice = report.get("next") or report.get("threat_summary") or "先看对面已经确认的带装弈子。"
                 result["rules"] = spoken_advice({"priority": "scouting", "next": advice}, result["chat_names"])
                 decision = analysis_decision("matchup", report)
-                if decision and observation.requested:
+                if (decision and observation.requested and turn_number == session.live.latest_analysis
+                        and prior_decision is session.last_decision):
                     session.remember_decision(
                         decision.spoken(result["chat_names"]), now, scout_token=observation.token,
                         current=lambda: observation.matchup is report and self.references.current_tables(report),
