@@ -38,6 +38,7 @@ def game(monkeypatch):
     register_tools(host, session, refs, coach.MatchCoach(session, refs, host.logger))
     tools = {call.kwargs["name"]: call.kwargs["handler"] for call in host.register_llm_tool.call_args_list}
     monkeypatch.setattr(session, "_capture_problem", lambda: "")
+    monkeypatch.setattr(session._installation, "status", AsyncMock(return_value={"status": "checking"}))
     monkeypatch.setattr(session.voice, "refresh", AsyncMock())
     monkeypatch.setattr(observation, "check_launch_invitation", AsyncMock())
     monkeypatch.setattr(observation, "is_current_board_window", lambda *args: True)
@@ -402,6 +403,157 @@ def test_large_shop_changes_trigger_early_checks_and_small_animations_do_not():
     assert not shared_screen.matches_board(board[:-48] + bytes([95] * 48), board)
 
 
+@pytest.mark.parametrize("blocked_at", ["frame", "ocr"])
+def test_superseded_voice_read_cannot_ask_for_another_look(game, monkeypatch, blocked_at):
+    session = game.session
+    session.match_board_pid = BOARD.process_id
+    started, release = asyncio.Event(), asyncio.Event()
+    finish_ocr = threading.Event()
+
+    async def delayed_frame(**kwargs):
+        started.set()
+        await release.wait()
+        return [game.record]
+
+    async def check():
+        loop = asyncio.get_running_loop()
+
+        def delayed_ocr(*args):
+            loop.call_soon_threadsafe(started.set)
+            finish_ocr.wait(3)
+            return {"gold": 71}
+
+        if blocked_at == "frame":
+            game.host.bus.frames.get.side_effect = delayed_frame
+        else:
+            reader = session.local_board = local_board.LocalBoardReader(session, ReferenceQueries(session).catalogue)
+            reader.ocr.read = delayed_ocr
+            monkeypatch.setattr(local_board, "foreground_board", lambda *args: BOARD)
+        ask = game.tools["jcc_coach"]
+        first = asyncio.create_task(ask(source="shared", focus="position", screen_context=OWN, snapshot={"gold": 71}))
+        try:
+            await asyncio.wait_for(started.wait(), 1)
+            if blocked_at == "frame":
+                newer = SimpleNamespace(**vars(game.record))
+                newer.frame_id, newer.captured_at = "frame-2", time.time()
+                game.host.bus.frames.get.side_effect = None
+                game.host.bus.frames.get.return_value = [newer]
+                latest = await ask(source="shared", focus="position", screen_context=OWN, snapshot={"gold": 24})
+            else:
+                latest = await ask(source="player", focus="position", snapshot={"gold": 24})
+            assert latest["facts"]["gold"] == 24
+        finally:
+            release.set()
+            finish_ocr.set()
+        old = await first
+        if session.local_board:
+            await session.local_board.task
+            assert session.local_board.reading is None
+            await session.local_board.close()
+        else:
+            assert session.screen_observation.shared_id == "frame-2"
+        assert old["status"] == "cancelled"
+        assert "jcc_companion" not in old["answer_guide"] and "facts" not in old
+        assert session.pending_look is None and session.match.view(time.monotonic())[0]["gold"] == 24
+        assert session.live.view(time.monotonic())["in_progress"] == 0
+        game.host.ctx.images.upload.assert_not_awaited()
+        game.host.push_message.assert_not_called()
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("followup", ["fresh_frame", "player_update", "explicit_look"])
+def test_new_question_resolves_only_implicit_board_retries(game, followup):
+    session = game.session
+    session.match_board_pid = BOARD.process_id
+    ask = game.tools["jcc_coach"]
+
+    async def check():
+        if followup == "explicit_look":
+            await session.companion(action="look", from_panel=True, details="看一下前排")
+        else:
+            game.host.bus.frames.get.return_value = []
+            first = await ask(source="shared", focus="lineup", screen_context=OWN)
+            assert first["status"] == "waiting_for_window"
+        pending = session.pending_look
+        await game.tools["jcc_companion"](action="status")
+        assert session.pending_look is pending
+        if followup == "fresh_frame":
+            game.record.captured_at = time.time()
+            game.host.bus.frames.get.return_value = [game.record]
+            latest = await ask(source="shared", focus="position", screen_context=OWN, snapshot={"gold": 24})
+        else:
+            latest = await ask(source="player", focus="position", snapshot={"gold": 24})
+        assert latest["status"] == "ok" and latest["facts"]["gold"] == 24
+        if followup == "explicit_look":
+            assert session.pending_look is pending and pending.question == "看一下前排"
+            return
+        assert session.pending_look is None
+        await game.observer.observe_board()
+        game.fallback.assert_not_called()
+        game.host.ctx.images.upload.assert_not_awaited()
+        game.host.push_message.assert_not_called()
+
+    asyncio.run(check())
+
+
+def test_fresh_shared_answer_wins_while_fallback_upload_is_in_flight(game):
+    session = game.session
+    session.match_board_pid = BOARD.process_id
+    ask = game.tools["jcc_coach"]
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def upload(*args, **kwargs):
+        started.set()
+        await release.wait()
+        return {"type": "image", "url": "/temporary"}
+
+    async def check():
+        game.host.bus.frames.get.return_value = []
+        await ask(source="shared", focus="lineup", screen_context=OWN)
+        game.host.ctx.images.upload.side_effect = upload
+        fallback = asyncio.create_task(game.observer.observe_board())
+        try:
+            await asyncio.wait_for(started.wait(), 1)
+            game.record.captured_at = time.time()
+            game.host.bus.frames.get.return_value = [game.record]
+            latest = await ask(source="shared", focus="position", screen_context=OWN, snapshot={"gold": 24})
+        finally:
+            release.set()
+            await fallback
+        assert latest["status"] == "ok" and latest["facts"]["gold"] == 24
+        assert session.screen_observation.shared_id == game.record.frame_id
+        assert session.pending_look is None and not session.capturing
+        game.host.push_message.assert_not_called()
+
+    asyncio.run(check())
+
+
+def test_completed_fallback_does_not_prompt_another_capture_during_shared_recheck(game):
+    session = game.session
+    session.match_board_pid = BOARD.process_id
+    ask = game.tools["jcc_coach"]
+
+    async def deliver_fallback(**kwargs):
+        await game.observer.observe_board()
+        return [game.record]
+
+    async def check():
+        game.host.bus.frames.get.return_value = []
+        await ask(source="shared", focus="lineup", screen_context=OWN)
+        game.host.bus.frames.get.side_effect = deliver_fallback
+        latest = await ask(source="shared", focus="position", screen_context=OWN, snapshot={"gold": 24})
+        assert latest["status"] == "waiting_for_window"
+        assert "jcc_companion" not in latest["answer_guide"]
+        assert session.pending_look is None and session.waiting_for_analysis(time.monotonic())
+        assert not session.match.view(time.monotonic())[0]
+        game.host.ctx.images.upload.assert_awaited_once()
+        game.host.push_message.assert_called_once()
+        assert "position" in game.host.push_message.call_args.kwargs["parts"][0]["text"]
+
+    asyncio.run(check())
+
+
 @pytest.mark.parametrize("stop", ["quiet", "new_match", "expiry", "deliver"])
 def test_stale_voice_frame_queues_one_bounded_board_retry(game, stop):
     game.session.match_board_pid = BOARD.process_id
@@ -413,8 +565,10 @@ def test_stale_voice_frame_queues_one_bounded_board_retry(game, stop):
         assert (await ask(**args))["status"] == "waiting_for_window"
         request = game.session.pending_look
         assert request.shared_retry
-        assert (await ask(**args))["status"] == "waiting_for_window"
+        deadline = request.expires_at
+        assert (await ask(**{**args, "focus": "position"}))["status"] == "waiting_for_window"
         assert request is game.session.pending_look
+        assert request.expires_at == deadline and "position" in request.question
         assert not game.session.match.view(time.monotonic())[0]
         if stop == "expiry":
             game.session.expire_watch(game.session.watch_until)

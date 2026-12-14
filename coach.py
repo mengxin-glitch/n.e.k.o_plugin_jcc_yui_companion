@@ -22,7 +22,7 @@ from .event_cues import atmosphere_hint, match_event_cues
 from .knowledge import clean, reference_records
 from .lineups import coach_lineups
 from .local_board import MATCH_TTL, supplement
-from .look_feedback import LOOK_WINDOW_SECONDS
+from .look_feedback import LOOK_WINDOW_SECONDS, LookStatus
 from .match_input import FOCUSES, clean_round, clean_snapshot, round_key
 from .match_state import MatchContext
 from .personas import PERSONAS
@@ -74,44 +74,53 @@ class MatchCoach:
         self.references = references
         self.logger = logger
 
-    async def _shared_question(self, focus: str, view: str) -> str:
+    async def _shared_question(self, focus: str, view: str, question: int) -> str:
         """Bind a voice question to a verified board without another image or character turn."""
         session = self.session
         with session.lock:
             session.expire_watch(time.monotonic())
+            pending = session.pending_look
             if (session.mode != "watching" or session.match_needs_confirmation or session.waiting_for_board
-                    or session.path_error or session.pending_look or not session.vision_acknowledged):
+                    or session.path_error or not session.vision_acknowledged
+                    or (pending and not pending.shared_retry)):
                 return ""
+            details = f"请结合玩家刚才的问题重新核实当前棋盘，分析方向为 {focus}。"
+            if pending:
+                pending.question = details
             context = session.decision_context()
-            revision, question = session.watch_revision, session.live.latest_analysis
+            revision = session.watch_revision
             role, path, pid, since = session.role, session.game_executable, session.match_board_pid, session.vision_since
+
+        def authorized_locked():
+            return (session.mode == "watching" and time.monotonic() < session.watch_until
+                    and revision == session.watch_revision and context == session.decision_context()
+                    and question == session.live.latest_analysis and session.pending_look is pending
+                    and not session.waiting_for_board and session.match_board_pid == pid
+                    and not session.match_needs_confirmation)
 
         def authorized():
             with session.lock:
-                return (session.mode == "watching" and time.monotonic() < session.watch_until
-                        and revision == session.watch_revision and context == session.decision_context()
-                        and question == session.live.latest_analysis and not session.pending_look
-                        and not session.waiting_for_board and session.match_board_pid == pid
-                        and not session.match_needs_confirmation)
+                return authorized_locked()
 
         shared = await read_shared_board(session.host, role, path, pid, since=since, authorized=authorized)
-        if not authorized():
-            return ""
         with session.lock:
             now = time.monotonic()
             session.expire_watch(now)
-            if session.mode != "watching" or revision != session.watch_revision:
+            if not authorized_locked():
                 return ""
             if shared is None:
-                if pid is not None and not session.match_outcome:
+                if not pending and pid is not None and not session.match_outcome and session.look_result != LookStatus.SENT:
                     session.clear_observation()
                     session.pending_look = LookRequest(
-                        f"请结合玩家刚才的问题重新核实当前棋盘，分析方向为 {focus}。",
-                        min(now + LOOK_WINDOW_SECONDS, session.watch_until), shared_retry=True,
+                        details, min(now + LOOK_WINDOW_SECONDS, session.watch_until), shared_retry=True,
                     )
                 return ""
             if pid not in (None, shared.window.process_id):
                 return ""
+            # A fresh shared frame replaces the queued fallback, including during the OCR wait.
+            if pending:
+                session.pending_look = None
+                pending = None
             current = session.screen_observation
             if current and current.shared_id == shared.frame_id:
                 return current.token
@@ -145,12 +154,18 @@ class MatchCoach:
 
         screen = clean_screen_context(screen_context) if source in ("screen", "shared") else None
         if source == "shared":
-            observation_id = await self._shared_question(focus, screen["view"])
+            question = session.live.latest_analysis
+            observation_id = await self._shared_question(focus, screen["view"], question)
+            if question != session.live.latest_analysis:
+                return {
+                    "status": "cancelled",
+                    "answer_guide": "玩家已经追问，只回答最新的问题。跳过这次旧请求，无需重复看图。",
+                }
             if not observation_id:
-                if session.pending_look:
+                if session.pending_look or session.look_result == LookStatus.SENT:
                     return {
                         "status": "waiting_for_window",
-                        "message": "正在等前台棋盘，拿到最新画面后接着回答。",
+                        "message": "正在核对棋盘，拿到最新读数后接着回答。",
                         "answer_guide": "已安排一次看图，等待新画面，别重复请求或复述旧局面。",
                     }
                 return {
@@ -285,6 +300,8 @@ class MatchCoach:
                 session.match_revision += 1
             if not example and snapshot:
                 session.retire_tips()
+                if source == "player" and session.pending_look and session.pending_look.shared_retry:
+                    session.pending_look = None
                 if session.local_board and (source == "player" or (last_round and reported_round and reported_round != last_round)):
                     session.local_board.clear()
             if resolving_round:
