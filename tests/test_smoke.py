@@ -242,7 +242,7 @@ def test_plugin_startup_registers_the_dedicated_static_panel(monkeypatch) -> Non
 
     class FakePlugin:
         logger = None
-        session = SimpleNamespace(load_settings=AsyncMock(), role="Yui")
+        session = SimpleNamespace(load_settings=AsyncMock(), role="Yui", game_chat=SimpleNamespace(refresh=AsyncMock(return_value=None)))
         references = SimpleNamespace(warm=AsyncMock())
         match_coach = object()
         game_input = SimpleNamespace(start=Mock())
@@ -253,14 +253,17 @@ def test_plugin_startup_registers_the_dedicated_static_panel(monkeypatch) -> Non
 
     monkeypatch.setattr(companion_module, "register_tools", lambda *_: None)
 
-    async def check():
-        result = await companion_module.YuiJccCompanion.startup(fake_plugin)
-        assert result.unwrap() == {"role": "Yui"}
+    async def worker():
+        await companion_module.YuiJccCompanion.detect_game_chat(fake_plugin)
         await fake_plugin._warmup
+        await companion_module.YuiJccCompanion.detect_game_chat(fake_plugin)
         fake_plugin.references.warm.assert_awaited_once()
 
     fake_plugin = FakePlugin()
-    asyncio.run(check())
+    result = asyncio.run(companion_module.YuiJccCompanion.startup(fake_plugin))
+    assert result.unwrap() == {"role": "Yui"}
+    fake_plugin.references.warm.assert_not_called()
+    asyncio.run(worker())
 
     assert calls == [{"cache_control": "no-cache"}]
     assert fake_plugin.dedicated_panel_available is True

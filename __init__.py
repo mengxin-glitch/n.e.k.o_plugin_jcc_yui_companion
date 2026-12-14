@@ -59,7 +59,6 @@ class YuiJccCompanion(NekoPluginBase):
         await self.session.load_settings()
         register_tools(self, self.session, self.references, self.match_coach)
         self.game_input.start()
-        self._warmup = asyncio.create_task(self.references.warm())
         return Ok({"role": self.session.role})
 
     @lifecycle(id="shutdown")
@@ -91,12 +90,12 @@ class YuiJccCompanion(NekoPluginBase):
     @timer_interval(id="detect_game_chat", seconds=2)
     async def detect_game_chat(self, **_):
         transition = await self.session.game_chat.refresh(self.session.role)
+        # N.E.K.O. closes the startup loop. Start downloads on the worker loop instead.
+        warmup = getattr(self, "_warmup", None)
+        if warmup is None:
+            self._warmup = asyncio.create_task(self.references.warm())
         if transition is None:
             return
-        warmup = getattr(self, "_warmup", None)
-        if transition.entered(JCC_GAME) and (warmup is None or warmup.done()):
-            # Keep a reference so the warm-up is not collected before it finishes.
-            self._warmup = asyncio.ensure_future(self.references.warm())
         if transition.left(JCC_GAME) and (notice := self.session.pause_for_game_exit()):
             try:
                 self.push_message(
