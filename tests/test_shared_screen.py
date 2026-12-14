@@ -104,6 +104,58 @@ def test_player_question_reads_its_shared_frame_while_speech_is_busy(game, monke
     asyncio.run(check())
 
 
+@pytest.mark.parametrize("view", ["own_board", "opponent_board", "unknown"])
+def test_direct_voice_question_uses_local_ocr_only_for_a_confirmed_own_frame(game, monkeypatch, view):
+    reader = game.session.local_board = local_board.LocalBoardReader(game.session, ReferenceQueries(game.session).catalogue)
+    reader.ocr.read = Mock(return_value={"gold": 15, "health": 63})
+    monkeypatch.setattr(local_board, "foreground_board", lambda *args: BOARD)
+    args = {"source": "shared", "focus": "position", "screen_context": {"view": view, "evidence": "归属标志"},
+            "snapshot": {"gold": 37}}
+
+    async def check():
+        answer = await game.tools["jcc_coach"](**args)
+        if view == "own_board":
+            assert answer["facts"]["health"] == 63 and answer["facts"]["gold"] == 37
+            await game.tools["jcc_coach"](**args)
+            reader.ocr.read.assert_called_once()
+            assert reader.ocr.read.call_args.args[0] == base64.b64decode(game.record.image_base64)
+        else:
+            reader.ocr.read.assert_not_called()
+            assert "health" not in game.session.match.view(time.monotonic())[0]
+        game.fallback.assert_not_called()
+        game.host.ctx.images.upload.assert_not_awaited()
+        await reader.close()
+
+    asyncio.run(check())
+
+
+def test_shared_question_does_not_wait_for_slow_ocr_or_write_its_late_result(game, monkeypatch):
+    reader = game.session.local_board = local_board.LocalBoardReader(game.session, ReferenceQueries(game.session).catalogue)
+    release = threading.Event()
+
+    def slow(*args):
+        release.wait(3)
+        return {"health": 61}
+
+    reader.ocr.read = Mock(side_effect=slow)
+    monkeypatch.setattr(local_board, "foreground_board", lambda *args: BOARD)
+
+    async def check():
+        try:
+            answer = await asyncio.wait_for(game.tools["jcc_coach"](
+                source="shared", focus="position", screen_context=OWN, snapshot={"gold": 37},
+            ), timeout=1)
+            assert answer["facts"]["gold"] == 37 and "health" not in answer["facts"]
+            assert reader.task and not reader.task.done()
+        finally:
+            release.set()
+        await reader.task
+        assert "health" not in game.session.match.view(time.monotonic())[0]
+        await reader.close()
+
+    asyncio.run(check())
+
+
 @pytest.mark.parametrize("requested", [True, False])
 def test_host_frame_gets_one_number_and_no_second_upload(game, requested):
     async def check():

@@ -10,7 +10,6 @@ if (!hostRoot) throw new Error("Usage: node tests/render-panel.mjs <N.E.K.O sour
 const host = createRequire(resolve(hostRoot, "frontend/plugin-manager/package.json"));
 const { chromium } = host("playwright");
 const pluginPath = "/plugin/jcc_yui_companion/";
-const pageUrl = `http://127.0.0.1:48916${pluginPath}ui/`;
 const analysis = {
   scout: { status: "ok", opponent_units: ["对手甲"], threat_summary: "侦察确认甲", next: "留意反甲。" },
   matchup: { status: "ok", opponent_units: ["对手乙"], threat_summary: "手动确认乙", next: "留意魔抗。" },
@@ -57,6 +56,8 @@ function context(id, locale, messages) {
 
 for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
   test(`dedicated panel renders the six analysis topics and chat activity at ${width}px`, async () => {
+    const port = locale === "zh-CN" ? 48916 : 48919;
+    const pageUrl = `http://127.0.0.1:${port}${pluginPath}ui/`;
     const messages = JSON.parse(await readFile(new URL(`../i18n/${locale}.json`, import.meta.url), "utf8"));
     const browser = await chromium.launch({
       headless: true,
@@ -130,6 +131,7 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
       });
       await page.goto(`${pageUrl}?locale=${locale}`);
       await page.locator(".jcc-local-reading").getByText(messages["tactics.localReading"].replace("{age}", "4")).waitFor();
+      assert.equal(await page.title(), `${messages["desktop.windowTitle"]} [${port}]`);
       assert.match(await page.locator(".jcc-local-reading").innerText(), /金克丝 · 扎克 · 金克丝/);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
       await page.locator(".jcc-urgent").getByText(messages["panel.invite"], { exact: true }).waitFor();

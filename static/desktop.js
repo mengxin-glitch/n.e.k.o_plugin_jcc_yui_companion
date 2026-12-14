@@ -4,10 +4,15 @@ const kit = window.NekoUiKit;
 const root = document.getElementById("root");
 const page = new URL(window.location.href);
 
+function windowTitle(label) {
+  return `${label} [${page.port || "80"}]`;
+}
+
 function showLoading(locale) {
   document.documentElement.lang = supportedLocale(locale);
-  document.title = startupText(locale, "desktop.windowTitle");
-  document.getElementById("jcc-startup-title").textContent = document.title;
+  const label = startupText(locale, "desktop.windowTitle");
+  document.title = windowTitle(label);
+  document.getElementById("jcc-startup-title").textContent = label;
   document.getElementById("jcc-startup-message").textContent = startupText(locale, "desktop.loading");
 }
 
@@ -54,7 +59,7 @@ async function start() {
     if (!kit?.api || !window.JccPanels?.Desktop) throw new Error(client.translate("desktop.incompatible"));
     Object.assign(kit.api, { call: client.call, refresh: client.refresh, display });
     await client.refresh();
-    document.title = client.translate("desktop.windowTitle");
+    document.title = windowTitle(client.translate("desktop.windowTitle"));
     document.body.classList.remove("jcc-loading");
     root.replaceChildren();
     kit.render(kit.h(window.JccPanels.Desktop, { client }), root);
@@ -63,6 +68,7 @@ async function start() {
     const box = document.createElement("div");
     box.className = "jcc-startup";
     const heading = document.createElement("h1");
+    document.title = client.translate("desktop.windowTitle");
     heading.textContent = document.title;
     const message = document.createElement("p");
     message.textContent = client.snapshot().error || problem.message;

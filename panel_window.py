@@ -17,7 +17,7 @@ PANEL_PERMISSION = "system.process:spawn"
 MANUAL_OPEN = "可以从猫娘计划的「金铲铲陪伴」页打开专属面板。"
 
 
-def panel_url() -> str:
+def panel_port() -> int:
     try:
         from config.network import resolve_user_plugin_base
     except ImportError:
@@ -31,7 +31,7 @@ def panel_url() -> str:
         port = origin.port
     if type(port) is not int or not 1 <= port <= 65535:
         raise ValueError("Invalid plugin server port")
-    return f"http://127.0.0.1:{port}/plugin/jcc_yui_companion/ui/"
+    return port
 
 
 def edge_executable() -> str:
@@ -62,9 +62,11 @@ def raise_panel(handle: int) -> None:
         raise ctypes.WinError(ctypes.get_last_error())
 
 
-def find_panel(api, edge: str):
+def find_panel(api, edge: str, port: int):
+    # Different N.E.K.O. instances can have the same character and locale.
+    titles = {f"{title} [{port}]" for title in PANEL_TITLES}
     for window in api.visible_windows():
-        if (api.title(window) in PANEL_TITLES and normalize_executable(api.executable(window)) == edge
+        if (api.title(window) in titles and normalize_executable(api.executable(window)) == edge
                 and api.window(window.handle) == window):
             return window
     return None
@@ -75,9 +77,10 @@ def open_panel(host) -> str:
     if sys.platform != "win32" or host.dedicated_panel_available is not True:
         return MANUAL_OPEN
     try:
+        port = panel_port()
         edge = edge_executable()
         api = windows_api()
-        existing = find_panel(api, edge)
+        existing = find_panel(api, edge, port)
         if existing:
             raise_panel(existing.handle)
             host.logger.info("金铲铲战术面板已复用")
@@ -87,11 +90,12 @@ def open_panel(host) -> str:
         permissions = getattr(host.ctx, "permissions", None)
         if permissions is not None and permissions.get(PANEL_PERMISSION).status != "granted":
             return "自动打开面板需要在插件权限里允许启动外部程序。" + MANUAL_OPEN
-        os.startfile(edge, arguments=f"--app={panel_url()}", show_cmd=4)
+        url = f"http://127.0.0.1:{port}/plugin/jcc_yui_companion/ui/"
+        os.startfile(edge, arguments=f"--app={url}", show_cmd=4)
         # Shell acceptance alone cannot confirm that Edge created the window.
         for delay in (0.15, 0.25, 0.45, 0.75):
             time.sleep(delay)
-            if find_panel(api, edge):
+            if find_panel(api, edge, port):
                 host.logger.info("已检测到金铲铲战术面板窗口")
                 return ""
         host.logger.warning("暂未检测到金铲铲战术面板窗口")

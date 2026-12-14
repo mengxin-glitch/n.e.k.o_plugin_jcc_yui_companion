@@ -29,7 +29,7 @@ def desktop(monkeypatch):
 def test_invitation_opens_only_current_local_plugin_page(desktop, monkeypatch):
     host, api = desktop
     api.visible_windows.return_value = [Window(5, 1)]
-    api.title.return_value = "金铲铲 · Yui 陪伴"
+    api.title.return_value = "金铲铲 · Yui 陪伴 [49321]"
     api.executable.side_effect = [r"C:\other\msedge.exe", EDGE]
     api.window.return_value = Window(5, 1)
     network = SimpleNamespace(resolve_user_plugin_base=lambda: "http://127.0.0.1:49321")
@@ -53,10 +53,35 @@ def test_existing_verified_window_is_raised_once(desktop, title):
     host, api = desktop
     api.visible_windows.return_value = [Window(5, 1)]
     api.window.return_value = Window(5, 1)
-    api.title.return_value = title
+    api.title.return_value = f"{title} [48916]"
     api.executable.return_value = EDGE.upper()
     assert panel_window.open_panel(host) == ""
     panel_window.raise_panel.assert_called_once_with(5)
+    panel_window.os.startfile.assert_not_called()
+
+
+@pytest.mark.parametrize("other_title", ["金铲铲 · Yui 陪伴", "金铲铲 · Yui 陪伴 [48919]"])
+def test_other_or_unidentified_host_window_cannot_satisfy_launch(desktop, other_title):
+    host, api = desktop
+    api.visible_windows.return_value = [Window(5, 1)]
+    api.title.return_value = other_title
+    api.window.return_value = Window(5, 1)
+    api.executable.return_value = EDGE
+    assert panel_window.MANUAL_OPEN in panel_window.open_panel(host)
+    panel_window.raise_panel.assert_not_called()
+    panel_window.os.startfile.assert_called_once_with(
+        EDGE, arguments="--app=http://127.0.0.1:48916/plugin/jcc_yui_companion/ui/", show_cmd=4,
+    )
+
+
+def test_reuse_finds_the_correct_host_even_if_the_other_panel_is_first(desktop):
+    host, api = desktop
+    api.visible_windows.return_value = [Window(5, 1), Window(6, 2)]
+    api.title.side_effect = lambda win: f"金铲铲 · Yui 陪伴 [{48919 if win.handle == 5 else 48916}]"
+    api.window.side_effect = lambda handle: Window(handle, handle - 4)
+    api.executable.return_value = EDGE
+    assert panel_window.open_panel(host) == ""
+    panel_window.raise_panel.assert_called_once_with(6)
     panel_window.os.startfile.assert_not_called()
 
 

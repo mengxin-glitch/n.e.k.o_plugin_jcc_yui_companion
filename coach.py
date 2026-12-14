@@ -13,6 +13,7 @@ from .advisor import advice_facts, topic_facts
 from .augment_pool import conflicting_tier, previous_offer_round, reports_from_observations
 from .augment_pool import report as augment_pool_report
 from .augments import clean_options, clean_rarity, resolve_option, selection_rules
+from .capture import Frame
 from .catalogue_entries import name_key_for
 from .chase import chase_count_advice
 from .companion import LookRequest, ScreenObservation
@@ -20,7 +21,7 @@ from .equipment import clean_request as clean_equipment_request
 from .event_cues import atmosphere_hint, match_event_cues
 from .knowledge import clean, reference_records
 from .lineups import coach_lineups
-from .local_board import supplement
+from .local_board import MATCH_TTL, supplement
 from .look_feedback import LOOK_WINDOW_SECONDS
 from .match_input import FOCUSES, clean_round, clean_snapshot, round_key
 from .match_state import MatchContext
@@ -73,7 +74,7 @@ class MatchCoach:
         self.references = references
         self.logger = logger
 
-    async def _shared_question(self, focus: str) -> str:
+    async def _shared_question(self, focus: str, view: str) -> str:
         """Bind a voice question to a verified board without another image or character turn."""
         session = self.session
         with session.lock:
@@ -122,7 +123,18 @@ class MatchCoach:
             session.last_frame = shared.fingerprint
             session.next_watch = now + session.watch_interval
             session.next_shared_check = now + MIN_COMMENT_INTERVAL
-            return observation.token
+            reader = session.local_board
+            task = None
+            if (reader and shared.jpeg and view in ("own_board", "own_combat")
+                    and now - shared.observed_at <= MATCH_TTL and not reader.matching(shared.fingerprint, now)):
+                task = reader.schedule(Frame(shared.jpeg, shared.fingerprint, shared.window),
+                                       captured_at=shared.observed_at, requested=True)
+        if task is not None:
+            # Let a warm OCR result supplement this turn. Slow work stays local to the panel.
+            await asyncio.wait({task}, timeout=0.12)
+            if not authorized():
+                return ""
+        return observation.token
 
     async def coach(self, *, focus: str = "auto", snapshot: dict | None = None, source: str = "player",
                     observation_id: str = "", equipment: dict | None = None, screen_context: dict | None = None, **_):
@@ -131,8 +143,9 @@ class MatchCoach:
         if focus not in FOCUSES or source not in ("player", "screen", "shared", "example"):
             return {"status": "invalid_input", "message": "请选择一个对局问题，并说明信息来自玩家还是截图。"}
 
+        screen = clean_screen_context(screen_context) if source in ("screen", "shared") else None
         if source == "shared":
-            observation_id = await self._shared_question(focus)
+            observation_id = await self._shared_question(focus, screen["view"])
             if not observation_id:
                 if session.pending_look:
                     return {
@@ -154,7 +167,6 @@ class MatchCoach:
                 "rules": {"priority": "clarify", "question": "回合没听清，能再说一次吗？比如四杠二。"},
             }
         snapshot = clean_snapshot(snapshot)
-        screen = clean_screen_context(screen_context) if source == "screen" else None
         now = time.monotonic()
         example = source == "example"
         name_key = name_key_for(self.references.catalogue.cached_season())

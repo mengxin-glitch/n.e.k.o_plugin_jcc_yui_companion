@@ -140,3 +140,83 @@ def test_unavailable_watcher_is_optional_and_uses_backoff(monkeypatch):
         assert status.view({}, clock.now)["connection"] == "connected"
 
     asyncio.run(check())
+
+
+@pytest.mark.parametrize("reason", ["interrupted", "discarded", "failed"])
+@pytest.mark.parametrize("playing", [False, True])
+def test_interrupted_reply_releases_the_floor_and_ignores_late_audio(monkeypatch, reason, playing):
+    status, _, clock, callbacks = setup(monkeypatch)
+
+    async def check():
+        await status.refresh("YUI")
+        reply = SimpleNamespace(character="YUI", id="first", input_id="question", audio_expected=True)
+        audio = SimpleNamespace(reply_id=reply.id, presentation_id="first-audio", turn_id="turn")
+        callbacks["reply.started"](SimpleNamespace(reply=reply))
+        if playing:
+            callbacks["playback.started"](audio)
+        assert status.busy(clock.now)
+        reply.close_reason = reason
+        callbacks["reply.closed"](SimpleNamespace(reply=reply))
+        callbacks["playback.started"](audio)
+        assert not status.busy(clock.now)
+        assert status.view({}, clock.now)["activity"] == "idle"
+        followup = SimpleNamespace(character="YUI", id="second", input_id="next", audio_expected=True)
+        callbacks["reply.started"](SimpleNamespace(reply=followup))
+        callbacks["playback.stopped"](audio)
+        callbacks["reply.closed"](SimpleNamespace(reply=reply))
+        assert status.view({}, clock.now)["activity"] == "responding"
+        await status.close()
+
+    asyncio.run(check())
+
+
+def test_reopening_panel_after_subscription_expiry_restores_receipts_immediately(monkeypatch):
+    status, watcher, clock, _ = setup(monkeypatch)
+
+    async def check():
+        await status.refresh("YUI")
+        clock.now += 21
+        await status.expire()
+        await status.refresh("YUI")
+        assert status.view({}, clock.now)["receipts"]
+        assert watcher.start.await_count == 2
+        await status.close()
+
+    asyncio.run(check())
+
+
+def test_cancelled_subscription_start_can_be_retried(monkeypatch):
+    status, watcher, clock, _ = setup(monkeypatch)
+    watcher.start.side_effect = [asyncio.CancelledError(), None]
+
+    async def check():
+        with pytest.raises(asyncio.CancelledError):
+            await status.refresh("YUI")
+        assert not status.view({}, clock.now)["receipts"]
+        watcher.stop.assert_awaited_once()
+        await status.refresh("YUI")
+        assert watcher.start.await_count == 2
+        assert status.view({}, clock.now)["receipts"]
+        await status.close()
+
+    asyncio.run(check())
+
+
+def test_late_start_from_interrupted_turn_cannot_cover_a_new_reply(monkeypatch):
+    status, _, clock, callbacks = setup(monkeypatch)
+
+    async def check():
+        await status.refresh("YUI")
+        first = SimpleNamespace(character="YUI", id="old", input_id=None, audio_expected=True)
+        second = SimpleNamespace(character="YUI", id="new", input_id=None, audio_expected=True)
+        callbacks["reply.started"](SimpleNamespace(reply=first))
+        closed = SimpleNamespace(**vars(first), close_reason="interrupted")
+        callbacks["reply.closed"](SimpleNamespace(reply=closed))
+        callbacks["reply.started"](SimpleNamespace(reply=second))
+        callbacks["reply.started"](SimpleNamespace(reply=first))
+        callbacks["playback.started"](SimpleNamespace(reply_id="new", presentation_id="new", turn_id="turn"))
+        callbacks["reply.started"](SimpleNamespace(reply=second))
+        assert status.view({}, clock.now)["activity"] == "playing"
+        await status.close()
+
+    asyncio.run(check())

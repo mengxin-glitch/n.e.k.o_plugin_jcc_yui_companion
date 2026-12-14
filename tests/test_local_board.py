@@ -185,6 +185,61 @@ def test_requested_frame_can_be_read_during_speech_without_another_capture(board
     asyncio.run(check())
 
 
+@pytest.mark.parametrize("change", ["latest", "expired", "quiet", "new_match", "other_window", "player_update"])
+def test_busy_ocr_only_reads_the_latest_authorized_request(board, monkeypatch, change):
+    reader, session = board.reader, board.session
+    clock = SimpleNamespace(now=time.monotonic())
+    monkeypatch.setattr(local_board, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    started, release = threading.Event(), threading.Event()
+    capture = Mock()
+    monkeypatch.setattr(local_board, "capture_game", capture)
+
+    def read(jpeg, *_):
+        if jpeg == FRAME.jpeg:
+            started.set()
+            assert release.wait(3)
+            return {"gold": 50}
+        return {"gold": 37}
+
+    reader.ocr.read = Mock(side_effect=read)
+
+    async def check():
+        reader.schedule(FRAME)
+        assert await asyncio.to_thread(started.wait, 2)
+        try:
+            session.live.last_heard = clock.now
+            reader.schedule(Frame(b"replaced", FRAME.fingerprint, BOARD), requested=True)
+            clock.now += 0.1
+            observed = clock.now
+            reader.schedule(Frame(b"latest", FRAME.fingerprint, BOARD), requested=True, captured_at=observed)
+            reader.schedule(Frame(b"delayed", FRAME.fingerprint, BOARD), requested=True, captured_at=observed - 1)
+            reader.schedule(FRAME)
+            if change == "expired":
+                clock.now += 13
+            elif change in ("quiet", "new_match"):
+                await session.companion(action=change)
+            elif change == "other_window":
+                session.match_board_pid += 1
+            elif change == "player_update":
+                await board.coach.coach(source="player", focus="position", snapshot={"gold": 31})
+        finally:
+            release.set()
+        await reader.task
+        frames = [call.args[0] for call in reader.ocr.read.call_args_list]
+        if change == "latest":
+            assert frames == [FRAME.jpeg, b"latest"]
+            assert reader.view(clock.now)["gold"] == 37
+            assert reader.reading.observed_at == observed
+        else:
+            assert frames == [FRAME.jpeg]
+            assert not reader.matching(FRAME.fingerprint, clock.now)
+        capture.assert_not_called()
+        session.host.ctx.images.upload.assert_not_called()
+        await reader.close()
+
+    asyncio.run(check())
+
+
 def test_finished_ocr_task_cannot_leave_panel_stuck_reading(board):
     reader = board.reader
     reader.ocr.read = Mock(side_effect=local_board.CaptureUnavailable(LookStatus.DARK_FRAME))

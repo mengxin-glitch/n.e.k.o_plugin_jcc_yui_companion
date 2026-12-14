@@ -14,6 +14,7 @@ from .shared_screen import foreground_board
 
 SCAN_INTERVAL = 6.0
 READING_TTL = 12.0
+MATCH_TTL = 3.0
 
 
 @dataclass(frozen=True)
@@ -47,6 +48,7 @@ class LocalBoardReader:
         self.ocr = BoardOCR()
         self.reading: BoardReading | None = None
         self.task = None
+        self._pending_request: tuple[tuple, Frame, float] | None = None
         self.icon_task = None
         self.next_scan = 0.0
         self.icon_version = None
@@ -70,6 +72,7 @@ class LocalBoardReader:
     def clear(self):
         self.revision += 1
         self.reading = None
+        self._pending_request = None
         self.next_scan = 0.0
         self.status = "waiting"
 
@@ -77,7 +80,7 @@ class LocalBoardReader:
         if self.closed or (self.task and not self.task.done()):
             return "busy"
         self.test_status = "checking"
-        self.task = asyncio.create_task(self._test_engine())
+        self.task = asyncio.create_task(self._worker())
         await asyncio.shield(self.task)
         return self.test_status
 
@@ -113,7 +116,7 @@ class LocalBoardReader:
         if not state or state["status"] != "read":
             return {}
         # A 24x14 comparison alone cannot establish that a small number did not change.
-        if now - reading.observed_at > 3:
+        if now - reading.observed_at > MATCH_TTL:
             return {}
         delta = [abs(a - b) for a, b in zip(reading.fingerprint, fingerprint)]
         if max(delta) > 8 or sum(delta) > len(delta) * 2:
@@ -121,20 +124,47 @@ class LocalBoardReader:
         return reading.values
 
     def schedule(self, frame: Frame | None = None, *, captured_at: float | None = None, requested: bool = False):
-        """Called under the session lock. Never queue stale frames behind a slow inference."""
+        """Keep one OCR worker and at most the latest explicitly requested frame."""
         context, now = self._context(), time.monotonic()
         # The player's own question holds the floor. It should suppress automatic
         # captures, not OCR of the verified frame that just answered that question.
         requested = requested and frame is not None
-        if (not self._active(context, now) or (self.task and not self.task.done())
-                or self.session.pending_look or (not requested and self.session.conversation_busy(now))):
+        if (not self._active(context, now) or self.session.pending_look
+                or (not requested and self.session.conversation_busy(now))):
             return
         if captured_at is not None and not 0 <= now - captured_at <= READING_TTL:
             return
         if (not requested and now < self.next_scan) or (frame is None and self.session.match_board_pid is None):
             return
+        if self.task and not self.task.done():
+            if requested:
+                observed_at = now if captured_at is None else captured_at
+                if self._pending_request and self._pending_request[0] == context and observed_at <= self._pending_request[2]:
+                    return
+                self._pending_request = (context, frame, observed_at)
+                self.reading = None
+                return self.task
+            return
         self.next_scan = now + SCAN_INTERVAL
-        self.task = asyncio.create_task(self._run(context, frame, captured_at, requested))
+        self.task = asyncio.create_task(self._worker(context, frame, captured_at, requested))
+        return self.task
+
+    async def _worker(self, context=None, frame=None, captured_at=None, requested=False):
+        if context is None:
+            await self._test_engine()
+        else:
+            await self._run(context, frame, captured_at, requested)
+        while self._pending_request is not None:
+            with self.session.lock:
+                pending, self._pending_request = self._pending_request, None
+                if pending is None or self.session.pending_look:
+                    return
+                context, frame, captured_at = pending
+                now = time.monotonic()
+                if not self._active(context, now) or not 0 <= now - captured_at <= READING_TTL:
+                    return
+                self.next_scan = now + SCAN_INTERVAL
+            await self._run(context, frame, captured_at, requested=True)
 
     async def _refresh_icons(self, version, equipment):
         def active():
@@ -170,7 +200,7 @@ class LocalBoardReader:
                         self.reading = None
                 return
             with session.lock:
-                if not self._active(context, time.monotonic()):
+                if not self._active(context, time.monotonic()) or self._pending_request is not None:
                     return
                 self.status = "reading"
             season = self.catalogue.cached_season()
@@ -186,7 +216,7 @@ class LocalBoardReader:
             if foreground_board(path, pid) != frame.window:
                 values = {}
             with session.lock:
-                if not self._active(context, time.monotonic()):
+                if not self._active(context, time.monotonic()) or self._pending_request is not None:
                     return
                 self.status = "read" if values else "waiting"
                 self.reading = BoardReading(values, observed_at, frame.fingerprint, context, version) if values else None

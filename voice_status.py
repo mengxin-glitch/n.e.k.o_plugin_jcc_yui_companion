@@ -66,7 +66,12 @@ class VoiceStatus:
         self.clear()
 
     def clear(self):
+        self._retired: deque[tuple[str, str | None]] = deque(maxlen=12)
+        self._clear_turn()
+
+    def _clear_turn(self):
         self._reply = ""
+        self._reply_input = None
         self._input = ""
         self._played: deque[tuple[str, str]] = deque(maxlen=12)
         self._presentation = ""
@@ -98,6 +103,7 @@ class VoiceStatus:
                 return
             self._input = submission.id
             self._reply = ""
+            self._reply_input = None
             self._presentation = ""
             self._activity = "heard" if submission.input_source in ("audio", "voice", "speech", "microphone") else "waiting"
             self._until = now + 12
@@ -105,15 +111,26 @@ class VoiceStatus:
             reply = event.reply
             if reply.character != self._role:
                 return
+            identity = (reply.id, reply.input_id)
             if kind == "reply.started":
+                if identity in self._retired or identity == (self._reply, self._reply_input):
+                    return
                 if self._input and reply.input_id and reply.input_id != self._input and now < self._until:
                     return
                 self._reply = reply.id
+                self._reply_input = reply.input_id
                 self._presentation = ""
                 self._activity, self._until = "responding", now + 35
-            elif reply.id == self._reply and self._activity == "responding":
-                self._activity = "awaiting_audio" if reply.audio_expected is True else "idle"
-                self._until = now + 12
+            elif kind == "reply.closed":
+                self._retired.append(identity)
+                if reply.id != self._reply or (self._reply_input and reply.input_id and reply.input_id != self._reply_input):
+                    return
+                if getattr(reply, "close_reason", None) in ("interrupted", "discarded", "failed"):
+                    # The host may never send playback.stopped for a cancelled reply.
+                    self._clear_turn()
+                elif self._activity == "responding":
+                    self._activity = "awaiting_audio" if reply.audio_expected is True else "idle"
+                    self._until = now + 12
         elif self._reply and event.reply_id == self._reply:
             presentation = event.presentation_id or event.turn_id or ""
             identity = (self._reply, presentation)
@@ -170,7 +187,6 @@ class VoiceStatus:
                 return
             if self._watcher or now < self._retry_watch:
                 return
-            self._retry_watch = now + 60
             try:
                 watcher = self.host.bus.conversations_v2.watch(character=role, view_limit=1)
                 self._watcher = watcher
@@ -181,7 +197,11 @@ class VoiceStatus:
                     watcher.subscribe(on=kind)(callback)
                 async with asyncio.timeout(1.5):
                     await watcher.start()
+            except asyncio.CancelledError:
+                await self._stop()
+                raise
             except Exception as error:
+                self._retry_watch = time.monotonic() + 60
                 self.host.logger.debug(f"宿主语音回执暂不可用（{type(error).__name__}）")
                 await self._stop()
 

@@ -2,13 +2,13 @@
 
 这是一个面向 Windows 上的金铲铲之战 PC 版和猫娘计划 N.E.K.O. v0.9.1 的陪伴插件。看棋盘需要在猫娘计划中配置可用的视觉模型。Yui 的回复和语音沿用你在猫娘计划里的角色与语音设置。
 
-**0.10.6 审阅版 · 2026-12-15**。相比上次送审的 0.9.72，Yui 现在可以在你提问时复用已授权的棋盘画面，接着上一次建议回答「那给谁呢」，并在你接受邀请后打开专属战术面板。游戏中可直接拖动已解锁的角色和聊天框顶栏。
+**0.10.7 本地候选版 · 2026-12-15**。语音直接问己方棋盘时，Yui 会尝试用已授权的共享画面补充血量、金币和回合。打断回答后，面板会清除这次回复的播放状态。多开猫娘计划时，邀请会按当前实例的端口寻找战术窗口。
 
-Windows 桌面冷启动已验证插件自动加载、6 个聊天工具注册和两个面板的状态读取。真实麦克风连续追问、打断后接话、敌我棋盘识别和右侧拖装备仍待实机验收。[本轮验证记录与复测步骤](REVIEW.md#本轮验证记录)
+0.10.6 的 Windows 桌面冷启动已验证插件自动加载、6 个聊天工具注册和两个面板的状态读取。0.10.7 的真实麦克风连续追问、打断后接话、敌我棋盘识别和右侧拖装备仍待实机验收。[本轮验证记录与复测步骤](REVIEW.md#本轮验证记录)
 
 **English.** Yui JCC Companion is a Windows plugin for N.E.K.O. and Golden Spatula PC (金铲铲之战). Use **Chat only** for build, trait and augment questions, or **Watch and chat** to have your companion check the foreground game window. The **Yui Tactics Panel** groups match facts, lineup recommendations, equipment, matchups, videos and the searchable catalogue. Its matchup analysis uses the opponents you report and the same season data used by the chat adviser. Scores are rule-based estimates, not win-rate statistics. Use **Open tactics in browser** from the companion panel to view the same match in a browser. N.E.K.O. processes screenshots with your configured vision model. Third-party cloud providers receive the images when you use their service. Both panels follow the language selected in N.E.K.O.
 
-**0.10.6 review build.** A Windows cold start confirmed plugin autostart, registration of six chat tools and access to both panels. Live microphone follow-ups, interruptions, board ownership and in-game item dragging still need player testing. The Lanlan voice fixes require a separate N.E.K.O. host update.
+**0.10.7 candidate.** Voice questions about your own board can use local OCR on a verified shared frame. Invitations match the panel to the current host port. Live microphone follow-ups, interruptions, board ownership and in-game item dragging still need player testing. The Lanlan voice fixes require a separate N.E.K.O. host update.
 
 In the companion panel, set **Chat mode** to **Auto** to follow the Golden Spatula game process. Switching windows keeps Game chat active. The panel also offers manual Game and Everyday modes, and you can add other games by executable path in plugin settings. Mode changes quietly guide the character's replies. N.E.K.O. manages its own proactive conversations separately.
 
@@ -36,6 +36,7 @@ Lanlan 实时语音回合恢复和离线思考请求的 17 张图片上限需要
 
 ## 近期更新
 
+- 0.10.7 语音直接提问时，本地识别最多等待 120 毫秒。后台忙时只保留最近一次有效请求的画面。切换对局、暂停观察或玩家更正信息后，清除等待中的画面。重新打开面板会及时恢复已授权的语音回执。旧版战术窗口首次升级后需重新打开一次。
 - 0.10.6 在「边看边聊」里主动请 Yui 看棋盘时，本地识别会复用本次已授权的画面。连续说话时自动解说仍会让你先说。共享画面的时效从实际采集时刻算起。
 - 0.10.5 默认可以直接拖动已解锁的 Yui 和聊天框顶栏。从棋盘拖装备时，遮住游戏的桌宠和聊天框临时让开，松开鼠标后恢复。战术面板可切换「直接拖动」与「全程穿透」。
 - **Move Yui and chat.** Drag the unlocked character or the chat title bar directly. Drags that start on the board pass through overlapping windows until release. Choose **Always pass through** if an overlay covers the start of a drag, then **Direct drag** when ready.
