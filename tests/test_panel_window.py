@@ -85,6 +85,21 @@ def test_reuse_finds_the_correct_host_even_if_the_other_panel_is_first(desktop):
     panel_window.os.startfile.assert_not_called()
 
 
+def test_reopen_after_port_change_leaves_the_previous_instance_alone(desktop, monkeypatch):
+    host, api = desktop
+    origin = Mock(side_effect=["http://127.0.0.1:48916", "http://127.0.0.1:48919"])
+    monkeypatch.setitem(sys.modules, "config.network", SimpleNamespace(resolve_user_plugin_base=origin))
+    windows = {5: Window(5, 1), 6: Window(6, 2)}
+    api.visible_windows.return_value = list(windows.values())
+    api.title.side_effect = lambda win: f"金铲铲 · Yui 陪伴 [{48916 if win.handle == 5 else 48919}]"
+    api.window.side_effect = windows.get
+    api.executable.return_value = EDGE
+    assert panel_window.open_panel(host) == ""
+    assert panel_window.open_panel(host) == ""
+    assert [call.args[0] for call in panel_window.raise_panel.call_args_list] == [5, 6]
+    panel_window.os.startfile.assert_not_called()
+
+
 @pytest.mark.parametrize("status", ["denied", "undecided", "unavailable"])
 def test_no_browser_launch_without_grant(desktop, status):
     host, _ = desktop

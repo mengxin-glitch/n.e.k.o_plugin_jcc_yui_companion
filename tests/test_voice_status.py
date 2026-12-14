@@ -185,6 +185,102 @@ def test_reopening_panel_after_subscription_expiry_restores_receipts_immediately
     asyncio.run(check())
 
 
+@pytest.mark.parametrize("transition", ["disconnected", "restarting", "text"])
+def test_same_role_session_change_retires_unfinished_playback(monkeypatch, transition):
+    status, old_watcher, clock, callbacks = setup(monkeypatch)
+    reply = SimpleNamespace(character="YUI", id="reply", input_id="one", audio_expected=True)
+    audio = SimpleNamespace(reply_id=reply.id, presentation_id="audio", turn_id="turn")
+
+    async def check():
+        await status.refresh("YUI")
+        old_callbacks = callbacks.copy()
+        old_callbacks["reply.started"](SimpleNamespace(reply=reply))
+        old_callbacks["playback.started"](audio)
+        assert status.busy(clock.now)
+
+        # Each SDK watch() returns a new subscription even when the role is the same.
+        new_watcher = Mock(start=AsyncMock(), stop=AsyncMock())
+        new_watcher.subscribe.side_effect = old_watcher.subscribe.side_effect
+        status.host.bus.conversations_v2.watch.return_value = new_watcher
+        voice_status.read_connection.return_value = {
+            "is_current": True, "is_active": transition == "text",
+            "is_voice_mode": transition == "restarting", "is_voice_starting": transition == "restarting",
+        }
+        clock.now += 2
+        await status.refresh("YUI")
+        assert not status.busy(clock.now)
+        assert status.view({}, clock.now)["activity"] == "idle"
+        old_watcher.stop.assert_awaited_once()
+        await status.refresh("YUI")
+        if transition == "disconnected":
+            assert not status.view({}, clock.now)["receipts"]
+            new_watcher.start.assert_not_awaited()
+        if transition != "text":
+            voice_status.read_connection.return_value = {
+                "is_current": True, "is_active": True, "is_voice_mode": True,
+            }
+            clock.now += 2
+            await status.refresh("YUI")
+        new_watcher.start.assert_awaited_once()
+        assert status.view({}, clock.now)["receipts"]
+
+        # A reconnect can reuse reply and playback IDs. Only the new watcher may close them.
+        callbacks["reply.started"](SimpleNamespace(reply=reply))
+        callbacks["playback.started"](audio)
+        old_callbacks["playback.stopped"](audio)
+        assert status.view({}, clock.now)["activity"] == "playing"
+        callbacks["playback.stopped"](audio)
+        assert not status.busy(clock.now)
+        await status.close()
+
+    asyncio.run(check())
+
+
+def test_transient_status_failure_preserves_live_receipts(monkeypatch):
+    status, watcher, clock, callbacks = setup(monkeypatch)
+
+    async def check():
+        await status.refresh("YUI")
+        reply = SimpleNamespace(character="YUI", id="current", input_id=None, audio_expected=True)
+        callbacks["reply.started"](SimpleNamespace(reply=reply))
+        for data in ({}, {"is_current": True, "is_active": True, "is_voice_mode": True}):
+            clock.now += 2
+            voice_status.read_connection.return_value = data
+            await status.refresh("YUI")
+            assert status.busy(clock.now)
+            assert status.view({}, clock.now)["activity"] == "responding"
+        watcher.start.assert_awaited_once()
+        watcher.stop.assert_not_awaited()
+        await status.close()
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("failed_start", [False, True])
+def test_connected_session_keeps_early_input_or_retries_failed_subscription(monkeypatch, failed_start):
+    status, watcher, clock, callbacks = setup(monkeypatch)
+    if failed_start:
+        watcher.start.side_effect = [RuntimeError("starting"), None]
+
+    async def check():
+        voice_status.read_connection.return_value = {"is_current": True, "is_voice_starting": True}
+        await status.refresh("YUI")
+        if not failed_start:
+            submission = SimpleNamespace(character="YUI", id="first", input_source="voice")
+            callbacks["input.submitted"](SimpleNamespace(submission=submission))
+        voice_status.read_connection.return_value = {"is_current": True, "is_active": True, "is_voice_mode": True}
+        clock.now += 2
+        await status.refresh("YUI")
+        await status.refresh("YUI")
+        state = status.view({}, clock.now)
+        assert state["receipts"] and state["connection"] == "connected"
+        assert state["activity"] == ("idle" if failed_start else "heard")
+        assert watcher.start.await_count == (2 if failed_start else 1)
+        await status.close()
+
+    asyncio.run(check())
+
+
 def test_cancelled_subscription_start_can_be_retried(monkeypatch):
     status, watcher, clock, _ = setup(monkeypatch)
     watcher.start.side_effect = [asyncio.CancelledError(), None]

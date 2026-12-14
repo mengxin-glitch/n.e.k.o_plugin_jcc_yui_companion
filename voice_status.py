@@ -58,6 +58,7 @@ class VoiceStatus:
         self._role = ""
         self._lock = asyncio.Lock()
         self._connection = "unknown"
+        self._receipt_mode = "unknown"
         self._listening = False
         self._next_read = 0.0
         self._retry_watch = 0.0
@@ -163,6 +164,24 @@ class VoiceStatus:
                 if time.monotonic() - self._last_panel > 20 or not self._granted():
                     await self._stop()
 
+    async def _update_connection(self, data: dict):
+        self._connection = connection_state(data)
+        self._listening = self._connection == "connected" and data.get("is_listening") is True
+        # A failed status poll cannot establish that the previous session ended.
+        if self._connection == "unknown":
+            return
+        mode = self._connection
+        if mode == "off":
+            mode = "inactive" if data.get("is_active") is False else "text"
+        previous = self._receipt_mode
+        self._receipt_mode = mode
+        if previous == mode:
+            return
+        self._retry_watch = 0
+        # Keep early input from this handshake. A different session can reuse reply IDs.
+        if self._watcher and (previous, mode) != ("connecting", "connected"):
+            await self._stop()
+
     async def refresh(self, role: str):
         async with self._lock:
             if self._closed:
@@ -171,6 +190,7 @@ class VoiceStatus:
             if self._role != role:
                 await self._stop()
                 self._role = role
+                self._receipt_mode = "unknown"
                 self._next_read = self._retry_watch = 0
             if now >= self._next_read:
                 self._next_read = now + 1.5
@@ -179,9 +199,8 @@ class VoiceStatus:
                         data = await asyncio.to_thread(read_connection, role)
                 except (TimeoutError, OSError, ValueError, ImportError):
                     data = {}
-                self._connection = connection_state(data)
-                self._listening = self._connection == "connected" and data.get("is_listening") is True
-            if not self._granted() or self._connection == "other_role":
+                await self._update_connection(data)
+            if not self._granted() or self._receipt_mode in ("other_role", "inactive"):
                 if self._watcher:
                     await self._stop()
                 return
