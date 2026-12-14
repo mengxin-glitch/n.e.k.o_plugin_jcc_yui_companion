@@ -25,7 +25,7 @@ from .equipment import REQUEST_SCHEMA as EQUIPMENT_REQUEST_SCHEMA
 from .event_narration import NARRATION_EVENT_TYPES
 from .game_chat import CHAT_GAME_PARAMETER, CHAT_MODE_PARAMETER
 from .game_profiles import JCC_GAME
-from .invitation import INVITE_ACTION, INVITE_DECISIONS, answer_launch_invitation
+from .invitation import INVITE_ACTION, INVITE_DECISIONS, answer_launch_invitation, dismiss_invitation
 from .live_dialogue import cancel_background_tasks
 from .match_input import TOOL_PARAMETERS as COACH_PARAMETERS
 from .observation import BoardObservation
@@ -65,7 +65,11 @@ class YuiJccCompanion(NekoPluginBase):
     async def shutdown(self, **_):
         tasks = self._preview_task, self._warmup
         self._preview_task = self._warmup = None
+        with self.session.lock:
+            invitation, self.session.invitation = self.session.invitation, None
         try:
+            if invitation:
+                await dismiss_invitation(self, invitation)
             await cancel_background_tasks(tasks)
             await self.session.live.close()
             await self.session.voice.close()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import sys
 import time
 from copy import copy
@@ -28,7 +29,7 @@ HANDOFF_SECONDS = 20.0
 INVITATION_TEXT = "要一起玩金铲铲吗？"
 MATCH_CHANGE_TEXT = "检测到新的金铲铲游戏窗口。可以在陪伴面板选择「新一局」或「继续本局」。"
 INVITATION_HTML = f"""
-<strong>要一起玩金铲铲吗？</strong>
+<strong>开金铲铲啦，这把要我陪你吗？</strong>
 <p>边看边聊会定时截取前台棋盘，最长 90 分钟，可随时暂停。{VISION_NOTICE}</p>
 <div class="choices">
   <button type="button" data-neko-action="watch">边看边聊</button>
@@ -127,6 +128,46 @@ class LaunchInvitation:
     card_retry_at: float = 0.0
     # Set while create_card is awaited, so an overlapping check cannot post a second card.
     card_pending: bool = False
+    floating: bool = False
+
+
+async def dismiss_invitation(host: NekoPluginBase, invitation: LaunchInvitation) -> None:
+    """Retire the original display, including a late result from a previous launch."""
+    card = invitation.card
+    if card is None:
+        return
+    invitation.card = None
+    try:
+        if invitation.floating:
+            await card.close()
+        else:
+            message = invitation.resolution or "这次游戏邀请已结束。"
+            await card.update(html=f"<p>{message}</p>", summary=message, actions={})
+    except Exception as error:
+        host.logger.warning(f"金铲铲邀请收起失败（{type(error).__name__}）")
+
+
+async def _present_invitation(host: NekoPluginBase, role: str, offer: LaunchInvitation) -> ChatCard:
+    fields = {
+        "target_lanlan": role,
+        "summary": INVITATION_TEXT,
+        "html": INVITATION_HTML,
+        "css": INVITATION_CSS,
+        "actions": {
+            choice: {"entry": INVITE_ACTION, "args": {"token": offer.token, "decision": choice}}
+            for choice in INVITE_DECISIONS
+        },
+    }
+    create_view = getattr(host.ctx, "create_view", None)
+    if inspect.iscoroutinefunction(create_view):
+        try:
+            view = await create_view(title="金铲铲 · 一起玩", **fields)
+        except Exception as error:
+            host.logger.warning(f"金铲铲浮窗暂不可用，改发聊天邀请（{type(error).__name__}）")
+        else:
+            offer.floating = True
+            return view
+    return await host.ctx.create_card(**fields)
 
 
 async def _poll_launch(session: CompanionSession, now: float, *, enabled: bool) -> bool:
@@ -144,6 +185,17 @@ async def _poll_launch(session: CompanionSession, now: float, *, enabled: bool) 
 
 
 async def answer_launch_invitation(session: CompanionSession, token: str, decision: str):
+    result = await _answer(session, token, decision)
+    with session.lock:
+        invitation = session.invitation
+        if not invitation or invitation.token != token or not invitation.resolution or not invitation.floating:
+            return result
+        session.invitation = None
+    await dismiss_invitation(session.host, invitation)
+    return result
+
+
+async def _answer(session: CompanionSession, token: str, decision: str):
     with session.lock:
         if not session.invitation or session.invitation.token != token or decision not in INVITE_DECISIONS:
             return Ok({"message": "这张邀请已结束。"})
@@ -154,8 +206,7 @@ async def answer_launch_invitation(session: CompanionSession, token: str, decisi
     with session.lock:
         invitation = session.invitation
         if (
-            not session.invite_on_launch or session.mode != "idle" or session.pending_look is not None
-            or session.match_needs_confirmation
+            not session.can_receive_invitation()
             or invitation is None or invitation.token != token or invitation.resolution
             or decision not in INVITE_DECISIONS
         ):
@@ -166,17 +217,21 @@ async def answer_launch_invitation(session: CompanionSession, token: str, decisi
             return Ok({"message": invitation.resolution})
         if not session.launch.is_open:
             return Ok({"message": "游戏窗口正在切换。等窗口出现后可以再点一次。"})
+        if session.observe_launch():
+            invitation.resolution = MATCH_CHANGE_TEXT
+            return Ok({"message": invitation.resolution})
+        new_match = session.mode == "idle"
         if decision == "skip":
             message = "这次先跳过。想一起玩时，随时喊我。"
             session.mark_launch_handled(message)
             return Ok({"message": message})
         if decision == "watch":
-            result = session.start_watching(now, new_match=True, keep_plan=True)
+            result = session.start_watching(now, new_match=new_match, keep_plan=True)
             if "mode" not in result:
                 return Err(SdkError(result["message"]))
             invitation.resolution = result["message"]
         else:
-            session.start_quiet(new_match=True, keep_plan=True)
+            session.start_quiet(new_match=new_match, keep_plan=True)
             invitation.resolution = "安静陪聊已开启。想聊这局，随时喊我。"
         return Ok({"message": invitation.resolution})
 
@@ -188,12 +243,13 @@ async def check_launch_invitation(host: NekoPluginBase, session: CompanionSessio
     foreground_ready = await _poll_launch(session, now, enabled=True)
     with session.lock:
         # The panel needs the foreground board even when launch invitations are off.
-        ready = foreground_ready and session.invite_on_launch
         match_changed = session.observe_launch() and session.invite_on_launch
+        eligible = session.can_receive_invitation()
+        ready = foreground_ready and eligible
         invitation = session.invitation
         if invitation and (invitation.launch != session.launch.number or not session.launch.tracking):
             invitation.resolution = invitation.resolution or "这次游戏邀请已结束。"
-        if session.mode != "idle" or session.pending_look is not None or session.match_needs_confirmation:
+        if session.invite_on_launch and not eligible:
             session.mark_launch_handled("陪伴已开启。")
         if invitation and invitation.resolution:
             finished = invitation
@@ -222,13 +278,8 @@ async def check_launch_invitation(host: NekoPluginBase, session: CompanionSessio
             )
         except Exception as error:
             host.logger.warning(f"金铲铲换局提示未提交（{type(error).__name__}）")
-    if finished and finished.card:
-        try:
-            await finished.card.update(
-                html=f"<p>{finished.resolution}</p>", summary=finished.resolution, actions={},
-            )
-        except Exception as error:
-            host.logger.warning(f"金铲铲邀请卡片未更新（{type(error).__name__}）")
+    if finished:
+        await dismiss_invitation(host, finished)
     if offer is None:
         return
     with session.lock:
@@ -237,16 +288,7 @@ async def check_launch_invitation(host: NekoPluginBase, session: CompanionSessio
             return
 
     try:
-        card = await host.ctx.create_card(
-            target_lanlan=session.role,
-            summary=INVITATION_TEXT,
-            html=INVITATION_HTML,
-            css=INVITATION_CSS,
-            actions={
-                decision: {"entry": INVITE_ACTION, "args": {"token": offer.token, "decision": decision}}
-                for decision in INVITE_DECISIONS
-            },
-        )
+        card = await _present_invitation(host, session.role, offer)
     except BaseException as error:
         with session.lock:
             offer.card_retry_at = time.monotonic() + CARD_RETRY_SECONDS
@@ -259,9 +301,14 @@ async def check_launch_invitation(host: NekoPluginBase, session: CompanionSessio
     with session.lock:
         offer.card = card
         offer.card_pending = False
-        if offer.resolution or session.invitation is not offer:
-            return
+        expired = bool(offer.resolution) or session.invitation is not offer
         role = session.role
+    if expired:
+        await dismiss_invitation(host, offer)
+        return
+    if offer.floating:
+        host.logger.info("金铲铲陪伴邀请已提交给猫娘计划浮窗")
+        return
     try:
         host.push_message(
             source=host.plugin_id,

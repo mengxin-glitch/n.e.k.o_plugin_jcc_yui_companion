@@ -3,6 +3,7 @@ import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import pytest
 from plugin.plugins.jcc_yui_companion import YuiJccCompanion, coach, companion, game_chat, invitation, observation
 from plugin.plugins.jcc_yui_companion.capture import Frame, Window
 from plugin.plugins.jcc_yui_companion.companion import CompanionSession, ScreenObservation
@@ -51,6 +52,105 @@ def test_lobby_to_board_keeps_launch_identity_and_waits_for_stable_foreground():
     assert not launch.poll(windows, "", 4.0, enabled=True)
     assert launch.poll(windows, "", 6.0, enabled=True)
     assert launch.number == 1
+
+
+@pytest.mark.parametrize("choice, expected", [("watch", "watching"), ("accept", "quiet"), ("skip", "quiet")])
+def test_quiet_launch_pops_once_and_preserves_the_players_board(monkeypatch, choice, expected):
+    windows = GameWindows()
+    monkeypatch.setattr(invitation, "windows_api", lambda: windows)
+    monkeypatch.setattr(invitation, "sys", SimpleNamespace(platform="win32"))
+    host = Mock()
+    view = SimpleNamespace(close=AsyncMock())
+    host.ctx.create_view = AsyncMock(return_value=view)
+    session = CompanionSession(host)
+    monkeypatch.setattr(session, "_capture_problem", lambda: "")
+    monkeypatch.setattr(session.voice, "refresh", AsyncMock())
+
+    async def check():
+        await session.companion(action="start")
+        session.match.update({"round": "3-2", "gold": 35}, "player", time.monotonic())
+        generation = session.match_generation
+        await invitation.check_launch_invitation(host, session, 0)
+        host.ctx.create_view.assert_not_awaited()
+        await invitation.check_launch_invitation(host, session, 2)
+        token = (await session.companion(action="status", from_panel=True))["launch_invitation"]
+        fields = host.ctx.create_view.await_args.kwargs
+        assert fields["target_lanlan"] == "YUI" and VISION_NOTICE in fields["html"]
+        assert set(fields["actions"]) == {"watch", "accept", "skip"}
+        assert {value["args"]["token"] for value in fields["actions"].values()} == {token}
+        windows.current = BOARD
+        for now in (4, 6):
+            await invitation.check_launch_invitation(host, session, now)
+        assert session.mode == "quiet" and not session.vision_acknowledged
+        assert (await invitation.answer_launch_invitation(session, token, choice)).is_ok
+        view.close.assert_awaited_once()
+        assert session.mode == expected and session.vision_acknowledged == (choice == "watch")
+        assert session.match_generation == generation and session.match.view(time.monotonic())[0]["gold"] == 35
+        assert session.invitation is None
+        await invitation.answer_launch_invitation(session, token, "watch")
+        assert session.mode == expected
+        await invitation.check_launch_invitation(host, session, 8)
+        host.ctx.create_view.assert_awaited_once()
+        host.ctx.create_card.assert_not_called()
+        host.ctx.images.upload.assert_not_called()
+
+    asyncio.run(check())
+
+
+def test_quiet_skip_and_reopen_invites_again_only_for_a_fresh_launch(monkeypatch):
+    windows = GameWindows()
+    monkeypatch.setattr(invitation, "windows_api", lambda: windows)
+    monkeypatch.setattr(invitation, "sys", SimpleNamespace(platform="win32"))
+    host = Mock()
+    host.ctx.create_view = AsyncMock(side_effect=RuntimeError("view unsupported"))
+    host.ctx.create_card = AsyncMock()
+    session = CompanionSession(host)
+
+    async def check():
+        await session.companion(action="start")
+        for now in (0, 2):
+            await invitation.check_launch_invitation(host, session, now)
+        token = session.invitation.token
+        await invitation.answer_launch_invitation(session, token, "skip")
+        await invitation.check_launch_invitation(host, session, 4)
+        host.ctx.create_card.assert_awaited_once()
+        windows.current = None
+        await invitation.check_launch_invitation(host, session, 6)
+        await invitation.check_launch_invitation(host, session, 27)
+        windows.current = LOBBY
+        for now in (28, 30):
+            await invitation.check_launch_invitation(host, session, now)
+        assert host.ctx.create_card.await_count == 2
+        assert not session.match_needs_confirmation and session.invitation.token != token
+        await invitation.answer_launch_invitation(session, token, "watch")
+        assert session.mode == "quiet"
+
+    asyncio.run(check())
+
+
+def test_late_floating_invitation_closes_if_player_already_started_watching(monkeypatch):
+    monkeypatch.setattr(invitation, "windows_api", lambda: GameWindows(BOARD))
+    monkeypatch.setattr(invitation, "sys", SimpleNamespace(platform="win32"))
+    host = Mock()
+    session = CompanionSession(host)
+    view = SimpleNamespace(close=AsyncMock())
+    monkeypatch.setattr(session, "_capture_problem", lambda: "")
+
+    async def open_view(**kwargs):
+        assert not session.lock.locked()
+        await session.companion(action="watch", from_panel=True)
+        return view
+
+    host.ctx.create_view = AsyncMock(side_effect=open_view)
+
+    async def check():
+        for now in (0, 2, 4, 6):
+            await invitation.check_launch_invitation(host, session, now)
+        host.ctx.create_view.assert_awaited_once()
+        view.close.assert_awaited_once()
+        assert session.mode == "watching" and session.invitation is None
+
+    asyncio.run(check())
 
 
 def test_invitation_to_game_exit_keeps_own_facts_and_delivers_each_event_once(monkeypatch):

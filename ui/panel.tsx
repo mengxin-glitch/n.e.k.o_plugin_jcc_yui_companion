@@ -141,7 +141,7 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
   const gameChat = changeChatMode ? state?.game_chat : undefined
   const active = mode === "quiet" || mode === "watching"
   const matchNeedsConfirmation = state?.match_needs_confirmation === true
-  const inviteToken = mode === "idle" && !matchNeedsConfirmation && answerInvitation ? state?.launch_invitation : undefined
+  const inviteToken = mode !== "watching" && !matchNeedsConfirmation && answerInvitation ? state?.launch_invitation : undefined
   const canStartWatching = !matchNeedsConfirmation && (mode === "idle" || mode === "quiet")
   const watchAction = inviteToken ? answerInvitation : canStartWatching && state?.vision_tokens?.watch ? vision : undefined
   const facts = state?.match_facts ?? {}
@@ -345,7 +345,7 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
                   {t("mode.quiet.label")}
                 </ActionButton>
               )}
-              {control && active && !matchNeedsConfirmation && (
+              {control && active && !inviteToken && !matchNeedsConfirmation && (
                 <>
                   {vision && state?.vision_tokens?.look && (
                     <ActionButton

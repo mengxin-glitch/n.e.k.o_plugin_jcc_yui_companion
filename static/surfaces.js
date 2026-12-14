@@ -150,7 +150,7 @@ const chatModes = ["auto", "game", "daily"]
   const gameChat = changeChatMode ? _optionalChain([state, 'optionalAccess', _7 => _7.game_chat]) : undefined
   const active = mode === "quiet" || mode === "watching"
   const matchNeedsConfirmation = _optionalChain([state, 'optionalAccess', _8 => _8.match_needs_confirmation]) === true
-  const inviteToken = mode === "idle" && !matchNeedsConfirmation && answerInvitation ? _optionalChain([state, 'optionalAccess', _9 => _9.launch_invitation]) : undefined
+  const inviteToken = mode !== "watching" && !matchNeedsConfirmation && answerInvitation ? _optionalChain([state, 'optionalAccess', _9 => _9.launch_invitation]) : undefined
   const canStartWatching = !matchNeedsConfirmation && (mode === "idle" || mode === "quiet")
   const watchAction = inviteToken ? answerInvitation : canStartWatching && _optionalChain([state, 'optionalAccess', _10 => _10.vision_tokens, 'optionalAccess', _11 => _11.watch]) ? vision : undefined
   const facts = _nullishCoalesce(_optionalChain([state, 'optionalAccess', _12 => _12.match_facts]), () => ( {}))
@@ -354,7 +354,7 @@ const chatModes = ["auto", "game", "daily"]
                   , t("mode.quiet.label")
                 )
               )
-              , control && active && !matchNeedsConfirmation && (
+              , control && active && !inviteToken && !matchNeedsConfirmation && (
                 h(Fragment, null
                   , vision && _optionalChain([state, 'optionalAccess', _51 => _51.vision_tokens, 'optionalAccess', _52 => _52.look]) && (
                     h(_pluginui.ActionButton, {
@@ -2827,7 +2827,7 @@ function MatchControls({ companion, ended }) {
       )
     )
   }
-  const invitation = state.mode === "idle" && state.launch_invitation
+  const invitation = state.mode !== "watching" && state.launch_invitation
   if (invitation && answer) {
     return (
       h(Fragment, null
@@ -2894,7 +2894,7 @@ function MatchControls({ companion, ended }) {
   const voice = _optionalChain([pending, 'optionalAccess', _13 => _13.voice])
   const persona = _optionalChain([pending, 'optionalAccess', _14 => _14.personas, 'optionalAccess', _15 => _15.find, 'call', _16 => _16(item => item.id === pending.persona)])
   const catalogue = _optionalChain([pending, 'optionalAccess', _17 => _17.catalogue])
-  const activePrompt = _optionalChain([pending, 'optionalAccess', _18 => _18.match_needs_confirmation]) || (mode === "idle" && _optionalChain([pending, 'optionalAccess', _19 => _19.launch_invitation]))
+  const activePrompt = _optionalChain([pending, 'optionalAccess', _18 => _18.match_needs_confirmation]) || (mode !== "watching" && _optionalChain([pending, 'optionalAccess', _19 => _19.launch_invitation]))
   const lookStatus = _optionalChain([pending, 'optionalAccess', _20 => _20.look_status])
     ? t(`look.${pending.look_status}`, { role, defaultValue: t("panel.waitingForBoard") })
     : _optionalChain([pending, 'optionalAccess', _21 => _21.look_feedback])

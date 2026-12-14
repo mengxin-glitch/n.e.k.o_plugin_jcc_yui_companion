@@ -90,7 +90,7 @@
   "panel.installationHint.configured_missing": "请在插件设置中更新游戏程序路径，或清空路径恢复自动识别，然后重启插件。",
   "panel.installationHint.launcher_only": "已找到金铲铲启动器，但棋盘资源还没下载完成。请先在启动器里完成安装或更新。",
   "panel.inviteTitle": "游戏启动邀请",
-  "panel.inviteDescription": "启动器或棋盘在前台停留片刻后，Yui 会邀请你一起玩。",
+  "panel.inviteDescription": "启动器或棋盘在前台停留几秒后，Yui 会弹出一次邀请。安静陪聊时也能收到。",
   "panel.watchConfirm": "允许 Yui 定时把前台棋盘截图交给你配置的视觉模型吗？如果使用第三方云服务，图片会发送到该服务。最长 90 分钟，可随时暂停。",
   "panel.acceptAndWatch": "一起边看边聊",
   "panel.acceptQuietly": "安静陪聊",

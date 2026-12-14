@@ -363,6 +363,11 @@ class CompanionSession:
         board_pid = self.launch.board_pid
         new_launch = self.launch.is_open and self.launch.number != self.match_launch
         new_board = board_pid is not None and self.match_board_pid not in (None, board_pid)
+        if (new_launch and self.mode == "quiet" and not self.match_outcome and not self.match.current_round
+                and not self.match.review and not self.match.view(time.monotonic())[0] and not self.pending_look):
+            self.clear_observation()
+            self.confirm_match()
+            return False
         if new_launch or new_board:
             self.require_match_confirmation()
             return True
@@ -469,6 +474,12 @@ class CompanionSession:
             self.last_frame = None
             if self.screen_observation and not self.screen_observation.requested:
                 self.screen_observation = None
+
+    def can_receive_invitation(self) -> bool:
+        return (
+            self.invite_on_launch and self.mode in ("idle", "quiet") and self.pending_look is None
+            and not self.match_needs_confirmation and not self.match_outcome
+        )
 
     def mark_launch_handled(self, message: str):
         self.handled_launch = self.launch.number
@@ -731,8 +742,7 @@ class CompanionSession:
                 if from_panel:
                     result["voice"] = self.voice.view(result["live"], now)
                 if (
-                    from_panel and self.mode == "idle" and pending is None and self.invite_on_launch and self.launch.is_open
-                    and not self.match_needs_confirmation
+                    from_panel and self.can_receive_invitation() and self.launch.is_open
                     and invitation and not invitation.resolution and invitation.launch == self.launch.number
                 ):
                     result["launch_invitation"] = invitation.token

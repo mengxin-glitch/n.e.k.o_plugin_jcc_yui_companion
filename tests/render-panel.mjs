@@ -25,11 +25,12 @@ const analysis = {
 function context(id, locale, messages) {
   const main = id === "main";
   const actions = main
-    ? ["companion_control", "companion_vision", "set_event_narration", "set_game_chat_mode"]
+    ? ["companion_control", "companion_vision", "set_event_narration", "set_game_chat_mode", "answer_launch_invitation"]
     : ["tactics_equipment", "tactics_analyze", "tactics_lineups", "tactics_search", "tactics_reaction",
       "tactics_explain", "tactics_auto_explain"];
   const state = main ? {
     role: "YUI", mode: "quiet", game_installation: { status: "checking" },
+    launch_invitation: "1".repeat(24),
     voice: { connection: "connected", activity: "analyzing", receipts: false },
     live: {
       in_progress: 0, background_queries: 1, last_tool_call_seconds_ago: 2,
@@ -74,10 +75,16 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
             && url.pathname.startsWith(`${pluginPath}hosted-ui/action/`)) {
           const body = route.request().postDataJSON();
           const action = url.pathname.split("/").at(-1);
-          if (body.surface_id !== "tactics" || route.request().headers()["x-csrf-token"] !== "fixture") {
+          const isInvitation = action === "answer_launch_invitation";
+          if (body.surface_id !== (isInvitation ? "main" : "tactics") || route.request().headers()["x-csrf-token"] !== "fixture") {
             errors.push("Unexpected surface or missing token");
           }
-          if (action === "tactics_auto_explain") {
+          if (isInvitation) {
+            if (body.args.token !== states.main.state.launch_invitation || body.args.decision !== "skip") {
+              errors.push("Unexpected launch response");
+            }
+            delete states.main.state.launch_invitation;
+          } else if (action === "tactics_auto_explain") {
             states.tactics.state.auto_explain = body.args.enabled;
           } else if (action === "tactics_explain") {
             const { key, token } = body.args;
@@ -105,6 +112,10 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
           contentType: { html: "text/html; charset=utf-8", js: "text/javascript", css: "text/css", svg: "image/svg+xml" }[asset.split(".").at(-1)] });
       });
       await page.goto(`${pageUrl}?locale=${locale}`);
+      await page.locator(".jcc-urgent").getByText(messages["panel.invite"], { exact: true }).waitFor();
+      await page.locator(".jcc-urgent").getByRole("button", { name: messages["panel.acceptAndWatch"] }).waitFor();
+      await page.locator(".jcc-urgent").getByRole("button", { name: messages["panel.skipInvite"] }).click();
+      await page.locator(".jcc-urgent").waitFor({ state: "hidden" });
       await page.getByText(messages["panel.voiceConnection.connected"], { exact: true }).first().waitFor();
       await page.getByText(messages["panel.voiceActivity.analyzing"], { exact: true }).first().waitFor();
       const toggle = page.getByRole("checkbox", { name: messages["tactics.autoExplain"] });

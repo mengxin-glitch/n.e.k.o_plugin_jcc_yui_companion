@@ -36,7 +36,7 @@ function MatchControls({ companion, ended }: { companion: CompanionProps; ended?
       </>
     )
   }
-  const invitation = state.mode === "idle" && state.launch_invitation
+  const invitation = state.mode !== "watching" && state.launch_invitation
   if (invitation && answer) {
     return (
       <>
@@ -103,7 +103,7 @@ export default function Desktop({ client }: { client: DesktopClient }) {
   const voice = pending?.voice
   const persona = pending?.personas?.find(item => item.id === pending.persona)
   const catalogue = pending?.catalogue
-  const activePrompt = pending?.match_needs_confirmation || (mode === "idle" && pending?.launch_invitation)
+  const activePrompt = pending?.match_needs_confirmation || (mode !== "watching" && pending?.launch_invitation)
   const lookStatus = pending?.look_status
     ? t(`look.${pending.look_status}`, { role, defaultValue: t("panel.waitingForBoard") })
     : pending?.look_feedback
