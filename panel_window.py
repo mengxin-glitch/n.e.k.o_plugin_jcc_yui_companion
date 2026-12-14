@@ -7,6 +7,7 @@ import ntpath
 import os
 import sys
 from ctypes import wintypes
+from urllib.parse import urlsplit
 
 from .capture import normalize_executable, windows_api
 
@@ -16,10 +17,18 @@ MANUAL_OPEN = "可以从猫娘计划的「金铲铲陪伴」页打开专属面�
 
 
 def panel_url() -> str:
-    from config import USER_PLUGIN_SERVER_PORT
+    try:
+        from config.network import resolve_user_plugin_base
+    except ImportError:
+        from config import USER_PLUGIN_SERVER_PORT
 
-    port = int(os.environ.get("NEKO_USER_PLUGIN_SERVER_PORT") or USER_PLUGIN_SERVER_PORT)
-    if not 1 <= port <= 65535:
+        port = USER_PLUGIN_SERVER_PORT
+    else:
+        origin = urlsplit(resolve_user_plugin_base())
+        if origin.scheme != "http" or origin.hostname != "127.0.0.1":
+            raise ValueError("Invalid plugin server origin")
+        port = origin.port
+    if type(port) is not int or not 1 <= port <= 65535:
         raise ValueError("Invalid plugin server port")
     return f"http://127.0.0.1:{port}/plugin/jcc_yui_companion/ui/"
 

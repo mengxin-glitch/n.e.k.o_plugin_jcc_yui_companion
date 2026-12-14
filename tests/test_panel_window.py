@@ -16,20 +16,22 @@ def desktop(monkeypatch):
     host.ctx.permissions.get.return_value.status = "granted"
     api.visible_windows.return_value = []
     monkeypatch.setitem(sys.modules, "config", SimpleNamespace(USER_PLUGIN_SERVER_PORT=48916))
+    monkeypatch.delitem(sys.modules, "config.network", raising=False)
     monkeypatch.setattr(panel_window, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(panel_window, "windows_api", lambda: api)
     monkeypatch.setattr(panel_window, "edge_executable", lambda: EDGE)
     monkeypatch.setattr(panel_window, "raise_panel", Mock())
-    monkeypatch.setattr(panel_window, "os", SimpleNamespace(startfile=Mock(), environ={}))
+    monkeypatch.setattr(panel_window, "os", SimpleNamespace(startfile=Mock()))
     return host, api
 
 
-def test_invitation_opens_only_current_local_plugin_page(desktop):
+def test_invitation_opens_only_current_local_plugin_page(desktop, monkeypatch):
     host, api = desktop
     api.visible_windows.return_value = [Window(5, 1)]
     api.title.return_value = "金铲铲 · Yui 陪伴"
     api.executable.return_value = r"C:\other\msedge.exe"
-    panel_window.os.environ["NEKO_USER_PLUGIN_SERVER_PORT"] = "49321"
+    network = SimpleNamespace(resolve_user_plugin_base=lambda: "http://127.0.0.1:49321")
+    monkeypatch.setitem(sys.modules, "config.network", network)
     assert panel_window.open_panel(host) == ""
     panel_window.os.startfile.assert_called_once_with(
         EDGE, arguments="--app=http://127.0.0.1:49321/plugin/jcc_yui_companion/ui/", show_cmd=4,
@@ -57,10 +59,18 @@ def test_no_browser_launch_without_grant(desktop, status):
     panel_window.os.startfile.assert_not_called()
 
 
-@pytest.mark.parametrize("bad_port", ["0", "65536", "48916/other", "48916 --profile-directory=Other"])
+@pytest.mark.parametrize("bad_port", [0, 65536, "48916/other", "48916 --profile-directory=Other"])
 def test_invalid_port_never_reaches_launcher(desktop, bad_port):
     host, _ = desktop
-    panel_window.os.environ["NEKO_USER_PLUGIN_SERVER_PORT"] = bad_port
+    sys.modules["config"].USER_PLUGIN_SERVER_PORT = bad_port
+    assert panel_window.MANUAL_OPEN in panel_window.open_panel(host)
+    panel_window.os.startfile.assert_not_called()
+
+
+def test_external_address_never_reaches_launcher(desktop, monkeypatch):
+    host, _ = desktop
+    network = SimpleNamespace(resolve_user_plugin_base=lambda: "http://example.org:48916")
+    monkeypatch.setitem(sys.modules, "config.network", network)
     assert panel_window.MANUAL_OPEN in panel_window.open_panel(host)
     panel_window.os.startfile.assert_not_called()
 
