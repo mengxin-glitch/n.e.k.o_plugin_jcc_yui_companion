@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from plugin.plugins.jcc_yui_companion import YuiJccCompanion
+from plugin.plugins.jcc_yui_companion import YuiJccCompanion, tactics
 from plugin.plugins.jcc_yui_companion.coach import MatchCoach
 from plugin.plugins.jcc_yui_companion.companion import CompanionSession, ScreenObservation
 from plugin.plugins.jcc_yui_companion.event_narration import NarrationSettings
@@ -99,6 +99,123 @@ def test_auto_explanation_is_opt_in_coalesced_and_never_triggered_by_a_refresh()
     asyncio.run(check())
 
 
+@pytest.fixture
+def clock(monkeypatch):
+    clock = SimpleNamespace(now=time.monotonic())
+    monkeypatch.setattr(tactics, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    return clock
+
+
+@pytest.mark.parametrize("boundary", ["new_match", "exit_resume", "same_match"])
+def test_automatic_explanation_cooldown_is_scoped_to_the_current_board(clock, boundary):
+    session, refs, panel, _ = setup()
+    refs.equipment_reference = AsyncMock(return_value=gear())
+
+    async def check():
+        await session.set_auto_explain(True)
+        await panel.load_equipment({})
+        session.host.push_message.assert_called_once()
+        clock.now += 1
+        if boundary == "new_match":
+            await session.companion(action="new_match")
+        elif boundary == "exit_resume":
+            session.pause_for_game_exit()
+            await session.companion(action="resume_match")
+        await panel.load_equipment({})
+        await panel.load_equipment({})
+        assert session.host.push_message.call_count == (1 if boundary == "same_match" else 2)
+        assert "攻速" in session.follow_up("why", clock.now)["next"]
+
+    asyncio.run(check())
+
+
+def test_same_explanation_survives_a_repeat_query_but_rejects_the_old_button(clock):
+    session, refs, panel, _ = setup()
+    refs.equipment_reference = AsyncMock(return_value=gear())
+
+    async def check():
+        await session.set_auto_explain(True)
+        await panel.load_equipment({})
+        first = panel.state()["explain_tokens"]["equipment"]
+        clock.now += 10
+        await panel.load_equipment({})
+        session.host.push_message.assert_called_once()
+        assert panel.explain("equipment", first)["status"] == "updated"
+        assert "攻速" in session.follow_up("why", clock.now)["next"]
+        assert "无尽" in session.follow_up("alternative", clock.now)["next"]
+        await panel.load_equipment({}, refresh=True)
+        assert "无尽" in session.follow_up("recipient", clock.now)["next"]
+        changed, rules = gear()
+        rules["reason"] = "新版本效果有变。"
+        refs.equipment_reference.return_value = changed, rules
+        await panel.load_equipment({}, refresh=True)
+        assert session.follow_up("repeat", clock.now)["status"] == "clarify"
+        session.host.push_message.assert_called_once()
+
+    asyncio.run(check())
+
+
+def test_unrelated_fact_refresh_does_not_repeat_the_same_spoken_move(clock):
+    session, refs, panel, _ = setup()
+    refs.equipment_reference = AsyncMock(return_value=gear())
+
+    async def check():
+        await session.set_auto_explain(True)
+        await panel.load_equipment({})
+        clock.now += 10
+        session.match.update({"gold": 35}, "player", clock.now)
+        session.match_revision += 1
+        await panel.load_equipment({})
+        session.host.push_message.assert_called_once()
+        clock.now += 35
+        await panel.load_equipment({})
+        assert session.host.push_message.call_count == 2
+
+    asyncio.run(check())
+
+
+def test_followup_expires_on_replaced_sources_even_if_the_recalculated_advice_matches(clock):
+    session, refs, panel, _ = setup()
+    data, rules = gear()
+    data["table_revisions"] = {"herourl": 1}
+    refs.equipment_reference = AsyncMock(return_value=(data, rules))
+    refs.catalogue.resource_status = Mock(return_value={"status": "current", "revision": 1})
+
+    async def check():
+        await session.set_auto_explain(True)
+        await panel.load_equipment({})
+        assert "攻速" in session.follow_up("why", clock.now)["next"]
+        data["table_revisions"]["herourl"] = 2
+        refs.catalogue.resource_status.return_value["revision"] = 2
+        await panel.refresh_equipment()
+        assert "equipment" in panel.state()["explain_tokens"]
+        assert session.follow_up("why", clock.now)["status"] == "clarify"
+        session.host.push_message.assert_called_once()
+
+    asyncio.run(check())
+
+
+def test_failed_explanation_only_releases_its_own_automatic_reservation(clock):
+    session, refs, panel, _ = setup()
+    refs.equipment_reference = AsyncMock(return_value=gear())
+    session.host.push_message.side_effect = [{"submitted": False}, {"submitted": True}, {"submitted": False}]
+
+    async def check():
+        await session.set_auto_explain(True)
+        await panel.load_equipment({})
+        assert panel.state()["explanation"]["status"] == "failed"
+        await panel.load_equipment({})
+        assert panel.state()["explanation"]["status"] == "submitted"
+        clock.now += 10
+        token = panel.state()["explain_tokens"]["equipment"]
+        assert panel.explain("equipment", token)["status"] == "failed"
+        await panel.load_equipment({})
+        assert session.host.push_message.call_count == 3
+        assert "攻速" in session.follow_up("why", clock.now)["next"]
+
+    asyncio.run(check())
+
+
 def test_delivery_failure_retries_and_reentrant_reset_does_not_resurrect_a_result():
     session, refs, panel, _ = setup()
     refs.equipment_reference = AsyncMock(return_value=gear())
@@ -141,11 +258,14 @@ def test_lineup_and_augment_explanations_use_visible_choices_and_reject_stale_da
         await panel.load_lineups("fit")
         key = "lineup.a"
         assert panel.explain(key, panel.state()["explain_tokens"][key])["status"] == "submitted"
+        await panel.load_lineups("fit")
         assert "娑娜" in session.follow_up("why", time.monotonic())["next"]
         assert "法师" in session.follow_up("alternative", time.monotonic())["next"]
         await panel.analyze({"topic": "augments", "names": ["铁壁", "小金库"]})
         token = panel.state()["explain_tokens"]["augments"]
         assert panel.explain("augments", token)["status"] == "submitted"
+        await panel.analyze({"topic": "augments", "names": ["铁壁", "小金库"]})
+        assert panel.explain("augments", token)["status"] == "updated"
         assert "前排" in (await tools["jcc_companion"](action="follow_up", follow_up="why"))["next"]
         refs.catalogue.resource_status.return_value["revision"] = 2
         assert panel.explain("augments", token)["status"] == "updated"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -138,7 +139,7 @@ class TacticsPanel:
         self.video_search = BilibiliSearch()
         self._explain_number = 0
         self._receipt: tuple[str, str, float] | None = None
-        self._auto_sent: dict[str, float] = {}
+        self._auto_sent: dict[tuple[int, bytes], float] = {}
 
     def _equipment_for_match(self, facts: dict) -> EquipmentView | None:
         view = self._equipment
@@ -316,6 +317,17 @@ class TacticsPanel:
             decisions[key] = (decision.token((*context, stamp)), decision)
         return decisions
 
+    def _explanation_source(self, key: str, token: str) -> tuple:
+        """Bind a follow-up to the evidence behind a result, independent of repeat queries."""
+        if key == "equipment" and self._equipment:
+            return self._equipment.table_revisions, self._equipment.inputs
+        if key.startswith("lineup."):
+            return self._lineup_revisions, self._target_revisions
+        if view := self._analysis.get(key):
+            return view.table_revisions, view.facts, view.result.get("request")
+        # Scout and preview buttons already identify their observation or catalogue.
+        return (token,)
+
     def explain(self, key: str, token: str = "", *, automatic: bool = False) -> dict:
         session = self.session
         now = time.monotonic()
@@ -334,37 +346,44 @@ class TacticsPanel:
                 key = "lineup." + entries[0]["lineup_id"]
             if key not in options or (not automatic and options[key][0] != token):
                 return {"status": "updated"}
-            token, decision = options[key]
-            fingerprint = decision.token(session.decision_context())
-            self._auto_sent = {k: at for k, at in self._auto_sent.items() if now - at < 45}
-            if automatic and (fingerprint in self._auto_sent or any(now - at < 8 for at in self._auto_sent.values())):
-                return {"status": "duplicate"}
+            token, original = options[key]
             if self._receipt and self._receipt[0] == token and self._receipt[1] in ("sending", "submitted") and now - self._receipt[2] < 3:
                 return {"status": "duplicate"}
-            decision = decision.spoken(chat_names_for(self.references.catalogue.cached_season()))
+            decision = original.spoken(chat_names_for(self.references.catalogue.cached_season()))
             message = EXPLANATION_GUIDE.format(
                 action=decision.action, reason=decision.reason, recipient=decision.recipient,
             )
+            if automatic:
+                generation = session.match_generation
+                fingerprint = (generation, hashlib.sha256(message.encode()).digest())
+                self._auto_sent = {
+                    sent: at for sent, at in self._auto_sent.items() if sent[0] == generation and now - at < 45
+                }
+                if fingerprint in self._auto_sent or any(now - at < 8 for at in self._auto_sent.values()):
+                    return {"status": "duplicate"}
+                self._auto_sent[fingerprint] = now
+            source = self._explanation_source(key, token)
             self._explain_number += 1
             number, context, role = self._explain_number, session.decision_context(), session.role
             guide = session.reply_guide(live=True)
             self._receipt = token, "sending", now
-            if automatic:
-                self._auto_sent[fingerprint] = now
         submitted = self._ask(role, guide + message, "jcc-tactics-explanation", "战术讲解")
         with session.lock:
+            if automatic and not submitted and self._auto_sent.get(fingerprint) == now:
+                self._auto_sent.pop(fingerprint)
             now = time.monotonic()
             if number != self._explain_number or context != session.decision_context():
                 return {"status": "updated"}
-            if not submitted:
-                self._auto_sent.pop(fingerprint, None)
             self._receipt = token, "submitted" if submitted else "failed", now
             if submitted:
-                def current():
+                def current(*, require_token=False):
                     latest, _ = session.match.view(time.monotonic())
-                    return self._decisions(latest, self._current_analysis(latest)).get(key, (None,))[0] == token
+                    choice = self._decisions(latest, self._current_analysis(latest)).get(key)
+                    if not choice or (require_token and choice[0] != token):
+                        return False
+                    return choice[1] == original and self._explanation_source(key, choice[0]) == source
 
-                if current():
+                if current(require_token=True):
                     session.voice.submitted(now)
                     session.remember_decision(decision, now, current=current)
         return {"status": "submitted" if submitted else "failed"}
