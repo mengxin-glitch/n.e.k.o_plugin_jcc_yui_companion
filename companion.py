@@ -50,6 +50,8 @@ from .voice_status import VoiceStatus
 if TYPE_CHECKING:
     from plugin.sdk.plugin import NekoPluginBase
 
+    from .local_board import LocalBoardReader
+
 WATCH_DURATION_SECONDS = 90 * 60
 EVENT_DISPLAY_SECONDS = 45
 # Several observations can arrive close together while the player changes
@@ -87,6 +89,7 @@ class ScreenObservation:
     matchup: dict | None = None
     matchup_basis: dict | None = None
     shared_id: str = ""
+    fingerprint: bytes = b""
 
 
 class CompanionSession:
@@ -116,6 +119,7 @@ class CompanionSession:
         self.watch_expired = False
         self.watch_expired_notice = False
         self.last_frame: bytes | None = None
+        self.local_board: LocalBoardReader | None = None
         self.watch_revision = 0
         self.capturing = False
         self.match = MatchContext()
@@ -278,6 +282,8 @@ class CompanionSession:
 
     def clear_observation(self):
         self.retire_tips()
+        if self.local_board:
+            self.local_board.clear()
         self.vision_since = wall_time()
         self.next_shared_check = 0.0
         self.watch_revision += 1
@@ -290,6 +296,8 @@ class CompanionSession:
 
     def reset_match(self, *, keep_plan: bool = False):
         self.pending_tip = None
+        if self.local_board:
+            self.local_board.clear()
         self.vision_since = wall_time()
         self.voice.clear()
         self.screen_observation = None
@@ -389,6 +397,8 @@ class CompanionSession:
             self.waiting_for_board = False
         elif self.match_board_pid is not None and not self.waiting_for_board:
             self.waiting_for_board = True
+            if self.local_board:
+                self.local_board.clear()
             self.vision_since = wall_time()
             # Expire the old image and any upload underway. A pending look can still use the returning board.
             self.watch_revision += 1
@@ -418,7 +428,7 @@ class CompanionSession:
                 self.reset_match(keep_plan=keep_plan)
             self.set_mode("watching")
             self.watch_until = until
-        message = f"边看边聊已开启。优先跟随语音共享的棋盘，画面明显变化时可提前分析。普通观察间隔 {self.watch_interval} 秒。"
+        message = f"边看边聊已开启。空闲时约每 6 秒在本机读盘，普通看图间隔 {self.watch_interval} 秒。共享棋盘明显变化时可提前分析。"
         if not self.vision_acknowledged:
             self.vision_acknowledged = True
             message += VISION_NOTICE
@@ -443,7 +453,7 @@ class CompanionSession:
                     and now < pending.expires_at):
                 self.vision_confirmation = VisionConfirmation(action, details, now + LOOK_CONFIRM_SECONDS, self.launch.number)
                 scope = (
-                    f"开启后会定时看前台棋盘，最长 {WATCH_DURATION_SECONDS // 60} 分钟，随时可以暂停。要开启吗？"
+                    f"空闲时约每 6 秒在本机识别前台棋盘，最长 {WATCH_DURATION_SECONDS // 60} 分钟，随时可暂停。要开启吗？"
                     if action == "watch" else "这次只看一张，确认吗？"
                 )
                 return {
@@ -484,6 +494,8 @@ class CompanionSession:
             self.match.clear_event_basis()
             self.watch_expired = True
             self.watch_expired_notice = True
+            if self.local_board:
+                self.local_board.clear()
             if self.pending_look and self.pending_look.shared_retry:
                 self.pending_look = None
             self._panel_tokens = {action: token_hex(16) for action in ("look", "watch")}
@@ -755,6 +767,8 @@ class CompanionSession:
                 invitation = self.invitation
                 if from_panel and not self.match_needs_confirmation:
                     result["vision_tokens"] = self._panel_tokens.copy()
+                if self.local_board and (reading := self.local_board.view(now)):
+                    result["local_board"] = reading
                 if from_panel:
                     result["voice"] = self.voice.view(result["live"], now)
                     if self.screen_observation:

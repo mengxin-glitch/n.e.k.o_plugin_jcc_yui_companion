@@ -20,6 +20,7 @@ from .equipment import clean_request as clean_equipment_request
 from .event_cues import atmosphere_hint, match_event_cues
 from .knowledge import clean, reference_records
 from .lineups import coach_lineups
+from .local_board import supplement
 from .look_feedback import LOOK_WINDOW_SECONDS
 from .match_input import FOCUSES, clean_round, clean_snapshot, round_key
 from .match_state import MatchContext
@@ -115,7 +116,8 @@ class MatchCoach:
                 return current.token
             if current and current.observed_at >= shared.observed_at:
                 return ""
-            observation = ScreenObservation(token_hex(6), shared.observed_at, requested=True, shared_id=shared.frame_id)
+            observation = ScreenObservation(token_hex(6), shared.observed_at, requested=True, shared_id=shared.frame_id,
+                                            fingerprint=shared.fingerprint)
             session.screen_observation = observation
             session.last_frame = shared.fingerprint
             session.next_watch = now + session.watch_interval
@@ -160,6 +162,7 @@ class MatchCoach:
         star_question = ""
         equipment_question = ""
         preserve_board = False
+        local_values = {}
         equipment_request = clean_equipment_request(equipment) if focus == "equipment" else {}
         with session.lock:
             match = MatchContext() if example else session.match
@@ -218,6 +221,9 @@ class MatchCoach:
                 if response is not None:
                     return response
                 if first_screen_read:
+                    if session.local_board and screen["view"] in ("own_board", "own_combat"):
+                        local_values = session.local_board.matching(observation.fingerprint, now)
+                        snapshot = supplement(snapshot, local_values, screen["view"])
                     snapshot, preserve_board = screen_facts(screen, snapshot, remembered, name_key=name_key)
                 observed_at = observation.observed_at
                 remember_topic = first_screen_read and observation.requested and screen["view"] == "own_board"
@@ -262,6 +268,8 @@ class MatchCoach:
                 session.match_revision += 1
             if not example and snapshot:
                 session.retire_tips()
+                if session.local_board and (source == "player" or (last_round and reported_round and reported_round != last_round)):
+                    session.local_board.clear()
             if resolving_round:
                 session.clear_match_confirmation()
             if source != "screen" and snapshot.get("star_updates") and purchase_status not in ("already_recorded", "recount"):
@@ -314,6 +322,8 @@ class MatchCoach:
             result["atmosphere"] = hint
         if screen is not None:
             result["screen"] = screen
+            if local_values.get("equipment"):
+                result["visible_equipment"] = local_values["equipment"]
             result["answer_guide"] += SCREEN_ANSWER_GUIDE
             if observation.requested:
                 self.logger.info("金铲铲看图已核对画面视角")

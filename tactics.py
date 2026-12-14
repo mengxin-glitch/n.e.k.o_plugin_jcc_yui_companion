@@ -377,6 +377,7 @@ class TacticsPanel:
             ended = bool(session.match_outcome) and not checking_match
             return {
                 "role": session.role,
+                "local_board": session.local_board.view(time.monotonic()) if session.local_board else None,
                 "auto_explain": session.auto_explain,
                 "explain_tokens": tokens,
                 "explanation": receipt,

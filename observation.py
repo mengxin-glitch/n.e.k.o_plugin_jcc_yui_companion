@@ -7,7 +7,7 @@ import time
 from secrets import token_hex
 from typing import TYPE_CHECKING
 
-from .capture import CaptureUnavailable, MouseBusy, capture_game, is_current_board_window
+from .capture import CaptureUnavailable, Frame, MouseBusy, capture_game, is_current_board_window
 from .companion import WATCH_DURATION_SECONDS, ScreenObservation
 from .event_cues import atmosphere_hint
 from .event_narration import NarrationDecision
@@ -166,6 +166,8 @@ class BoardObservation:
             if not narrating and request is None:
                 if session.mode != "watching":
                     return
+                if early and now < session.next_shared_check and session.local_board and not player_busy:
+                    session.local_board.schedule()
                 if early and (now < session.next_shared_check or not session.last_frame or not session.vision_acknowledged):
                     return
                 if player_busy:
@@ -206,6 +208,9 @@ class BoardObservation:
                     authorized=authorized,
                 )
             if early and shared is None:
+                with session.lock:
+                    if session.local_board and self._still_wanted(key, request):
+                        session.local_board.schedule()
                 return
             with session.lock:
                 if not self._still_wanted(key, request):
@@ -219,6 +224,8 @@ class BoardObservation:
                     return
                 if session.match_board_pid not in (None, frame.window.process_id):
                     return
+                if session.local_board and request is None:
+                    session.local_board.schedule(Frame(frame.jpeg, frame.fingerprint, frame.window))
                 previous = session.screen_observation
                 if shared and previous and (shared.frame_id == previous.shared_id or captured_at <= previous.observed_at):
                     return
@@ -242,7 +249,7 @@ class BoardObservation:
                 if not self._still_wanted(key, request) or session.match_board_pid not in (None, frame.window.process_id):
                     return
                 observation = ScreenObservation(token_hex(6), captured_at, requested=request is not None,
-                                                shared_id=shared.frame_id if shared else "")
+                                                shared_id=shared.frame_id if shared else "", fingerprint=frame.fingerprint)
                 prompt = (SHARED_OBSERVATION_GUIDE if shared else "这是刚取得的游戏窗口快照。")
                 prompt += OBSERVATION_GUIDE + f"本次观察编号是 {observation.token}。"
                 if request is None:
@@ -267,6 +274,8 @@ class BoardObservation:
                     return
                 if accepted:
                     session.pending_look = None
+                    if session.local_board and request and session.mode == "watching":
+                        session.local_board.schedule(Frame(frame.jpeg, frame.fingerprint, frame.window))
                     session.last_frame = frame.fingerprint
                     session.next_watch = time.monotonic() + session.watch_interval
                     session.next_shared_check = time.monotonic() + MIN_COMMENT_INTERVAL

@@ -1,0 +1,189 @@
+import asyncio
+import io
+import threading
+import time
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+from PIL import Image, ImageDraw
+from plugin.plugins.jcc_yui_companion import board_icons, local_board
+from plugin.plugins.jcc_yui_companion.board_ocr import Label, labels, parse_board
+from plugin.plugins.jcc_yui_companion.capture import Frame, Window
+from plugin.plugins.jcc_yui_companion.coach import MatchCoach
+from plugin.plugins.jcc_yui_companion.companion import CompanionSession, ScreenObservation
+from plugin.plugins.jcc_yui_companion.local_board import BoardReading, LocalBoardReader, supplement
+from plugin.plugins.jcc_yui_companion.reference_queries import ReferenceQueries
+from plugin.plugins.jcc_yui_companion.tactics import TacticsPanel
+
+BOARD = Window(5, 19)
+FRAME = Frame(b"fixture", bytes([80] * 336), BOARD)
+HEROES = {str(101 + i): {"name": name, "showHeroTag": 1, "heroType": 0, "price": 2}
+          for i, name in enumerate(("金克丝", "扎克", "安妮"))}
+EQUIPMENT = {"1": {"name": "反曲之弓", "type": "基础装备"}}
+
+
+def text(value, x, y, confidence=0.99):
+    return Label(value, confidence, x, y, x + 36, y + 20)
+
+
+def test_local_board_rejects_timer_streak_and_opponent_hp_keeps_duplicates_and_season_names():
+    image = Image.new("RGB", (1280, 720), "#102339")
+    ImageDraw.Draw(image).ellipse((576, 554, 594, 571), fill="#ffdc52")
+    boxes = [
+        text("3-2", 604, 15), text("10", 744, 20), text("54", 600, 553), text("1", 707, 553),
+        text("我", 1010, 217), text("67", 1190, 217), text("22", 1190, 300), text("玩家昵称", 1010, 300),
+        text("金克丝", 215, 673), text("安妮", 416, 674), text("金克丝", 615, 672),
+        text("过季弈子", 750, 673), text("反曲之弓", 31, 185, 0.89), text("装备方案", 650, 320),
+    ]
+    assert parse_board(image, boxes, HEROES, EQUIPMENT) == {
+        "round": "3-2", "gold": 54, "health": 67, "shop": ["金克丝", "安妮", "金克丝"], "equipment": ["反曲之弓"],
+    }
+    assert parse_board(image, boxes + [text("阵容详情", 41, 40)], HEROES, EQUIPMENT) == {}
+
+
+def test_conflicting_values_and_ambiguous_health_are_omitted():
+    image = Image.new("RGB", (1280, 720))
+    boxes = [text("4-2", 606, 14), text("金币33", 600, 570), text("金币34", 660, 570), text("我方血量0", 1090, 203),
+             text("100", 1142, 298), text("金克丝", 200, 673, 0.81)]
+    assert parse_board(image, boxes, HEROES, EQUIPMENT) == {"round": "4-2"}
+    assert not parse_board(image, boxes + [text("4-3", 703, 10)], HEROES, EQUIPMENT)
+    assert not parse_board(image, [text("10", 640, 15), text("67", 1192, 216)], HEROES, EQUIPMENT)
+    points = [[100, 15], [144, 15], [144, 34], [100, 34]]
+    parsed = labels([(points, "３ - ２", 0.98), (points, "99", 0.2)], 1280, 720)
+    assert len(parsed) == 1 and parsed[0].text == "3-2"
+
+
+def test_equipment_icons_match_locally_and_reject_close_ties():
+    pytest.importorskip("numpy")
+    with Image.new("RGB", (24, 24), "#185572") as icon, io.BytesIO() as buf:
+        icon.paste("#fde800", (1, 1, 11, 12))
+        icon.paste("#cf1167", (11, 11, 23, 23))
+        icon.save(buf, "PNG")
+        signature = board_icons.icon_signature(buf.getvalue())
+        board = Image.new("RGB", (1280, 720), "#151821")
+        board.paste(icon, (168, 220))
+    assert board_icons.visible_icons(board, {"反曲之弓": signature}) == ["反曲之弓"]
+    assert not board_icons.visible_icons(board, {"甲": signature, "乙": signature})
+
+
+def test_reference_icons_only_fetch_approved_assets_and_skip_failed_requests(monkeypatch):
+    fetch = Mock(return_value=b"signature")
+    monkeypatch.setattr(board_icons, "_fetch", fetch)
+    rows = {str(i): {"type": "基础装备", "name": str(i), "picture": url} for i, url in enumerate([
+        "https://game.gtimg.cn/images/lol/act/jkzlk/equip/1001.png",
+        "https://example.invalid/equip/1002.png", "https://game.gtimg.cn/images/lol/act/jkzlk/../other.png",
+    ])}
+    assert asyncio.run(board_icons.load_icons(rows, lambda: True)) == {"0": b"signature"}
+    fetch.assert_called_once()
+    fetch.side_effect = OSError()
+    assert not asyncio.run(board_icons.load_icons(rows, lambda: True))
+    assert not asyncio.run(board_icons.load_icons(rows, lambda: False))
+    assert fetch.call_count == 2
+
+
+@pytest.fixture
+def board(monkeypatch):
+    host = Mock()
+    session = CompanionSession(host)
+    refs = ReferenceQueries(session)
+    reader = session.local_board = LocalBoardReader(session, refs.catalogue)
+    monkeypatch.setattr(session, "_capture_problem", lambda: "")
+    monkeypatch.setattr(local_board, "foreground_board", lambda path, pid: BOARD)
+    session.start_watching(time.monotonic())
+    session.match_board_pid = BOARD.process_id
+    return SimpleNamespace(session=session, reader=reader, coach=MatchCoach(session, refs, host.logger),
+                           panel=TacticsPanel(session, refs))
+
+
+def test_local_values_supplement_only_verified_own_board_and_never_guess_inventory(board):
+    values = {"round": "3-2", "gold": 54, "health": 67, "shop": ["安妮", "安妮"], "equipment": ["反曲之弓"]}
+    assert supplement({}, values, "opponent_board") == {}
+    assert supplement({"round": "3-3"}, values, "own_board") == {"round": "3-3"}
+    assert "shop" not in supplement({}, values, "own_combat")
+    assert supplement({"shop": ()}, values, "own_board")["shop"] == ()
+    now = time.monotonic()
+    board.reader.reading = BoardReading(values, now, FRAME.fingerprint, board.reader._context(), "")
+    board.session.screen_observation = ScreenObservation("tracked", now, requested=True, fingerprint=FRAME.fingerprint)
+    result = asyncio.run(board.coach.coach(source="screen", observation_id="tracked", focus="position",
+                         screen_context={"view": "own_board", "evidence": "我方标识"}, snapshot={"gold": 46}))
+    assert result["facts"]["round"] == "3-2" and result["facts"]["gold"] == 46
+    assert result["facts"]["health"] == 67 and len(result["facts"]["shop"]) == 2
+    assert result["visible_equipment"] == ["反曲之弓"] and "components" not in result["facts"]
+    assert board.panel.state()["local_board"]["age"] == 0
+    assert not board.reader.matching(bytes([90] * 336), now)
+    assert board.reader.matching(bytes([81] * 336), now + 2) == values
+    assert not board.reader.matching(bytes([81] * 336), now + 4)
+    assert not board.reader.matching(FRAME.fingerprint, now + 13)
+
+
+@pytest.mark.parametrize("action", ["quiet", "new_match", "finish", "expire", "switch", "purchase", "normal"])
+def test_single_flight_ocr_discards_late_answers_and_never_uploads(board, action):
+    started, release = threading.Event(), threading.Event()
+
+    def slow(*_):
+        started.set()
+        release.wait(3)
+        return {"gold": 54}
+
+    reader, session = board.reader, board.session
+    reader.ocr.read = Mock(side_effect=slow)
+
+    async def check():
+        reader.schedule(FRAME)
+        assert await asyncio.to_thread(started.wait, 2)
+        task = reader.task
+        reader.next_scan = 0
+        reader.schedule(FRAME)
+        assert reader.task is task and await reader.self_test() == "busy"
+        if action == "expire":
+            session.expire_watch(session.watch_until)
+        elif action == "switch":
+            session.match_board_pid = 555
+        elif action == "purchase":
+            await board.coach.coach(source="player", focus="position", snapshot={"shop_changed": True, "gold": 51})
+        elif action != "normal":
+            await session.companion(action=action)
+        release.set()
+        await task
+        reader.ocr.read.assert_called_once()
+        if action == "normal":
+            assert (await session.companion(action="status"))["local_board"]["gold"] == 54
+            assert not session.match.view(time.monotonic())[0]
+        else:
+            assert reader.reading is None
+        session.host.ctx.images.upload.assert_not_called()
+        session.host.push_message.assert_not_called()
+        await reader.close()
+        assert reader.reading is None
+
+    asyncio.run(check())
+
+
+def test_old_round_and_other_season_do_not_supply_candidates(board):
+    now = time.monotonic()
+    reader = board.reader
+    board.session.match.update({"round": "4-2"}, "player", now)
+    for stage, version in (("3-2", ""), ("4-2", "old")):
+        reader.reading = BoardReading({"round": stage, "gold": 50}, now, FRAME.fingerprint, reader._context(), version)
+        assert reader.view(now) == {"status": "waiting"}
+        assert reader.matching(FRAME.fingerprint, now) == {}
+
+
+def test_self_test_uses_only_a_fixture_and_recovers_from_an_unavailable_engine(board, monkeypatch):
+    reader = board.reader
+    board.session.set_mode("quiet")
+    capture = Mock()
+    monkeypatch.setattr(local_board, "capture_game", capture)
+    reader.ocr.self_test = Mock(side_effect=[ImportError(), True])
+
+    async def check():
+        reader.schedule()
+        assert reader.task is None
+        assert await reader.self_test() == "failed"
+        assert await reader.self_test() == "ready"
+        assert reader.view(time.monotonic()) is None
+        capture.assert_not_called()
+        assert board.session.screen_observation is None
+
+    asyncio.run(check())

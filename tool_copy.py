@@ -7,7 +7,7 @@ COMPANION_ACTION_DESCRIPTION = (
     "watch=明确开启边看边聊，允许定时取图。quiet=停止看图，继续陪聊。"
     "review=局内回看刚才的建议或已发生的操作，也可查指定回合。"
     "follow_up=接最近一次战术建议，填写 follow_up。"
-    "finish=玩家明确说打完了或请求赛后复盘，结束本局。stop=结束陪伴。status=查询陪伴状态。"
+    "finish=玩家明确说打完了或请求赛后复盘，结束本局。stop=结束陪伴。status=查询陪伴状态和最新本地读盘候选。"
     "reaction=玩家明确报出单轮或整局胜负，填写 outcome 并回应情绪，继续陪伴。"
     "persona=玩家明确要求切换金铲铲陪玩人设，填写 persona。"
     "game_mode=玩家明确要求切换聊天模式，填写 game_mode；切到游戏聊天并说了在玩什么时同时填 game。"
@@ -36,6 +36,7 @@ COMPANION_TOOL_DESCRIPTION = (
     "只做切换时不执行 start 或其他对局操作。"
     "问「刚才推荐了哪个强化」「我在 4-2 选了什么」「刚才是谁建议搜多少金」时用 review。"
     "需要看画面时按玩家指示选 look 或 watch。观察结果会另行送达，等实际收到画面再评论。"
+    "local_board 是本地识别候选，age 是秒数。只报告实际读到的字段。装备归属、商店是否买走及棋盘归属都要核实，玩家口述优先。"
     "返回 vision_confirmation 时，告知截图去向和使用范围，等待玩家下一句明确同意。原操作是 look 就确认单次，是 watch 就确认连续，传 confirm_vision=true。"
     "玩家问现在该怎么打时用 jcc_coach。查当前版本的具体资料用 jcc_knowledge。"
 )

@@ -30,6 +30,10 @@ Lanlan 实时语音回合恢复和离线思考请求的 17 张图片上限需要
 
 ## 近期更新
 
+- 0.10.1 加入本地读盘。开启「边看边聊」后，空闲时约每 6 秒检查一次前台棋盘。战术面板「本局」显示最多 12 秒的候选读数。可问「本地读到了什么」，或在陪伴页点「本地识别自检」检查内置 OCR，样例在内存中生成。
+- 本地识别使用猫娘计划附带的中文 RapidOCR。回合按位置和格式核对，金币需有文字或金币图标，血量需有明确文字或本人标识。商店按画面从左到右显示读到的弈子，保留重名。装备名按赛季图鉴核对，基础装备与常规成装还会比对官网图标。画面可见装备仅供核对归属，空闲背包与已穿装备仍需单独确认。
+- 在己方视角得到确认后，教练只用最近 3 秒内、画面特征吻合且回合相容的读数补缺。玩家口述和当前问题中已有的数字优先。OCR 在本机运行，图标比对会下载官网公开参考图。单次看图、云端视觉和语音共享仍按各自的授权处理。
+- **Local recognition** runs during Watch and chat. The Match page shows recent candidate readings for round, gold, explicitly labeled player health, shop cards and visible items. The companion page offers a local sample test. The plugin fetches public item references from the official catalogue and compares them locally.
 - 0.10.0 优先复用猫娘计划在语音中已经送到模型的共享棋盘，支持直接提问和画面变化后提前分析。回到安静陪聊时，插件停止自动检查。
 - 0.9.80 插件启动后第一次检查游戏进程时，在后台预取常用资料。修复了 0.9.79 在宿主结束启动阶段时预取可能被取消的问题。长局中会自动补齐到期的资料。
 - 0.9.78 对局问答优先给出下一步。单次提问等待官网资料的预算从 6 秒缩短到 2 秒，连续追问复用同一次下载。官网较慢时先按已确认的局面回答，稍后可以再问。云端识别、生成和播音另计。

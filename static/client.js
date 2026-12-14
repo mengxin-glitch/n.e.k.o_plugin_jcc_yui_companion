@@ -1,7 +1,7 @@
 import { startupMessages } from "./startup-locales.js";
 
 const companionActions = new Set([
-  "companion_control", "companion_vision", "set_launch_invitation", "set_companion_persona",
+  "companion_control", "companion_vision", "test_local_board", "set_launch_invitation", "set_companion_persona",
   "set_game_chat_mode", "answer_launch_invitation", "set_event_narration",
 ]);
 

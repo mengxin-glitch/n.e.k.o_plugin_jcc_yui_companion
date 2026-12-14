@@ -1,0 +1,199 @@
+"""Run at most one local OCR pass, scoped to the current authorized board."""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from dataclasses import dataclass
+
+from .board_icons import load_icons
+from .board_ocr import BoardOCR
+from .capture import CaptureUnavailable, Frame, capture_game
+from .live_dialogue import cancel_background_tasks
+from .shared_screen import foreground_board
+
+SCAN_INTERVAL = 6.0
+READING_TTL = 12.0
+
+
+@dataclass(frozen=True)
+class BoardReading:
+    values: dict
+    observed_at: float
+    fingerprint: bytes
+    context: tuple
+    season: str
+
+
+def supplement(snapshot: dict, values: dict, view: str) -> dict:
+    """Keep explicit facts and inventory ownership with the existing coach."""
+    if view not in ("own_board", "own_combat"):
+        return snapshot
+    if snapshot.get("round") and values.get("round") not in (None, snapshot["round"]):
+        return snapshot
+    merged = snapshot.copy()
+    for key in ("round", "gold", "health"):
+        if key in values:
+            merged.setdefault(key, values[key])
+    if view == "own_board" and "shop" not in merged and len(values.get("shop", [])) >= 2:
+        merged["shop"] = tuple({"name": name} for name in values["shop"])
+    return merged
+
+
+class LocalBoardReader:
+    def __init__(self, session, catalogue):
+        self.session = session
+        self.catalogue = catalogue
+        self.ocr = BoardOCR()
+        self.reading: BoardReading | None = None
+        self.task = None
+        self.icon_task = None
+        self.next_scan = 0.0
+        self.icon_version = None
+        self.icons = {}
+        self.status = "waiting"
+        self.test_status = ""
+        self.revision = 0
+        self.closed = False
+
+    def _context(self):
+        session = self.session
+        return (session.role, session.match_generation, session.watch_revision, self.revision, session.match_board_pid,
+                session.game_executable)
+
+    def _active(self, context, now):
+        session = self.session
+        return (not self.closed and context == self._context() and session.vision_acknowledged
+                and session.mode == "watching" and now < session.watch_until and not session.path_error
+                and not session.match_needs_confirmation and not session.match_outcome and not session.waiting_for_board)
+
+    def clear(self):
+        self.revision += 1
+        self.reading = None
+        self.next_scan = 0.0
+        self.status = "waiting"
+
+    async def self_test(self) -> str:
+        if self.closed or (self.task and not self.task.done()):
+            return "busy"
+        self.test_status = "checking"
+        self.task = asyncio.create_task(self._test_engine())
+        await asyncio.shield(self.task)
+        return self.test_status
+
+    async def _test_engine(self):
+        try:
+            passed = await asyncio.to_thread(self.ocr.self_test)
+            self.test_status = "ready" if passed else "failed"
+        except Exception as error:
+            self.test_status = "failed"
+            self.session.host.logger.warning(f"金铲铲本地识别自检失败（{type(error).__name__}）")
+
+    def view(self, now: float) -> dict | None:
+        """Caller holds the session lock. Do not return pixels or unrestricted OCR text."""
+        if not self._active(self._context(), now):
+            return None
+        reading = self.reading
+        if not reading or reading.context != self._context() or not 0 <= now - reading.observed_at <= READING_TTL:
+            return {"status": self.status if self.status != "read" else "waiting"}
+        season = self.catalogue.cached_season()
+        if reading.season != (season.version if season else ""):
+            return {"status": "waiting"}
+        if self.session.match.current_round and reading.values.get("round") not in (None, self.session.match.current_round):
+            return {"status": "waiting"}
+        return {"status": "read", "age": max(0, int(now - reading.observed_at)), **reading.values}
+
+    def matching(self, fingerprint: bytes, now: float) -> dict:
+        reading = self.reading
+        if not reading or len(fingerprint) != 336 or len(reading.fingerprint) != 336:
+            return {}
+        state = self.view(now)
+        if not state or state["status"] != "read":
+            return {}
+        # A 24x14 comparison alone cannot establish that a small number did not change.
+        if now - reading.observed_at > 3:
+            return {}
+        delta = [abs(a - b) for a, b in zip(reading.fingerprint, fingerprint)]
+        if max(delta) > 8 or sum(delta) > len(delta) * 2:
+            return {}
+        return reading.values
+
+    def schedule(self, frame: Frame | None = None):
+        """Called under the session lock. Never queue stale frames behind a slow inference."""
+        context, now = self._context(), time.monotonic()
+        if (not self._active(context, now) or (self.task and not self.task.done())
+                or self.session.pending_look or self.session.conversation_busy(now)):
+            return
+        if now < self.next_scan or (frame is None and self.session.match_board_pid is None):
+            return
+        self.next_scan = now + SCAN_INTERVAL
+        self.task = asyncio.create_task(self._run(context, frame))
+
+    async def _refresh_icons(self, version, equipment):
+        def active():
+            with self.session.lock:
+                return self._active(self._context(), time.monotonic()) and version == self.icon_version
+
+        try:
+            icons = await load_icons(equipment, active)
+        except Exception as error:
+            self.session.host.logger.debug(f"金铲铲图标比对暂缓（{type(error).__name__}）")
+            return
+        if active():
+            self.icons = icons
+        elif not self.icons:
+            self.icon_version = None
+
+    async def _run(self, context, frame):
+        session = self.session
+        try:
+            path, pid = session.game_executable, session.match_board_pid
+            with session.lock:
+                if not self._active(context, time.monotonic()) or session.conversation_busy(time.monotonic()):
+                    return
+            now = time.monotonic()
+            if frame is None:
+                frame = await asyncio.to_thread(capture_game, path)
+            if not frame or pid not in (None, frame.window.process_id) or foreground_board(path, pid) != frame.window:
+                with session.lock:
+                    if context == self._context():
+                        self.reading = None
+                return
+            with session.lock:
+                if not self._active(context, time.monotonic()):
+                    return
+                self.status = "reading"
+            season = self.catalogue.cached_season()
+            version = season.version if season else ""
+            heroes = self.catalogue.cached_rows("herourl")
+            equipment = self.catalogue.cached_rows("equipurl")
+            if self.icon_version != version and equipment and (not self.icon_task or self.icon_task.done()):
+                self.icons = {}
+                self.icon_version = version
+                self.icon_task = asyncio.create_task(self._refresh_icons(version, equipment))
+            icons = self.icons if self.icon_version == version else {}
+            values = await asyncio.to_thread(self.ocr.read, frame.jpeg, heroes, equipment, icons)
+            if foreground_board(path, pid) != frame.window:
+                values = {}
+            with session.lock:
+                if not self._active(context, time.monotonic()):
+                    return
+                self.status = "read" if values else "waiting"
+                self.reading = BoardReading(values, now, frame.fingerprint, context, version) if values else None
+        except CaptureUnavailable:
+            return
+        except Exception as error:
+            with session.lock:
+                if self._active(context, time.monotonic()):
+                    self.reading = None
+                    self.status = "unavailable" if isinstance(error, (ImportError, OSError, RuntimeError)) else "waiting"
+                    if self.status == "unavailable":
+                        self.next_scan = time.monotonic() + 60
+            session.host.logger.debug(f"金铲铲本地读盘暂缓（{type(error).__name__}）")
+
+    async def close(self):
+        self.closed = True
+        self.clear()
+        await cancel_background_tasks((self.task, self.icon_task))
+        self.icons = {}
+        self.ocr.engine = None

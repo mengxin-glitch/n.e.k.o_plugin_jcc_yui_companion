@@ -172,6 +172,14 @@ class OfficialCatalogue:
         entry = self._cache.get("season")
         return entry.payload if entry and time.monotonic() < entry.expires else None
 
+    def cached_rows(self, resource: str) -> dict:
+        """A local reader must never wait on a catalogue fetch or mix two patches."""
+        season = self.cached_season()
+        if season is None or resource not in season.urls:
+            return {}
+        entry = self._cache.get(self._table_key(season, resource))
+        return entry.payload if entry and time.monotonic() < entry.expires else {}
+
     def answer_version(self) -> tuple:
         """Invalidate deferred chat answers as soon as a table expires or is replaced."""
         now = time.monotonic()

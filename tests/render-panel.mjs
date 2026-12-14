@@ -25,7 +25,7 @@ const analysis = {
 function context(id, locale, messages) {
   const main = id === "main";
   const actions = main
-    ? ["companion_control", "companion_vision", "set_event_narration", "set_game_chat_mode", "answer_launch_invitation"]
+    ? ["companion_control", "companion_vision", "test_local_board", "set_event_narration", "set_game_chat_mode", "answer_launch_invitation"]
     : ["tactics_equipment", "tactics_analyze", "tactics_lineups", "tactics_search", "tactics_reaction",
       "tactics_explain", "tactics_auto_explain"];
   const state = main ? {
@@ -43,6 +43,8 @@ function context(id, locale, messages) {
     },
   } : {
     role: "YUI", facts: {}, analysis,
+    local_board: { status: "read", age: 4, gold: 54, round: "3-2", health: 67,
+      shop: ["金克丝", "扎克", "金克丝", "莉莉娅", "布隆"], equipment: ["鬼索的狂暴之刃", "反曲之弓"] },
     lineups: { mode: "browse", status: "ok", entries: [{ lineup_id: "123", name: "射手阵容", units: ["甲"], carries: [] }] },
     explain_tokens: { "lineup.123": "a".repeat(24), craft: "b".repeat(24), scout: "c".repeat(24),
       matchup: "d".repeat(24), augments: "e".repeat(24) },
@@ -77,7 +79,8 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
           const body = route.request().postDataJSON();
           const action = url.pathname.split("/").at(-1);
           const isInvitation = action === "answer_launch_invitation";
-          if (body.surface_id !== (isInvitation ? "main" : "tactics") || route.request().headers()["x-csrf-token"] !== "fixture") {
+          const isMain = isInvitation || action === "test_local_board";
+          if (body.surface_id !== (isMain ? "main" : "tactics") || route.request().headers()["x-csrf-token"] !== "fixture") {
             errors.push("Unexpected surface or missing token");
           }
           if (isInvitation) {
@@ -85,6 +88,8 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
               errors.push("Unexpected launch response");
             }
             delete states.main.state.launch_invitation;
+          } else if (action === "test_local_board") {
+            states.main.state.local_test = "ready";
           } else if (action === "tactics_auto_explain") {
             states.tactics.state.auto_explain = body.args.enabled;
           } else if (action === "tactics_explain") {
@@ -113,6 +118,9 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
           contentType: { html: "text/html; charset=utf-8", js: "text/javascript", css: "text/css", svg: "image/svg+xml" }[asset.split(".").at(-1)] });
       });
       await page.goto(`${pageUrl}?locale=${locale}`);
+      await page.locator(".jcc-local-reading").getByText(messages["tactics.localReading"].replace("{age}", "4")).waitFor();
+      assert.match(await page.locator(".jcc-local-reading").innerText(), /金克丝 · 扎克 · 金克丝/);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
       await page.locator(".jcc-urgent").getByText(messages["panel.invite"], { exact: true }).waitFor();
       await page.locator(".jcc-urgent").getByRole("button", { name: messages["panel.acceptAndWatch"] }).waitFor();
       await page.locator(".jcc-urgent").getByRole("button", { name: messages["panel.skipInvite"] }).click();
@@ -152,6 +160,8 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
       assert.equal(await toggle.isChecked(), true);
       await page.locator(".jcc-nav-button").filter({ hasText: messages["desktop.companion"] }).click();
       await page.getByText(messages["panel.noPlaybackReceipt"]).waitFor();
+      await page.getByRole("button", { name: messages["panel.localTest"] }).click();
+      await page.getByText(messages["panel.localReady"], { exact: true }).waitFor();
       await page.getByText(messages["panel.sharedBoard"].replace("{seconds}", "3"), { exact: true }).waitFor();
       await page.locator(".jcc-call-history summary").click();
       for (const status of ["still_working", "clarify", "no_offer"]) {

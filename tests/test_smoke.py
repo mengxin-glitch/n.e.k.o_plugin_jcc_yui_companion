@@ -42,7 +42,7 @@ def test_manifest_lists_panel_actions_when_the_host_falls_back_from_package_meta
     entries = {entry["id"] for entry in plugin["entries"]}
     assert entries == {
         "companion_control", "companion_vision", "set_launch_invitation", "set_companion_persona", "answer_launch_invitation",
-        "set_game_chat_mode", "set_event_narration",
+        "set_game_chat_mode", "set_event_narration", "test_local_board",
         "tactics_explain", "tactics_auto_explain",
         "tactics_lineups", "tactics_equipment", "tactics_reaction", "tactics_ask_reaction",
         "tactics_search", "tactics_refresh_catalogue", "tactics_analyze",

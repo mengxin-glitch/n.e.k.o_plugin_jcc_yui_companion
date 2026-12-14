@@ -7,7 +7,7 @@ import base64
 import io
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .capture import Window, capture_game, is_board_target, windows_api
 from .voice_status import connection_state, read_connection
@@ -24,6 +24,7 @@ class SharedBoard:
     observed_at: float
     fingerprint: bytes
     window: Window
+    jpeg: bytes = field(default=b"", repr=False)
 
 
 def frame_reader(host):
@@ -114,7 +115,8 @@ async def read_shared_board(host, role: str, path: str, pid: int | None, *, sinc
         age = time.time() - record.captured_at
         if not 0 <= age <= MAX_FRAME_AGE or not authorized() or foreground_board(path, pid) != window:
             return None
-        return SharedBoard(record.frame_id, time.monotonic() - age, fingerprint, window)
+        return SharedBoard(record.frame_id, time.monotonic() - age, fingerprint, window,
+                           base64.b64decode(record.image_base64, validate=True))
     except Exception as error:
         # This interface is optional in older hosts. Never log image data or exception text.
         host.logger.debug(f"金铲铲共享画面暂不可用（{type(error).__name__}）")

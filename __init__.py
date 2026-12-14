@@ -27,6 +27,7 @@ from .game_chat import CHAT_GAME_PARAMETER, CHAT_MODE_PARAMETER
 from .game_profiles import JCC_GAME
 from .invitation import INVITE_ACTION, INVITE_DECISIONS, answer_launch_invitation, dismiss_invitation
 from .live_dialogue import cancel_background_tasks
+from .local_board import LocalBoardReader
 from .match_input import TOOL_PARAMETERS as COACH_PARAMETERS
 from .observation import BoardObservation
 from .personas import PERSONA_PARAMETER
@@ -45,6 +46,7 @@ class YuiJccCompanion(NekoPluginBase):
         super().__init__(ctx)
         self.session = CompanionSession(self)
         self.references = ReferenceQueries(self.session)
+        self.session.local_board = LocalBoardReader(self.session, self.references.catalogue)
         self.match_coach = MatchCoach(self.session, self.references, self.logger)
         self.tactics = TacticsPanel(self.session, self.references)
         self.observation = BoardObservation(self, self.session)
@@ -72,6 +74,8 @@ class YuiJccCompanion(NekoPluginBase):
             if invitation:
                 await dismiss_invitation(self, invitation)
             await cancel_background_tasks(tasks)
+            if self.session.local_board:
+                await self.session.local_board.close()
             await self.session.live.close()
             await self.references.catalogue.close()
             await self.session.voice.close()
@@ -122,6 +126,8 @@ class YuiJccCompanion(NekoPluginBase):
     async def companion_state(self):
         status = await self.session.companion(action="status", from_panel=True)
         status["sharing_supported"] = callable(frame_reader(self))
+        if self.session.local_board:
+            status["local_test"] = self.session.local_board.test_status
         status["dedicated_panel_available"] = self.dedicated_panel_available
         status["catalogue"] = self.references.catalogue.season_status()
         status["equipment_catalogue"] = self.references.catalogue.resource_status("equipurl")
@@ -451,6 +457,17 @@ class YuiJccCompanion(NekoPluginBase):
         if "mode" not in result:
             return Err(SdkError(result["message"]))
         return Ok(result)
+
+    @ui.action(label=tr("panel.localTest", default="Test local recognition"), refresh_context=True)
+    @plugin_entry(
+        id="test_local_board",
+        input_schema={"type": "object", "additionalProperties": False},
+        metadata={"agent_auto": False},
+        persist=False,
+        timeout=15,
+    )
+    async def test_local_board(self, **_):
+        return Ok({"status": await self.session.local_board.self_test()})
 
     @ui.action(label=tr("panel.inviteOnLaunch", default="Invite me when Golden Spatula opens"), refresh_context=True)
     @plugin_entry(

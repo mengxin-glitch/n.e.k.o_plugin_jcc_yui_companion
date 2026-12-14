@@ -21,6 +21,7 @@ JCC_GAME_CHAT_GUIDE = (
     "玩家正在玩金铲铲之战。问对局、资料或要看棋盘时照常用 jcc_ 工具。"
     "实时语音已共享棋盘，玩家问眼前局面时，优先用 jcc_coach 的 source=shared 和 screen_context，"
     "把刚看到的事实放进 snapshot。看不清时只问决定答案的一项。"
+    "玩家问本地识别结果或商店读数时用 jcc_companion 的 status 查 local_board。"
 )
 
 OTHER_GAME_CHAT_GUIDE = (
@@ -131,6 +132,7 @@ EQUIPMENT_GUIDE = (
 
 
 SCREEN_ANSWER_GUIDE = (
+    "visible_equipment 只是画面上出现的装备候选，先确认在背包还是已经穿上。"
     "根据 screen.view 说明当前看的棋盘。"
     "screen.own_units 和 screen.opponent_units 只表示这张画面里辨认出的棋子。"
     "一侧名单为空时，说明该侧的棋子还没认出来。归属有冲突时按 rules.question 核对。"

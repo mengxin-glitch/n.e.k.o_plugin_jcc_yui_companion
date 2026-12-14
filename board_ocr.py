@@ -1,0 +1,175 @@
+"""Extract a small allowlist of HUD values from a verified game window."""
+
+from __future__ import annotations
+
+import io
+import re
+import unicodedata
+from dataclasses import dataclass
+
+from .catalogue_entries import champion_name_and_form, normalize
+from .match_input import clean_round
+from .pool import catalogue_roster
+
+
+@dataclass(frozen=True)
+class Label:
+    text: str
+    score: float
+    left: int
+    top: int
+    right: int
+    bottom: int
+
+    @property
+    def x(self):
+        return (self.left + self.right) / 2
+
+    @property
+    def y(self):
+        return (self.top + self.bottom) / 2
+
+
+def labels(output, width: int, height: int) -> list[Label]:
+    result = []
+    for points, text, score, *_ in (output or [])[:160]:
+        if not isinstance(text, str) or not 0.85 <= float(score) <= 1 or len(points) != 4:
+            continue
+        text = re.sub(r"\s+", "", unicodedata.normalize("NFKC", text))
+        if not 1 <= len(text) <= 30:
+            continue
+        xs, ys = zip(*points)
+        left, right = max(0, round(min(xs))), min(width, round(max(xs)))
+        top, bottom = max(0, round(min(ys))), min(height, round(max(ys)))
+        if right > left and bottom > top:
+            result.append(Label(text, float(score), left, top, right, bottom))
+    return result
+
+
+def _gold_icon(image, label: Label) -> bool:
+    side = label.bottom - label.top
+    # A gold coin immediately left of the number distinguishes cash from the streak counter.
+    bounds = (max(0, label.left - round(1.55 * side)), label.top, label.left, label.bottom)
+    if bounds[2] - bounds[0] < side * 0.6:
+        return False
+    with image.crop(bounds).resize((12, 10)) as patch:
+        pixels = patch.load()
+        colors = (pixels[x, y] for x in range(12) for y in range(10))
+        gold = sum(r >= 160 and g >= 123 and r - b >= 48 and g - b >= 24 for r, g, b in colors)
+        return 14 <= gold <= 96
+
+
+def _unique(values: set):
+    return next(iter(values)) if len(values) == 1 else None
+
+
+def _shop_row(offers: list[tuple[Label, str]], width: int, height: int) -> list[str]:
+    if not offers:
+        return []
+    groups = [[offer for offer in offers if abs(offer[0].y - box.y) < height * 0.035] for box, _ in offers]
+    row = sorted(max(groups, key=len), key=lambda item: item[0].x)
+    cards = []
+    previous = -width
+    for box, name in row:
+        if box.x - previous < width * 0.065:
+            continue
+        cards.append(name)
+        previous = box.x
+    return cards if len(cards) <= 5 else []
+
+
+def parse_board(image, boxes: list[Label], heroes: dict, equipment: dict) -> dict:
+    """Use local coordinates for digits and exact seasonal names. Discard all other text."""
+    w, h = image.size
+    if any(any(word in box.text for word in ("阵容详情", "阵容推荐", "推荐阵容", "阵容排行", "战绩详情", "对局回顾"))
+           for box in boxes if box.y < h * 0.25):
+        return {}
+    names = {normalize(name): name for row in catalogue_roster(heroes).values()
+             if (name := champion_name_and_form(row.get("name"))[0])}
+    items = {normalize(row["name"]): row["name"] for row in equipment.values()
+             if row.get("name") and str(row.get("type")) != "-1"}
+    rounds, gold, health = set(), set(), set()
+    shop, visible = [], []
+    for box in boxes:
+        x, y, text = box.x / w, box.y / h, box.text
+        if 0.18 < x < 0.82 and y < 0.17 and box.score >= 0.92:
+            match = re.fullmatch(r"(?:阶段|回合)?([1-9][-–—][1-7])", text)
+            if match and (stage := clean_round(match[1])):
+                rounds.add(stage)
+        if y > 0.60 and box.score >= 0.93:
+            if match := re.fullmatch(r"(?:金币|金钱|金)[:：]?(\d{1,3})", text):
+                gold.add(int(match[1]))
+            elif (re.fullmatch(r"(?:0|[1-9]\d{0,2})", text) and 0.12 < x < 0.86
+                  and _gold_icon(image, box)):
+                gold.add(int(text))
+        if box.score >= 0.94:
+            match = re.fullmatch(r"(?:我的血量|我方血量|当前血量|本人|我|血量|生命值|HP)[:：]?(\d{1,3})", text, re.I)
+            if match and 1 <= int(match[1]) <= 150 and (x > 0.68 or y > 0.65 or y < 0.16):
+                health.add(int(match[1]))
+            elif x > 0.76 and re.fullmatch(r"[1-9]\d{0,2}", text) and int(text) <= 150:
+                if any(marker.text in ("我", "本人", "我方", "我的血量") and marker.x > w * 0.67
+                       and 0 < box.x - marker.x < w * 0.25 and abs(marker.y - box.y) < h * 0.016
+                       for marker in boxes):
+                    health.add(int(text))
+        key = normalize(text)
+        if y >= 0.79 and 0.075 < x < 0.96 and box.score >= 0.92 and key in names:
+            shop.append((box, names[key]))
+        if key in items and box.score >= 0.87 and len(key) >= 2:
+            visible.append(items[key])
+    result = {key: value for key, values in (("round", rounds), ("gold", gold), ("health", health))
+              if (value := _unique(values)) is not None}
+    if "round" not in result and "gold" not in result:
+        return {}
+    if cards := _shop_row(shop, w, h):
+        result["shop"] = cards
+    if visible:
+        result["equipment"] = list(dict.fromkeys(visible))[:12]
+    return result
+
+
+class BoardOCR:
+    """One CPU engine per plugin worker. Load lazily, outside the voice event loop."""
+
+    def __init__(self):
+        self.engine = None
+
+    def prepare(self):
+        if self.engine is None:
+            from rapidocr_onnxruntime import RapidOCR
+
+            self.engine = RapidOCR(intra_op_num_threads=2, inter_op_num_threads=1,
+                                   det_limit_type="max", det_limit_side_len=1280)
+
+    def self_test(self) -> bool:
+        """Exercise the packaged detector, recognizer and parser on an in-memory fixture."""
+        from PIL import Image, ImageDraw, ImageFont
+
+        with Image.new("RGB", (640, 360), "#152637") as image, io.BytesIO() as buf:
+            draw = ImageDraw.Draw(image)
+            font = ImageFont.load_default(size=32)
+            draw.text((295, 4), "3-2", font=font, fill="#fffccc")
+            draw.ellipse((288, 292, 312, 318), fill="#ebc241")
+            draw.text((319, 285), "54", font=font, fill="#f8f3d8")
+            image.save(buf, "PNG")
+            return self.read(buf.getvalue(), {}, {}, {}) == {"round": "3-2", "gold": 54}
+
+    def read(self, data: bytes, heroes: dict, equipment: dict, icons: dict) -> dict:
+        from PIL import Image
+
+        from .board_icons import visible_icons
+
+        self.prepare()
+        with Image.open(io.BytesIO(data), formats=["JPEG", "PNG"]) as raw:
+            if raw.width * raw.height > 4096 * 2160:
+                return {}
+            raw.thumbnail((1600, 1280), Image.Resampling.LANCZOS)
+            image = raw.convert("RGB")
+        with image:
+            output, _ = self.engine(image, use_cls=False)
+            result = parse_board(image, labels(output, *image.size), heroes, equipment)
+            if result and icons:
+                named = result.get("equipment", [])
+                matched = visible_icons(image, icons)
+                if matched:
+                    result["equipment"] = list(dict.fromkeys([*named, *matched]))[:12]
+            return result

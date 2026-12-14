@@ -57,6 +57,7 @@ type CompanionState = {
   look_feedback?: string
   vision_acknowledged?: boolean
   sharing_supported?: boolean
+  local_test?: string
   last_board_source?: "shared" | "window"
   last_board_age?: number
   vision_tokens?: { look: string; watch: string }
@@ -93,6 +94,7 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
   const [error, setError] = useState("")
   const [displayMode, setDisplayMode] = useState<DisplayMode>("normal")
   const control = actions.find((action) => action.id === "companion_control")
+  const localTest = actions.find((action) => action.id === "test_local_board")
   const vision = actions.find((action) => action.id === "companion_vision")
   const invitation = actions.find((action) => action.id === "set_launch_invitation")
   const answerInvitation = actions.find((action) => action.id === "answer_launch_invitation")
@@ -464,6 +466,16 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
               {!state.voice.receipts && <Text>{t("panel.noPlaybackReceipt")}</Text>}
             </Inline>
           </div>
+        )}
+        {localTest && (
+          <Inline gap={8} wrap align="center">
+            <ActionButton action={localTest} values={{}} tone="default" onResult={clearError} onError={showError}>
+              {t("panel.localTest")}
+            </ActionButton>
+            {state?.local_test === "ready" && <StatusBadge tone="success">{t("panel.localReady")}</StatusBadge>}
+            {state?.local_test === "failed" && <StatusBadge tone="warning">{t("panel.localFailed")}</StatusBadge>}
+            {state?.local_test === "checking" && <Text>{t("panel.localChecking")}</Text>}
+          </Inline>
         )}
         {state?.live && (
           <details className="jcc-call-history">

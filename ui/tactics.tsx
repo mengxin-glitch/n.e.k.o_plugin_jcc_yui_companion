@@ -52,6 +52,15 @@ type LineupResult = {
   stale: boolean
 }
 type TacticsState = {
+  local_board?: {
+    status: "waiting" | "reading" | "unavailable" | "read"
+    age?: number
+    gold?: number
+    health?: number
+    round?: string
+    shop?: string[]
+    equipment?: string[]
+  } | null
   role?: string
   auto_explain?: boolean
   explain_tokens?: Record<string, string>
@@ -656,6 +665,26 @@ function TabBar({ options, current, t, onSelect }: {
   )
 }
 
+function LocalReading({ reading, t }: { reading: NonNullable<TacticsState["local_board"]>; t: Translate }) {
+  const numbers = (["round", "gold", "health"] as const)
+    .filter(key => reading[key] != null)
+    .map(key => `${t(`tactics.metricLabel.${key}`)} ${reading[key]}`)
+  return (
+    <div className="jcc-local-reading" style={{ marginTop: "12px", borderTop: "1px solid #ffffff30", paddingTop: "10px", fontSize: "13px", lineHeight: 1.65, overflowWrap: "anywhere" }}>
+      {reading.status === "read" ? (
+        <>
+          <span style={{ color: "#88dfcd" }}>{t("tactics.localReading", { age: reading.age ?? 0 })}</span>
+          {numbers.length > 0 && <div>{numbers.join(" · ")}</div>}
+          {reading.shop?.length && <div>{t("tactics.localShop", { names: reading.shop.join(" · ") })}</div>}
+          {reading.equipment?.length && <div>{t("tactics.localEquipment", { names: reading.equipment.join(" · ") })}</div>}
+        </>
+      ) : (
+        <span>{t(reading.status === "unavailable" ? "tactics.localUnavailable" : "tactics.localWaiting")}</span>
+      )}
+    </div>
+  )
+}
+
 function HeroHeader({ state, role, t, extra }: { state?: TacticsState | null; role: string; t: Translate; extra?: any }) {
   const facts = state?.facts ?? {}
   const winStreak = Number(facts.win_streak ?? 0)
@@ -670,14 +699,14 @@ function HeroHeader({ state, role, t, extra }: { state?: TacticsState | null; ro
   let heading = target ? t("tactics.heroTarget", { name: target.lineup.name }) : t("tactics.heroNoTarget")
   if (ended) heading = t(ended === "match_win" ? "tactics.outcome.match_win" : "tactics.matchEnded")
   else if (checking) heading = t("tactics.confirmMatch")
-  else if (!showMetrics && !target) heading = t("tactics.preMatch")
+  else if (!showMetrics && !target && !state?.local_board) heading = t("tactics.preMatch")
   return (
     <div className="jcc-match-hero" data-stage={ended ? "ended" : showMetrics ? "live" : "ready"} style={{ borderRadius: "8px", padding: "16px", background: "#253039", color: "#fff" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
         <div>
           <div style={{ fontSize: "12px", opacity: 0.85 }}>{t("tactics.heroCompanion", { role })}</div>
           <div className="jcc-match-title" style={{ fontSize: "18px", fontWeight: 700 }}>{heading}</div>
-          {!checking && !ended && !showMetrics && !target && <p className="jcc-opening-line">{t("tactics.noFacts")}</p>}
+          {!checking && !ended && !showMetrics && !target && !state?.local_board && <p className="jcc-opening-line">{t("tactics.noFacts")}</p>}
         </div>
         <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", alignItems: "center" }}>
           {streak && !checking && !ended && (
@@ -688,6 +717,7 @@ function HeroHeader({ state, role, t, extra }: { state?: TacticsState | null; ro
           {extra}
         </div>
       </div>
+      {!checking && !ended && state?.local_board && <LocalReading reading={state.local_board} t={t} />}
       {showMetrics && (
         <div className="jcc-metrics" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(112px, 100%), 1fr))", gap: "8px", marginTop: "12px" }}>
           {metrics.map(key => {
