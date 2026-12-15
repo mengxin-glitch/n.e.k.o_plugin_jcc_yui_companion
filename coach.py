@@ -342,11 +342,12 @@ class MatchCoach:
                 return {"status": "expired", "message": "已有更新的对局信息。请按最近一轮继续聊。"}
             elif snapshot and not example:
                 session.match_revision += 1
-            if disputed_bar and first_screen_read:
-                removed = match.discard_screen_inventory(observed_at)
-                if removed and not snapshot:
+            inventory_removed = False
+            if first_screen_read and screen["view"] == "own_board" and session.local_board:
+                inventory_removed = match.discard_screen_inventory(observed_at, snapshot)
+                if inventory_removed and not snapshot:
                     session.match_revision += 1
-            board_updated = not example and (bool(snapshot) or (disputed_bar and first_screen_read))
+            board_updated = not example and (bool(snapshot) or inventory_removed or (disputed_bar and first_screen_read))
             if board_updated:
                 session.retire_tips()
                 if source == "player" and session.pending_look and session.pending_look.shared_retry:

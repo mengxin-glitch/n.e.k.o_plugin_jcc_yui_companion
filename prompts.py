@@ -139,9 +139,12 @@ EQUIPMENT_GUIDE = (
 )
 
 
-SCREEN_ANSWER_GUIDE = (
-    "item_bar 是左侧栏的候选，可能漏格。只按 facts 确认库存，缺少依据时说没看清，禁止补猜装备或穿戴者。"
+ITEM_BAR_GUIDE = (
+    "item_bar 是左侧栏的候选，可能漏格。只按 facts 或玩家口述确认库存，缺少依据时说没看清，禁止补猜装备或穿戴者。"
     "possible_recipes 是根据候选图标查到的独立备选。用「如果这两件还在，就能合…」，不要把共用散件的方案一起推荐。"
+)
+
+SCREEN_ANSWER_GUIDE = ITEM_BAR_GUIDE + (
     "visible_equipment 只是画面上出现的装备候选，先确认在背包还是已经穿上。"
     "根据 screen.view 说明当前看的棋盘。"
     "screen.own_units 和 screen.opponent_units 只表示这张画面里辨认出的棋子。"

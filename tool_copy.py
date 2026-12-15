@@ -41,6 +41,7 @@ COMPANION_TOOL_DESCRIPTION = (
     "问「刚才推荐了哪个强化」「我在 4-2 选了什么」「刚才是谁建议搜多少金」时用 review。"
     "需要看画面时按玩家指示选 look 或 watch。观察结果会另行送达，等实际收到画面再评论。"
     "问当前装备、商店、金币、回合先用 status 查 local_board。age 是秒数，item_bar 是左侧栏候选。"
+    "追问能合什么时再查一次 status，只按这次的 possible_recipes 说候选组合。"
     "只报告读到的字段，缺失就说没看清。装备归属、商店是否买走及棋盘归属都要核实，玩家口述优先。"
     "返回 vision_confirmation 时，告知截图去向和使用范围，等待玩家下一句明确同意。原操作是 look 就确认单次，是 watch 就确认连续，传 confirm_vision=true。"
     "玩家问现在该怎么打时用 jcc_coach。查当前版本的具体资料用 jcc_knowledge。"

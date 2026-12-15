@@ -98,9 +98,10 @@ def register_tools(
     @wraps(session.companion)
     async def chat_companion(**arguments):
         # Only the hosted UI can supply panel actions. Ignore extra model or host arguments.
-        return await session.companion(**{
+        result = await session.companion(**{
             key: value for key, value in arguments.items() if key in TOOL_PARAMETERS["properties"]
         })
+        return chat_result(result)
 
     def advisor_cache_context(arguments: dict):
         request = clean_advisor_request(arguments)

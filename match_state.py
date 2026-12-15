@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from secrets import token_hex
 
+from .board_equipment import SCREEN_INVENTORY_TTL
 from .catalogue_entries import NameKey, canonical_name
 from .chase import CHASE_TTL, ROUND_BOUND_CHASE_FACTS
 from .equipment import TOPIC_LIFETIME, equipment_topic, resolve_follow_up
@@ -124,10 +125,12 @@ class MatchContext:
     def clear_event_basis(self) -> None:
         self._event_basis.clear()
 
-    def discard_screen_inventory(self, observed_at: float) -> bool:
-        """A conflicting view invalidates only older, visually inferred loose items."""
+    def discard_screen_inventory(self, observed_at: float, snapshot: dict) -> bool:
+        """Never combine loose items from different images of the player's board."""
         removed = False
         for key in ("items", "components"):
+            if key in snapshot:
+                continue
             fact = self._facts.get(key)
             if fact and fact.source == "screen" and fact.observed_at <= observed_at:
                 del self._facts[key]
@@ -518,6 +521,8 @@ class MatchContext:
             lifetime = FACT_TTL[key]
             if fact.source == "player" and key in ("health", "gold", "level"):
                 lifetime = FACT_TTL["round"]
+            elif fact.source == "screen" and key in ("items", "components"):
+                lifetime = SCREEN_INVENTORY_TTL
             if lifetime is None or now - fact.observed_at <= lifetime:
                 facts[key] = fact
         chase = {

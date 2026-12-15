@@ -6,7 +6,7 @@ import asyncio
 import time
 from dataclasses import dataclass
 
-from .board_equipment import verified_inventory
+from .board_equipment import SCREEN_INVENTORY_TTL, possible_recipes, verified_inventory
 from .board_icons import load_icons
 from .board_ocr import BoardOCR
 from .capture import CaptureUnavailable, Frame, capture_game
@@ -116,7 +116,7 @@ class LocalBoardReader:
             self.test_status = "failed"
             self.session.host.logger.warning(f"金铲铲本地识别自检失败（{type(error).__name__}）")
 
-    def view(self, now: float) -> dict | None:
+    def view(self, now: float, *, for_chat: bool = False) -> dict | None:
         """Caller holds the session lock. Do not return pixels or unrestricted OCR text."""
         if not self._active(self._context(), now):
             return None
@@ -129,6 +129,12 @@ class LocalBoardReader:
             if self.status == "reading" and self.task and not self.task.done():
                 return {"status": "reading"}
             return {"status": "unavailable" if self.status == "unavailable" else "waiting"}
+        if for_chat and (
+            now - reading.observed_at > SCREEN_INVENTORY_TTL
+            or (self.session.pending_look and now < self.session.pending_look.expires_at)
+            or (observation and observation.observed_at > reading.observed_at)
+        ):
+            return {"status": "waiting"}
         if reading.values.get("lobby"):
             return {"status": "lobby"}
         season = self.catalogue.cached_season()
@@ -149,10 +155,20 @@ class LocalBoardReader:
         """A rejected observation may only quote independent HUD candidates, never match facts."""
         state = self.view(now)
         if (not state or state["status"] != "read" or not self.reading
-                or now - self.reading.observed_at > SCAN_INTERVAL):
+                or now - self.reading.observed_at > SCREEN_INVENTORY_TTL):
             return {}
         values = {key: state[key] for key in ("round", "gold", "item_bar") if key in state}
         return {"age": state["age"], **values} if values else {}
+
+    def chat_recipes(self, now: float) -> list[dict]:
+        """Only join a fresh item bar to a perspective confirmed on that capture."""
+        observation = self.session.screen_observation
+        if not observation or not observation.screen or observation.screen["view"] != "own_board":
+            return []
+        values = self.matching(observation.fingerprint, now)
+        if not values.get("item_bar"):
+            return []
+        return possible_recipes(values["item_bar"], self.catalogue.cached_rows("equipurl"))
 
     def pending_item_bar(self, observation, now: float) -> list[str]:
         """An in-flight read can answer the same question, never establish inventory."""

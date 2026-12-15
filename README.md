@@ -2,13 +2,13 @@
 
 这是一个面向 Windows 上的金铲铲之战 PC 版和猫娘计划 N.E.K.O. v0.9.1 的陪伴插件。看棋盘需要在猫娘计划中配置可用的视觉模型。Yui 的回复和语音沿用你在猫娘计划里的角色与语音设置。
 
-**0.10.10 本地候选版 · 2026-12-16**。进入「边看边聊」后，在专属面板的「本局」查看回合、金币和左侧装备栏候选。识别针对接近 16:9 的端游棋盘，优先匹配基础装备和常规成装。相同的散件按格子显示，模糊的格子可能漏读。
+**0.10.11 本地候选版 · 2026-12-16**。进入「边看边聊」后，在专属面板的「本局」查看回合、金币和左侧装备栏候选。识别针对接近 16:9 的端游棋盘，优先匹配基础装备和常规成装。相同的散件按格子显示，模糊的格子可能漏读。
 
-可以问「左边有哪些散件」「这两件能合什么」。Yui 按本地候选核对截图中的空闲装备，数量冲突时先请你确认。候选配方共用散件时只能选其中一种。你可以直接说「我手里只有一把弓和一根大棒」来更正。新版的整局体验和连续语音仍待复测。[本轮验证记录与复测步骤](REVIEW.md#本轮验证记录)
+可以问「左边有哪些散件」「这两件能合什么」。确认是自己的棋盘后，Yui 会用同一张图里的散件查当季配方。拖走装备后再问，新画面还在识别时会提示等待。共用散件的配方只能选其中一种。你也可以直接说「我手里只有一把弓和一根大棒」来更正。新版的整局体验和连续语音仍待复测。[本轮验证记录与复测步骤](REVIEW.md#本轮验证记录)
 
 **English.** Yui JCC Companion is a Windows plugin for N.E.K.O. and Golden Spatula PC (金铲铲之战). Use **Chat only** for build, trait and augment questions, or **Watch and chat** to have your companion check the foreground game window. The **Yui Tactics Panel** groups match facts, lineup recommendations, equipment, matchups, videos and the searchable catalogue. Its matchup analysis uses the opponents you report and the same season data used by the chat adviser. Scores are rule-based estimates, not win-rate statistics. Use **Open tactics in browser** from the companion panel to view the same match in a browser. N.E.K.O. processes screenshots with your configured vision model. Third-party cloud providers receive the images when you use their service. Both panels follow the language selected in N.E.K.O.
 
-**0.10.10 candidate.** The match panel lists likely item matches from the left bar on near-16:9 PC boards. Duplicate components appear in separate slots. Unclear icons can be missed. Yui checks ingredient counts against the current frame and asks for confirmation when they disagree. You can correct the inventory by voice. If a frame is black, Yui retries the same window through Windows Graphics Capture. Windows may briefly display a capture border. A full match and live voice follow-ups still need player testing.
+**0.10.11 candidate.** The match panel lists likely item matches from the left bar on near-16:9 PC boards. Duplicate components appear in separate slots. Unclear icons can be missed. Once the view is confirmed as your own board, Yui checks possible recipes using components seen together in one frame. Ask again after moving an item, or correct the inventory by voice. If a frame is black, Yui retries the same window through Windows Graphics Capture. Windows may briefly display a capture border. A full match and live voice follow-ups still need player testing.
 
 In the companion panel, set **Chat mode** to **Auto** to follow the Golden Spatula game process. Switching windows keeps Game chat active. The panel also offers manual Game and Everyday modes, and you can add other games by executable path in plugin settings. Mode changes quietly guide the character's replies. N.E.K.O. manages its own proactive conversations separately.
 

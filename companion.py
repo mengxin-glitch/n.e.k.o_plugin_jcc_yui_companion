@@ -36,6 +36,7 @@ from .match_input import clean_round
 from .match_state import FACT_TTL, MatchContext
 from .personas import DEFAULT_PERSONA, PERSONAS, Persona
 from .prompts import (
+    ITEM_BAR_GUIDE,
     LIVE_REPLY_GUIDE,
     PERSONA_CHANGED_GUIDE,
     PERSONA_REPLY_GUIDE,
@@ -45,6 +46,7 @@ from .prompts import (
 )
 from .reactions import MATCH_OUTCOMES, OUTCOMES, REACTION_GUIDE, MatchReaction
 from .screen_context import SCREEN_OBSERVATION_SECONDS, is_current_observation
+from .season_rules import chat_names_for
 from .tactical_cues import tactical_cue
 from .tactical_dialogue import FOLLOW_UP_SECONDS, Decision, RememberedDecision
 from .voice_status import VoiceStatus
@@ -845,8 +847,13 @@ class CompanionSession:
                 invitation = self.invitation
                 if from_panel and not self.match_needs_confirmation:
                     result["vision_tokens"] = self._panel_tokens.copy()
-                if self.local_board and (reading := self.local_board.view(now)):
+                if self.local_board and (reading := self.local_board.view(now, for_chat=not from_panel)):
                     result["local_board"] = reading
+                    if not from_panel and reading.get("item_bar"):
+                        result["answer_guide"] = ITEM_BAR_GUIDE
+                        result["chat_names"] = chat_names_for(self.local_board.catalogue.cached_season())
+                        if recipes := self.local_board.chat_recipes(now):
+                            result["possible_recipes"] = recipes
                 if from_panel:
                     result["voice"] = self.voice.view(result["live"], now)
                     if self.screen_observation:

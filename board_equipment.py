@@ -7,6 +7,8 @@ from collections import Counter
 from .catalogue_entries import NameKey, equipment_recipe
 from .equipment_rules import BASIC, NORMAL
 
+SCREEN_INVENTORY_TTL = 6.0
+
 
 def verified_inventory(snapshot: dict, slots: list[str], equipment: dict, name_key: NameKey) -> bool:
     """Require a matching type and a separate visible slot for each claimed copy."""

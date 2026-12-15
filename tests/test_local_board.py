@@ -17,6 +17,7 @@ from plugin.plugins.jcc_yui_companion.local_board import BoardReading, LocalBoar
 from plugin.plugins.jcc_yui_companion.look_feedback import LookStatus
 from plugin.plugins.jcc_yui_companion.reference_queries import ReferenceQueries
 from plugin.plugins.jcc_yui_companion.tactics import TacticsPanel
+from plugin.plugins.jcc_yui_companion.tool_registration import register_tools
 
 BOARD = Window(5, 19)
 FRAME = Frame(b"fixture", bytes([80] * 336), BOARD)
@@ -398,6 +399,102 @@ def test_verified_aliases_count_individual_slots_and_do_not_overwrite_player_cor
     corrected = asyncio.run(board.coach.coach(**args, source="player", focus="position", snapshot={"components": ["腰带"]}))
     assert corrected["facts"]["components"] == ["腰带"]
     assert corrected["observations"]["components"]["source"] == "player"
+
+
+@pytest.mark.parametrize("current", [{"components": ["反曲之弓"]}, {"items": ["羊刀"]}, {}])
+def test_dragging_equipment_off_the_bar_does_not_merge_two_screen_inventories(board, monkeypatch, current):
+    reader, session = board.reader, board.session
+    season = Season("测试", "19", "S20", "19.19.2", "", {})
+    monkeypatch.setattr(reader.catalogue, "cached_season", lambda: season)
+    rows = {**EQUIPMENT, "2": {"name": "鬼索的狂暴之刃", "type": "成型装备"}}
+    monkeypatch.setattr(reader.catalogue, "cached_rows", lambda _: rows)
+    now = time.monotonic()
+    session.match.update({"items": ("羊刀",), "components": ("反曲之弓",)}, "screen", now - 4)
+    session.match.remember_events()
+    session.screen_observation = ScreenObservation("after", now, requested=True, fingerprint=FRAME.fingerprint)
+    values = {"round": "3-2", "item_bar": ["鬼索的狂暴之刃" if "items" in current else "反曲之弓"]}
+    reader.reading = BoardReading(values, now, FRAME.fingerprint, reader._context(), season.version)
+    args = {"source": "screen", "observation_id": "after", "focus": "position",
+            "screen_context": {"view": "own_board", "evidence": "本人棋盘"}}
+    answer = asyncio.run(board.coach.coach(**args, snapshot=current))
+    repeated = asyncio.run(board.coach.coach(**args, snapshot={"items": ["无尽"]}))
+    for facts in (answer["facts"], repeated["facts"], session.match.view(now)[0]):
+        assert {key: facts[key] for key in ("items", "components") if key in facts} == current
+    if "items" not in current:
+        assert "items" not in session.match.event_basis(now, session.watch_interval)
+
+
+def test_new_board_without_items_preserves_the_players_own_correction(board):
+    session = board.session
+    now = time.monotonic()
+    session.match.update({"items": ("羊刀",)}, "player", now - 2)
+    session.screen_observation = ScreenObservation("new", now, fingerprint=FRAME.fingerprint)
+    answer = asyncio.run(board.coach.coach(
+        source="screen", observation_id="new", focus="position", snapshot={"round": "3-2"},
+        screen_context={"view": "own_board", "evidence": "本人棋盘"},
+    ))
+    assert answer["facts"]["items"] == ["羊刀"]
+    assert answer["observations"]["items"]["source"] == "player"
+
+
+def test_equipment_followup_cannot_spend_a_screen_item_after_the_next_scan_is_due(board):
+    now = time.monotonic()
+    match = board.session.match
+    match.update({"components": ("反曲之弓",)}, "screen", now)
+    match.update({"items": ("羊刀",)}, "player", now)
+    assert match.view(now + 2)[0]["components"] == ["反曲之弓"]
+    assert match.view(now + local_board.SCAN_INTERVAL + 0.1)[0] == {"items": ["羊刀"]}
+
+
+def test_new_capture_retires_the_old_lobby_in_chat(board):
+    now = time.monotonic()
+    board.reader.confirm_lobby(now - 1, now)
+    board.session.screen_observation = ScreenObservation("new", now, fingerprint=FRAME.fingerprint)
+    assert asyncio.run(board.session.companion(action="status"))["local_board"] == {"status": "waiting"}
+
+
+@pytest.mark.parametrize("superseded", [False, True])
+def test_chat_status_does_not_recycle_old_items_while_waiting_for_a_new_read(board, superseded):
+    reader, session = board.reader, board.session
+    now = time.monotonic()
+    captured = now - (1 if superseded else local_board.SCAN_INTERVAL + 0.1)
+    reader.reading = BoardReading({"item_bar": ["反曲之弓"], "gold": 56}, captured, FRAME.fingerprint, reader._context(), "")
+    if superseded:
+        session.screen_observation = ScreenObservation("new", now, requested=True, fingerprint=FRAME.fingerprint)
+    answer = asyncio.run(session.companion(action="status"))
+    assert answer["local_board"] == {"status": "waiting"}
+    assert board.panel.state()["local_board"]["age"] >= 1
+
+
+@pytest.mark.parametrize("view", ["own_board", "opponent_board", "unknown", None])
+def test_chat_only_offers_conditional_recipes_for_the_same_own_board(board, monkeypatch, view):
+    session, reader = board.session, board.reader
+    season = Season("测试", "19", "S20", "19.19.2", "", {})
+    rows = {
+        **EQUIPMENT, "2": {"name": "无用大棒", "type": "基础装备"},
+        "3": {"name": "鬼索的狂暴之刃", "type": "成型装备", "synthesis1": 1, "synthesis2": 2},
+        "4": {"name": "双弓", "type": "成型装备", "synthesis1": 1, "synthesis2": 1},
+    }
+    monkeypatch.setattr(reader.catalogue, "cached_season", lambda: season)
+    monkeypatch.setattr(reader.catalogue, "cached_rows", lambda _: rows)
+    now = time.monotonic()
+    slots = ["反曲之弓", "无用大棒"]
+    reader.reading = BoardReading({"item_bar": slots}, now, FRAME.fingerprint, reader._context(), season.version)
+    if view:
+        session.screen_observation = ScreenObservation(
+            "board", now, fingerprint=FRAME.fingerprint, screen={"view": view}, local_read_blocked=view != "own_board",
+        )
+    register_tools(session.host, session, board.coach.references, board.coach)
+    tools = {call.kwargs["name"]: call.kwargs["handler"] for call in session.host.register_llm_tool.call_args_list}
+    answer = asyncio.run(tools["jcc_companion"](action="status"))
+    if view == "own_board":
+        assert answer["possible_recipes"] == [{"item": "鬼索的狂暴之刃", "recipe": slots}]
+        assert answer["chat_names"]["鬼索的狂暴之刃"] == "羊刀"
+        assert "如果" in answer["answer_guide"]
+    else:
+        assert "possible_recipes" not in answer
+    assert session.match.view(now)[0] == {}
+    assert "possible_recipes" not in board.panel.state()["local_board"]
 
 
 def test_new_round_can_be_shown_without_rewriting_the_previous_round(board):
