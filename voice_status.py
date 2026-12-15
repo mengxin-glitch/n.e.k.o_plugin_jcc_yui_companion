@@ -29,7 +29,10 @@ def read_connection(role: str) -> dict:
         response = client.getresponse()
         if response.status != 200:
             return {}
-        data = json.loads(response.read(4097))
+        body = response.read(4097)
+        if len(body) > 4096:
+            return {}
+        data = json.loads(body)
         return data if isinstance(data, dict) and port == main_port() else {}
     except (http.client.HTTPException, OSError, ValueError):
         return {}
@@ -55,6 +58,7 @@ class VoiceStatus:
     def __init__(self, host):
         self.host = host
         self._watcher = None
+        self._watcher_ready = False
         self._role = ""
         self._port: int | None = None
         self._lock = asyncio.Lock()
@@ -96,6 +100,33 @@ class VoiceStatus:
         if not self._watcher or now - self._last_panel > 20 or not self._granted():
             return False
         return now < self._until and self._activity in ACTIVE_PHASES
+
+    async def allow_automatic_reply(self, role: str, *, fresh: bool = False) -> bool:
+        """Probe connection state only. A timer must never open a conversation subscription."""
+        if self._closed:
+            return False
+        port = main_port()
+        if port is None:
+            return False
+        now = time.monotonic()
+        if not fresh and self._role == role and self._port == port and now < self._next_read:
+            connection = self._connection
+        else:
+            try:
+                async with asyncio.timeout(1):
+                    connection = connection_state(await asyncio.to_thread(read_connection, role))
+            except (TimeoutError, OSError, ValueError, ImportError):
+                return False
+        if self._closed or port != main_port():
+            return False
+        if connection == "off":
+            return True
+        now = time.monotonic()
+        return (
+            connection == "connected" and self._receipt_mode == "connected"
+            and self._role == role and self._port == port and self._watcher_ready
+            and now - self._last_panel <= 20 and self._granted() and not self.busy(now)
+        )
 
     def receive(self, kind: str, event, now: float):
         if self._closed or not self._granted() or now - self._last_panel > 20:
@@ -169,6 +200,7 @@ class VoiceStatus:
                 self._activity, self._until = "idle", now
 
     async def _stop(self):
+        self._watcher_ready = False
         watcher, self._watcher = self._watcher, None
         self.clear()
         self._inputs.clear()
@@ -252,6 +284,7 @@ class VoiceStatus:
                     watcher.subscribe(on=kind)(callback)
                 async with asyncio.timeout(1.5):
                     await watcher.start()
+                self._watcher_ready = True
             except asyncio.CancelledError:
                 await self._stop()
                 raise
@@ -266,4 +299,4 @@ class VoiceStatus:
             activity = "analyzing"
         elif activity == "idle" and self._listening:
             activity = "listening"
-        return {"connection": self._connection, "activity": activity, "receipts": self._watcher is not None}
+        return {"connection": self._connection, "activity": activity, "receipts": self._watcher_ready}

@@ -624,6 +624,7 @@ def test_voice_tool_cancel_is_visible_in_recent_turns():
 def test_automatic_watch_comment_waits_while_the_player_is_talking(monkeypatch):
     host = Mock()
     session = CompanionSession(host)
+    monkeypatch.setattr(session.voice, "allow_automatic_reply", AsyncMock(return_value=True))
     session.mode = "watching"
     session.watch_until = float("inf")
     capture = Mock()

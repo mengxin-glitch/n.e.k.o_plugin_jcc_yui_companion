@@ -8,7 +8,9 @@
         "role_name": {
           "type": "string",
           "title": "角色名称",
-          "description": "填写猫娘计划里的角色名。修改后重新启动插件。",
+          "description": "填写猫娘计划里已有的角色名，最多 60 个英文字符或 30 个汉字。修改后重新启动插件。",
+          "minLength": 1,
+          "maxLength": 60,
           "default": "YUI"
         },
         "persona": {

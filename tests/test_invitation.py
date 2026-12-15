@@ -259,6 +259,7 @@ def test_invitation_to_game_exit_keeps_own_facts_and_delivers_each_event_once(mo
     host.ctx.images.upload = AsyncMock(return_value={"type": "image", "url": "/mock"})
     session = CompanionSession(host)
     session.live.clock = lambda: clock.now
+    monkeypatch.setattr(session.voice, "allow_automatic_reply", AsyncMock(return_value=True))
     monkeypatch.setattr(session, "_capture_problem", lambda: "")
     references = ReferenceQueries(session)
     references.warm = AsyncMock()
@@ -390,6 +391,7 @@ def test_watching_waits_for_the_same_board_and_preserves_an_explicit_look(monkey
     host.push_message.return_value = {"submitted": True}
     session = CompanionSession(host)
     monkeypatch.setattr(session, "_capture_problem", lambda: "")
+    monkeypatch.setattr(session.voice, "allow_automatic_reply", AsyncMock(return_value=True))
     board = observation.BoardObservation(host, session)
 
     async def check():

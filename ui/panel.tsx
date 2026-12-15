@@ -500,7 +500,11 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
                 {t(`panel.voiceConnection.${state.voice.connection}`)}
               </StatusBadge>
               {state.voice.activity !== "idle" && <strong>{t(`panel.voiceActivity.${state.voice.activity}`)}</strong>}
-              {!state.voice.receipts && <Text>{t("panel.noPlaybackReceipt")}</Text>}
+              {!state.voice.receipts && (
+                <Text>{state.mode === "watching" && state.voice.connection === "connected"
+                  ? t("panel.voiceWatchHelp")
+                  : t("panel.noPlaybackReceipt")}</Text>
+              )}
             </Inline>
           </div>
         )}

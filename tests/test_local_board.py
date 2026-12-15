@@ -173,6 +173,30 @@ def test_delayed_lobby_answer_cannot_replace_a_newer_board_or_extend_its_lifetim
     assert reader.view(now + local_board.READING_TTL)["status"] == "waiting"
 
 
+def test_automatic_scan_keeps_the_same_frame_when_ocr_takes_two_seconds(board, monkeypatch):
+    reader, session = board.reader, board.session
+    host = session.host
+    host.ctx.images.upload = AsyncMock(return_value={"type": "image", "url": "/mock"})
+    host.push_message.return_value = {"submitted": True}
+    monkeypatch.setattr(observation, "check_launch_invitation", AsyncMock())
+    monkeypatch.setattr(observation, "read_shared_board", AsyncMock(return_value=None))
+    monkeypatch.setattr(observation, "capture_game", lambda _: FRAME)
+    monkeypatch.setattr(observation, "is_current_board_window", lambda *_: True)
+    reader.ocr.read = Mock(return_value={"round": "3-2", "item_bar": ["反曲之弓"]})
+    read = reader._run
+
+    async def scan(*args):
+        await asyncio.sleep(2)
+        await read(*args)
+
+    monkeypatch.setattr(reader, "_run", scan)
+    plugin = SimpleNamespace(session=session, observation=observation.BoardObservation(host, session))
+    asyncio.run(YuiJccCompanion.observe_board(plugin))
+    host.ctx.images.upload.assert_awaited_once()
+    assert session.screen_observation.observed_at == reader.reading.observed_at
+    assert session.screen_observation.fingerprint == reader.reading.fingerprint
+
+
 @pytest.mark.parametrize("action", ["quiet", "request", "timeout"])
 def test_automatic_lobby_check_yields_to_new_actions_and_slow_ocr(board, monkeypatch, action):
     reader, session = board.reader, board.session
@@ -538,6 +562,27 @@ def test_same_frame_followup_can_consult_late_slots_without_spending_them(board,
     assert "official_equipment" not in repeat
 
 
+def test_panel_can_show_an_older_reading_without_offering_it_to_the_coach(board, monkeypatch):
+    session, reader = board.session, board.reader
+    captured = time.monotonic() - 7
+    session.screen_observation = ScreenObservation("current", captured, requested=True, fingerprint=FRAME.fingerprint)
+    slots = ["反曲之弓", "无用大棒"]
+    reader.reading = BoardReading({"item_bar": slots}, captured, FRAME.fingerprint, reader._context(), "")
+    rows = {
+        **EQUIPMENT, "2": {"name": "无用大棒", "type": "基础装备"},
+        "3": {"name": "鬼索的狂暴之刃", "type": "成型装备", "synthesis1": 1, "synthesis2": 2},
+    }
+    monkeypatch.setattr(reader.catalogue, "cached_rows", lambda _: rows)
+    answer = asyncio.run(board.coach.coach(
+        source="screen", observation_id="current", focus="equipment",
+        screen_context={"view": "own_board", "evidence": "本人棋盘"}, snapshot={"components": slots},
+    ))
+    assert reader.view(time.monotonic())["item_bar"] == slots
+    assert answer["rules"]["priority"] == "equipment_clarify"
+    assert "item_bar" not in answer and "possible_recipes" not in answer
+    assert not reader.chat_recipes(time.monotonic())
+
+
 def test_wrong_frame_cannot_clear_fresher_inventory_or_use_stale_candidates(board):
     now = time.monotonic()
     session, reader = board.session, board.reader
@@ -620,6 +665,7 @@ def test_reference_icons_only_fetch_approved_assets_and_skip_failed_requests(mon
 def board(monkeypatch):
     host = Mock()
     session = CompanionSession(host)
+    monkeypatch.setattr(session.voice, "allow_automatic_reply", AsyncMock(return_value=True))
     refs = ReferenceQueries(session)
     reader = session.local_board = LocalBoardReader(session, refs.catalogue)
     monkeypatch.setattr(session, "_capture_problem", lambda: "")

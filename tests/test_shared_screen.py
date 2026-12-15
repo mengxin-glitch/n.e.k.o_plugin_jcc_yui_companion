@@ -43,6 +43,7 @@ def game(monkeypatch):
     monkeypatch.setattr(session, "_capture_problem", lambda: "")
     monkeypatch.setattr(session._installation, "status", AsyncMock(return_value={"status": "checking"}))
     monkeypatch.setattr(session.voice, "refresh", AsyncMock())
+    monkeypatch.setattr(session.voice, "allow_automatic_reply", AsyncMock(return_value=True))
     monkeypatch.setattr(observation, "check_launch_invitation", AsyncMock())
     monkeypatch.setattr(observation, "is_current_board_window", lambda *args: True)
     session.start_watching(time.monotonic())

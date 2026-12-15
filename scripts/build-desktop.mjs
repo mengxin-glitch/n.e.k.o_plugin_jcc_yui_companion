@@ -47,7 +47,11 @@ ${runtime}
 `;
 const compiled = [];
 const sourceHashes = {};
-for (const name of ["panel", "tactics", "desktop"]) {
+const modules = [
+  "panel", "tactics-types", "tactics-kit", "tactics-library", "tactics-lineups", "tactics-advisor",
+  "tactics", "desktop",
+];
+for (const name of modules) {
   const source = await readFile(resolve(pluginRoot, `ui/${name}.tsx`), "utf8");
   sourceHashes[`ui/${name}.tsx`] = sha256(source);
   const result = transform(source, {
@@ -65,7 +69,7 @@ ${result.code}
 return module.exports;
 })();`);
 }
-const surfaces = `// Generated from ui/panel.tsx, ui/tactics.tsx and ui/desktop.tsx.
+const surfaces = `// Generated from the UI modules listed in static/build.json.
 // Rebuild with scripts/build-desktop.mjs after changing these sources.
 (() => {
 const modules = {};

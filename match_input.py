@@ -198,7 +198,7 @@ def round_key(value: str) -> tuple[int, int]:
 
 
 SPOKEN_DIGITS = str.maketrans("一二三四五六七八九两", "1234567892")
-ROUND_NUMBER = r"([1-9][0-9]?|[一二三四五六七八九两])"
+ROUND_NUMBER = r"([1-9一二三四五六七八九两])"
 ROUND_PATTERN = re.compile(rf"\s*{ROUND_NUMBER}\s*[-–—杠]\s*{ROUND_NUMBER}\s*")
 
 

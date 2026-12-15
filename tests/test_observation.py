@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from plugin.plugins.jcc_yui_companion import YuiJccCompanion, capture, companion, observation
+from plugin.plugins.jcc_yui_companion import YuiJccCompanion, capture, companion, observation, voice_status
 from plugin.plugins.jcc_yui_companion.capture import Frame, MouseBusy, Window
 from plugin.plugins.jcc_yui_companion.coach import MatchCoach
 from plugin.plugins.jcc_yui_companion.look_feedback import LOOK_ACK_SECONDS, VISION_NOTICE, LookStatus
@@ -61,7 +61,98 @@ def setup_observation(monkeypatch, captures):
     host.push_message.return_value = {"submitted": True}
     session = companion.CompanionSession(host)
     monkeypatch.setattr(session, "_capture_problem", lambda: "")
+    monkeypatch.setattr(voice_status, "read_connection", Mock(return_value={"is_current": True, "is_voice_mode": False}))
     return clock, host, session, observation.BoardObservation(host, session)
+
+
+@pytest.mark.parametrize("status", [
+    {"is_current": True, "is_voice_mode": True, "is_active": True},
+    {"is_current": True, "is_voice_starting": True},
+    {"is_current": False},
+    {},
+])
+def test_timer_keeps_local_scans_without_forcing_a_voice_turn(monkeypatch, status):
+    capture = Mock(return_value=Frame(b"board", bytes([20] * 336), BOARD))
+    _, host, session, board = setup_observation(monkeypatch, capture)
+    read = Mock(return_value=status)
+    monkeypatch.setattr(voice_status, "read_connection", read)
+    reader = session.local_board = Mock()
+    reader.finish_timer_scan = AsyncMock()
+    reader.schedule.return_value = reader.task = None
+    reader.lobby_frame.return_value = False
+    plugin = SimpleNamespace(session=session, observation=board)
+
+    async def check():
+        await session.companion(action="watch", from_panel=True)
+        await YuiJccCompanion.observe_board(plugin)
+        capture.assert_not_called()
+        host.push_message.assert_not_called()
+        host.ctx.images.upload.assert_not_awaited()
+        reader.schedule.assert_called_once_with()
+        host.bus.conversations_v2.watch.assert_not_called()
+        assert not session.screen_observation
+        await session.companion(action="look", from_panel=True)
+        await YuiJccCompanion.observe_board(plugin)
+        assert host.push_message.call_args.kwargs["coalesce_key"] == "jcc-look"
+        host.ctx.images.upload.assert_awaited_once()
+        read.assert_called_once_with("YUI")
+
+    asyncio.run(check())
+
+
+def test_timer_can_resume_automatic_coaching_after_voice_ends(monkeypatch):
+    frame = Frame(b"board", bytes([20] * 336), BOARD)
+    clock, host, session, board = setup_observation(monkeypatch, Mock(return_value=frame))
+    monkeypatch.setattr(voice_status, "read_connection", Mock(side_effect=[
+        {"is_current": True, "is_voice_mode": True, "is_active": True},
+        {"is_current": True, "is_voice_mode": False},
+        {"is_current": True, "is_voice_mode": False},
+    ]))
+    plugin = SimpleNamespace(session=session, observation=board)
+
+    async def check():
+        await session.companion(action="watch", from_panel=True)
+        await YuiJccCompanion.observe_board(plugin)
+        host.push_message.assert_not_called()
+        clock.now += 12
+        await YuiJccCompanion.observe_board(plugin)
+        host.push_message.assert_called_once()
+        assert host.push_message.call_args.kwargs["coalesce_key"] == "jcc-watch"
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("change", ["voice_started", "permission_lost", "role_changed"])
+def test_automatic_image_yields_to_a_session_change_during_upload(monkeypatch, change):
+    frame = Frame(b"board", bytes([20] * 336), BOARD)
+    _, host, session, board = setup_observation(monkeypatch, Mock(return_value=frame))
+    host.ctx.permissions.get.return_value.status = "granted"
+    host.bus.conversations_v2.watch.return_value.start = AsyncMock()
+    host.bus.conversations_v2.watch.return_value.stop = AsyncMock()
+    connected = {"is_current": True, "is_voice_mode": True, "is_active": True}
+    if change == "permission_lost":
+        voice_status.read_connection.return_value = connected
+
+    async def upload(*args, **kwargs):
+        if change == "permission_lost":
+            host.ctx.permissions.get.return_value.status = "denied"
+        elif change == "role_changed":
+            voice_status.read_connection.return_value = {"is_current": False}
+        else:
+            voice_status.read_connection.return_value = connected
+        return {"type": "image", "url": "/temporary-image"}
+
+    async def check():
+        await session.companion(action="watch", from_panel=True)
+        await session.voice.refresh("YUI")
+        host.ctx.images.upload.side_effect = upload
+        await YuiJccCompanion.observe_board(SimpleNamespace(session=session, observation=board))
+        host.ctx.images.upload.assert_awaited_once()
+        host.push_message.assert_not_called()
+        assert session.screen_observation is None and not session.last_frame
+        await session.voice.close()
+
+    asyncio.run(check())
 
 
 @pytest.mark.parametrize("accepted", [False, True])

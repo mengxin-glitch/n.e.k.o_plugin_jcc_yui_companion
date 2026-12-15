@@ -35,6 +35,7 @@ SAVED_STYLE = 1
 ERROR_INVALID_WINDOW_HANDLE = 1400
 INPUT_RETRY_SECONDS = 0.5
 MAX_UNEXPECTED_FAILURES = 4
+MONITOR_RESTART_SECONDS = 30
 HWND_BOTTOM = 1
 HWND_TOPMOST = -1
 POSITION_WITHOUT_ACTIVATING = 0x0001 | 0x0002 | 0x0010 | 0x0200
@@ -357,7 +358,7 @@ class GameInputMonitor:
                 # A thread left over from a slow stop would otherwise resume once the event clears.
                 return
             self._shutdown.clear()
-            self._thread = Thread(target=self._watch_game_input, name="jcc-desktop-input", daemon=True)
+            self._thread = Thread(target=self._run, name="jcc-desktop-input", daemon=True)
             self._thread.start()
 
     async def stop(self):
@@ -366,6 +367,16 @@ class GameInputMonitor:
             await asyncio.to_thread(self._thread.join, 2.0)
             if not self._thread.is_alive():
                 self._thread = None
+
+    def _run(self):
+        while not self._shutdown.is_set():
+            self._watch_game_input()
+            with self.session.lock:
+                if self.session.input_issue != "failed":
+                    return
+            # Recreate the guard only after the previous one has restored its windows.
+            if self._shutdown.wait(MONITOR_RESTART_SECONDS):
+                return
 
     def _watch_game_input(self):
         session = self.session
@@ -426,10 +437,9 @@ class GameInputMonitor:
             detail = getattr(error, "winerror", None) or type(error).__name__
             self.logger.warning(f"金铲铲桌宠鼠标穿透不可用（{detail}）")
         except Exception as error:
-            # Any other failure ends the thread, so the panel must not keep showing protection as active.
             with session.lock:
                 session.input_issue = "failed"
-            self.logger.warning(f"金铲铲桌宠鼠标穿透意外停止（{type(error).__name__}）")
+            self.logger.warning(f"金铲铲桌宠鼠标保护暂停，将在 {MONITOR_RESTART_SECONDS} 秒后重试（{type(error).__name__}）")
         finally:
             with session.lock:
                 session.input_game_pid = None
@@ -439,7 +449,7 @@ class GameInputMonitor:
                     try:
                         guard.restore()
                         break
-                    except OSError:
+                    except Exception:
                         # The shutdown event is usually already set here, so waiting on it would not pause.
                         time.sleep(0.05)
                 else:

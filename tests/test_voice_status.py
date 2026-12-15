@@ -56,6 +56,16 @@ def test_older_host_uses_its_configured_main_port_or_default(monkeypatch, config
     connect.assert_called_once_with("127.0.0.1", expected, timeout=0.65)
 
 
+def test_voice_status_rejects_an_oversized_but_valid_json_response(monkeypatch):
+    connect = Mock()
+    response = connect.return_value.getresponse.return_value
+    response.status = 200
+    response.read.side_effect = lambda limit: b'{"is_current":true}'.ljust(4097)[:limit]
+    monkeypatch.setattr(voice_status.http.client, "HTTPConnection", connect)
+    assert read_connection("YUI") == {}
+    connect.return_value.close.assert_called_once()
+
+
 def test_voice_status_drops_response_when_host_changes_during_read(monkeypatch):
     monkeypatch.setitem(sys.modules, "config", SimpleNamespace(MAIN_SERVER_PORT=48911))
     connect = Mock()
@@ -157,6 +167,29 @@ def test_missing_permission_does_not_open_a_watcher_or_invent_microphone_activit
     asyncio.run(check())
 
 
+def test_only_a_current_authorized_receipt_can_clear_voice_for_automatic_commentary(monkeypatch):
+    status, watcher, clock, callbacks = setup(monkeypatch)
+
+    async def check():
+        assert not await status.allow_automatic_reply("YUI")
+        watcher.start.assert_not_called()
+        await status.refresh("YUI")
+        assert await status.allow_automatic_reply("YUI")
+        callbacks["input.submitted"](SimpleNamespace(
+            submission=SimpleNamespace(character="YUI", id="q", input_source="audio")
+        ))
+        assert not await status.allow_automatic_reply("YUI")
+        clock.now += 21
+        assert not await status.allow_automatic_reply("YUI")
+        await status.expire()
+        watcher.stop.assert_awaited_once()
+        await status.refresh("YUI")
+        status.host.ctx.permissions.get.return_value.status = "denied"
+        assert not await status.allow_automatic_reply("YUI")
+
+    asyncio.run(check())
+
+
 def test_role_and_reply_correlation_and_no_transcript_retention(monkeypatch):
     status, watcher, clock, callbacks = setup(monkeypatch)
 
@@ -211,6 +244,31 @@ def test_voice_subscription_retires_when_context_changes(monkeypatch, change):
         watcher.stop.assert_awaited_once()
         old(SimpleNamespace(reply=SimpleNamespace(character="YUI", id="old", input_id=None)))
         assert status.view({}, clock.now)["activity"] == "idle"
+        await status.close()
+
+    asyncio.run(check())
+
+
+def test_voice_cannot_approve_a_turn_before_the_subscription_is_ready(monkeypatch):
+    status, watcher, clock, _ = setup(monkeypatch)
+
+    async def check():
+        starting, finish = asyncio.Event(), asyncio.Event()
+
+        async def start():
+            starting.set()
+            await finish.wait()
+
+        watcher.start.side_effect = start
+        refresh = asyncio.create_task(status.refresh("YUI"))
+        try:
+            await asyncio.wait_for(starting.wait(), timeout=1)
+            assert not await status.allow_automatic_reply("YUI")
+            assert not status.view({}, clock.now)["receipts"]
+        finally:
+            finish.set()
+            await refresh
+        assert await status.allow_automatic_reply("YUI")
         await status.close()
 
     asyncio.run(check())

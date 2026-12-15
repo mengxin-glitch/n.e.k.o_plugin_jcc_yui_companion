@@ -17,13 +17,14 @@ from .board_equipment import possible_recipes
 from .capture import Frame
 from .catalogue_entries import name_key_for
 from .chase import chase_count_advice
+from .coach_screen import prepare_screen
 from .companion import LookRequest, ScreenObservation
 from .equipment import clean_request as clean_equipment_request
 from .equipment import equipment_facts
 from .event_cues import atmosphere_hint, match_event_cues
 from .knowledge import clean, reference_records
 from .lineups import coach_lineups
-from .local_board import MATCH_TTL, supplement
+from .local_board import MATCH_TTL
 from .look_feedback import LOOK_WINDOW_SECONDS, LookStatus
 from .match_input import FOCUSES, clean_round, clean_snapshot, round_key
 from .match_state import MatchContext
@@ -36,16 +37,8 @@ from .prompts import (
     COACH_GUIDE,
     EQUIPMENT_GUIDE,
     SCREEN_ANSWER_GUIDE,
-    UNVERIFIED_FRAME_GUIDE,
 )
-from .reactions import MatchReaction
-from .screen_context import (
-    clarification_rules,
-    clean_screen_context,
-    extend_screen_context,
-    is_current_observation,
-    screen_facts,
-)
+from .screen_context import clean_screen_context, is_current_observation
 from .season_rules import chat_names_for, rules_for, spoken_advice
 from .shared_screen import MIN_COMMENT_INTERVAL, read_shared_board
 from .shop import completing_offers, price_offers
@@ -213,94 +206,23 @@ class MatchCoach:
                     "rules": {"priority": "clarify", "question": "这是新一局，还是继续刚才那局？"},
                 }
             if source == "player" and "augment_pick_replaces" in snapshot:
-                replaced = snapshot["augment_pick_replaces"]
-                pick_round = snapshot.get("augment_pick_round")
-                picks = snapshot.get("augment_picks", ())
-                if replaced and pick_round and len(picks) == 1 and match.correct_augment(pick_round, replaced, picks[0], now):
-                    session.match_revision += 1
-                    session.check_equipment_follow_up(now, snapshot)
-                    return {
-                        "status": "ok", "answer_guide": reply_guide + AUGMENT_GUIDE,
-                        "rules": {"priority": "augment_recorded", "next": f"已把 {pick_round} 的选择订正为{picks[0]}。"},
-                    }
-                return {
-                    "status": "clarify", "answer_guide": reply_guide + AUGMENT_GUIDE,
-                    "rules": {"priority": "clarify", "question": "哪一回合的哪条已选强化，需要改成哪一条？"},
-                }
+                return self._correct_augment(snapshot, now, reply_guide)
             observed_at = now
             requested = source == "player"
             remember_topic = requested
             first_screen_read = False
             if screen is not None:
-                session.expire_watch(now)
-                observation = session.screen_observation
-                if not is_current_observation(observation, observation_id, now):
-                    if not observation_id:
-                        issue = "missing_id"
-                    elif observation and observation.token != observation_id:
-                        issue = "wrong_id"
-                    else:
-                        issue = "expired" if observation else "no_frame"
-                    candidates = session.local_board.recent_candidates(now) if session.local_board else {}
-                    return {
-                        "status": "expired", "observation_issue": issue, "answer_guide": UNVERIFIED_FRAME_GUIDE,
-                        "message": "这张图没核对上，只能参考刚才的本地读数。" if candidates else "这次没看清当前棋盘。",
-                        **({"local_board": candidates} if candidates else {}),
-                    }
-                # A voice question can reuse an automatic frame without changing how it was captured.
-                requested = shared_question or observation.requested
-                session.mark_look_read(observation)
-                first_screen_read = observation.screen is None
-                if observation.screen is not None:
-                    if observation.match_round != match.current_round:
-                        return {"status": "expired", "message": "已经到了新回合，可以再看一眼当前棋盘。"}
-                    if screen["view"] not in ("unknown", observation.screen["view"]):
-                        return {
-                            "status": "view_required", "screen": {"view": "unknown"},
-                            "answer_guide": reply_guide + SCREEN_ANSWER_GUIDE,
-                            "rules": {"priority": "clarify", "question": "这张图的归属有冲突，可以再看一眼当前棋盘吗？"},
-                        }
-                    screen = extend_screen_context(observation.screen, screen, name_key=name_key)
-                    if screen != observation.screen:
-                        observation.matchup = None
-                        observation.matchup_basis = None
-                    observation.screen = screen
-                    snapshot = {}
-                if first_screen_read and session.local_board:
-                    # An unclear view can still be clarified on the same observation.
-                    observation.local_read_blocked = screen["view"] not in ("own_board", "own_combat", "lobby")
-                    if screen["view"] == "lobby" and not session.local_board.confirm_lobby(observation.observed_at, now):
-                        return {
-                            "status": "view_required", "screen": {"view": "unknown"},
-                            "rules": {"priority": "screen_unidentified", "next": "本地读到了对局信息，视角还没确认。"},
-                            "answer_guide": "保留本地候选，等下一张棋盘确认视角。本轮跳过大厅判断和操作建议。",
-                        }
-                    elif observation.local_read_blocked:
-                        session.local_board.clear()
-                response = self._screen_reply(observation, screen, focus, remembered, now, reply_guide, requested=requested)
-                if response is not None:
-                    return response
-                if session.local_board and screen["view"] in ("own_board", "own_combat"):
-                    local_values = session.local_board.matching(observation.fingerprint, now)
-                    if first_screen_read:
-                        snapshot = supplement(snapshot, local_values, screen["view"])
-                        if (screen["view"] == "own_board" and not session.local_board.verify_inventory(
-                            snapshot, local_values, observation, now, name_key,
-                        )):
-                            disputed_bar = True
-                            snapshot.pop("components", None)
-                            snapshot.pop("items", None)
-                            if snapshot.get("round") and local_values.get("round") not in (None, snapshot["round"]):
-                                snapshot = {}
-                                local_values = {}
-                    elif focus == "equipment":
-                        disputed_bar = observation.inventory_disputed
-                    if focus == "equipment" and screen["view"] == "own_board" and "item_bar" not in local_values:
-                        if slots := session.local_board.pending_item_bar(observation, now):
-                            local_values = {**local_values, "item_bar": slots}
-                            disputed_bar = True
-                if first_screen_read:
-                    snapshot, preserve_board = screen_facts(screen, snapshot, remembered, name_key=name_key)
+                prepared = prepare_screen(
+                    session, self.logger, screen, snapshot, observation_id=observation_id,
+                    shared_question=shared_question, focus=focus, remembered=remembered, now=now, reply_guide=reply_guide,
+                )
+                if isinstance(prepared, dict):
+                    return prepared
+                observation = prepared.observation
+                screen, snapshot = prepared.screen, prepared.snapshot
+                requested, first_screen_read = prepared.requested, prepared.first_read
+                local_values, preserve_board = prepared.local_values, prepared.preserve_board
+                disputed_bar = prepared.disputed_bar
                 observed_at = observation.observed_at
                 remember_topic = requested and screen["view"] == "own_board"
 
@@ -502,21 +424,7 @@ class MatchCoach:
             result["rules"] = {"priority": "chase_cleared", "next": "先停追这张牌，按现在的战力打一轮。"}
             return result
         if focus == "chase_count" or (purchase_status == "already_recorded" and focus in ("auto", "chase")):
-            plan = facts.get("chase", {})
-            estimate = await _lookup(deadline, self.references.chase_count_reference, plan)
-            if estimate is None:
-                estimate = copy_estimate(
-                    plan.get("own"), plan.get("opponents"), plan.get("starting_copies"), plan.get("target_stars"),
-                )
-                estimate["catalogue_unavailable"] = True
-                result["message"] = LOOKUP_TIMEOUT
-            if not example:
-                with session.lock:
-                    if revision != session.match_revision:
-                        return {"status": "expired", "message": "对局刚更新，请按现在的持有量再查。"}
-            result["official_pool"] = estimate
-            result["rules"] = chase_count_advice(plan, estimate)
-            return result
+            return await self._chase_count(result, deadline, revision)
         if (focus in ("auto", "augment") and source != "screen" and snapshot.get("augment_picks")
                 and not snapshot.get("augment_options") and (snapshot.get("augment_pick_round") or not facts.get("augment_options"))):
             picks = "、".join(snapshot["augment_picks"])
@@ -583,6 +491,24 @@ class MatchCoach:
                             session.remember_decision(decision.spoken(result["chat_names"]), time.monotonic())
         return result
 
+    async def _chase_count(self, result: dict, deadline: float, revision: int) -> dict:
+        session = self.session
+        plan = result["facts"].get("chase", {})
+        estimate = await _lookup(deadline, self.references.chase_count_reference, plan)
+        if estimate is None:
+            estimate = copy_estimate(
+                plan.get("own"), plan.get("opponents"), plan.get("starting_copies"), plan.get("target_stars"),
+            )
+            estimate["catalogue_unavailable"] = True
+            result["message"] = LOOKUP_TIMEOUT
+        if not result["sample"]:
+            with session.lock:
+                if revision != session.match_revision:
+                    return {"status": "expired", "message": "对局刚更新，请按现在的持有量再查。"}
+        result["official_pool"] = estimate
+        result["rules"] = chase_count_advice(plan, estimate)
+        return result
+
     async def _scout(self, result: dict, observation: ScreenObservation, deadline: float, turn_number: int,
                      *, requested: bool) -> dict:
         """Analyze confirmed enemies outside the session lock and publish only for this exact view."""
@@ -640,44 +566,23 @@ class MatchCoach:
                 result["rules"] = {"priority": "scouting", "question": question or "暂时没核实到对位资料，对面谁带了主力装备？"}
         return result
 
-    def _screen_reply(self, observation: ScreenObservation, screen: dict, focus: str, remembered: dict,
-                      now: float, reply_guide: str, *, requested: bool) -> dict | None:
-        """Resolve scouting, ambiguous views and personal results before writing board facts."""
+    def _correct_augment(self, snapshot: dict, now: float, reply_guide: str) -> dict:
         session = self.session
         match = session.match
-        if screen["view"] == "lobby":
-            observation.screen = screen
-            observation.match_round = match.current_round
+        replaced = snapshot["augment_pick_replaces"]
+        pick_round = snapshot.get("augment_pick_round")
+        picks = snapshot.get("augment_picks", ())
+        if replaced and pick_round and len(picks) == 1 and match.correct_augment(pick_round, replaced, picks[0], now):
+            session.match_revision += 1
+            session.check_equipment_follow_up(now, snapshot)
             return {
-                "status": "lobby", "screen": screen,
-                "rules": {"priority": "waiting_for_match", "next": "还在游戏大厅，等开局再看棋盘。"},
-                "answer_guide": reply_guide + "只在玩家提问时回应。大厅里可以聊阵容和配装，等开局后再判断局势。",
+                "status": "ok", "answer_guide": reply_guide + AUGMENT_GUIDE,
+                "rules": {"priority": "augment_recorded", "next": f"已把 {pick_round} 的选择订正为{picks[0]}。"},
             }
-        if rules := clarification_rules(screen, focus, requested=requested):
-            if requested:
-                self.logger.info("金铲铲看图等待玩家确认棋子归属")
-            return {
-                "status": "view_required", "screen": screen, "rules": rules,
-                "answer_guide": reply_guide + SCREEN_ANSWER_GUIDE,
-            }
-        if screen["view"] == "own_result":
-            if match.round_recorded_after(observation.observed_at):
-                return {"status": "expired", "message": "已有更新的回合，请核对当前结算页。"}
-            if session.match_outcome in ("match_loss", "zero_health") or remembered.get("health") == 0:
-                return {
-                    "status": "view_required", "screen": {"view": "unknown"},
-                    "rules": {"priority": "clarify", "question": "结算名次和本局记录有出入，这是你刚打完的那局吗？"},
-                }
-            observation.screen = screen
-            observation.match_round = match.current_round
-            return self._victory_result(screen, requested, now, reply_guide)
-        if screen["view"] == "opponent_board":
-            observation.screen = screen
-            observation.match_round = match.current_round
-            if requested:
-                self.logger.info("金铲铲看图已核对为对手棋盘")
-            return None
-        return None
+        return {
+            "status": "clarify", "answer_guide": reply_guide + AUGMENT_GUIDE,
+            "rules": {"priority": "clarify", "question": "哪一回合的哪条已选强化，需要改成哪一条？"},
+        }
 
     @staticmethod
     def _augment_observation(snapshot: dict, facts: dict) -> dict:
@@ -697,34 +602,6 @@ class MatchCoach:
         else:
             rules = {"priority": "clarify", "question": "这一轮你看到了哪条强化？"}
         return rules
-
-    def _victory_result(self, screen: dict, requested: bool, now: float, reply_guide: str) -> dict:
-        """Record a verified personal first-place screen under the session lock."""
-        session = self.session
-        result = {
-            "status": "ok", "screen": screen, "events": [],
-            "rules": {"priority": "ended", "next": "本局结算显示玩家第一名。"},
-            "answer_guide": reply_guide,
-        }
-        if session.match_outcome == "match_win":
-            result["answer_guide"] += "这局第一名已经记过了，只回答玩家的追问。"
-            return result
-        session.reaction = MatchReaction("match_win", session.persona_id)
-        if not requested:
-            session.automatic_reaction = session.reaction
-        session.match_revision += 1
-        events = [{
-            "type": "match_win", "priority": "critical", "source": "screen",
-            "coalesce_key": "jcc-event-match-result", "summary": "本人整局结算第一名，吃鸡了！",
-        }]
-        session.record_events(events, now, narrate=not requested)
-        result["events"] = events
-        if requested:
-            result["atmosphere"] = atmosphere_hint(events)
-        else:
-            result["event_response"] = AUTOMATIC_EVENT_RESPONSE
-            result["answer_guide"] += AUTOMATIC_EVENT_RESPONSE
-        return result
 
     async def _turn_rules(self, result: dict, focus: str, conflicts: dict, persona, name_key, deadline: float,
                           *, wants_augments: bool, wants_chase: bool, proactive: bool = False) -> dict:

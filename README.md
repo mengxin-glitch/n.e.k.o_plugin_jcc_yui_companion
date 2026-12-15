@@ -2,13 +2,13 @@
 
 这是一个面向 Windows 上的金铲铲之战 PC 版和猫娘计划 N.E.K.O. v0.9.1 的陪伴插件。看棋盘需要在猫娘计划中配置可用的视觉模型。Yui 的回复和语音沿用你在猫娘计划里的角色与语音设置。
 
-**0.10.11 审阅版 · 2026-12-16**。进入「边看边聊」后，在专属面板的「本局」查看回合、金币和左侧装备栏候选。识别针对接近 16:9 的端游棋盘，优先匹配基础装备和常规成装。相同的散件按格子显示，模糊的格子可能漏读。
+**0.10.12 候选版 · 2026-12-16**。进入「边看边聊」后，在专属面板的「本局」查看回合、金币和左侧装备栏候选。识别针对接近 16:9 的端游棋盘，优先匹配基础装备和常规成装。相同的散件按格子显示，模糊的格子可能漏读。
 
 可以问「左边有哪些散件」「这两件能合什么」。确认是自己的棋盘后，Yui 会用同一张图里的散件查当季配方。拖走装备后再问，新画面还在识别时会提示等待。共用散件的配方只能选其中一种。你也可以直接说「我手里只有一把弓和一根大棒」来更正。新版的整局体验和连续语音仍待复测。[本轮验证记录与复测步骤](REVIEW.md#本轮验证记录)
 
 **English.** Yui JCC Companion is a Windows plugin for N.E.K.O. and Golden Spatula PC (金铲铲之战). Use **Chat only** for build, trait and augment questions, or **Watch and chat** to have your companion check the foreground game window. The **Yui Tactics Panel** groups match facts, lineup recommendations, equipment, matchups, videos and the searchable catalogue. Its matchup analysis uses the opponents you report and the same season data used by the chat adviser. Scores are rule-based estimates, not win-rate statistics. Use **Open tactics in browser** from the companion panel to view the same match in a browser. N.E.K.O. processes screenshots with your configured vision model. Third-party cloud providers receive the images when you use their service. Both panels follow the language selected in N.E.K.O.
 
-**0.10.11 candidate.** The match panel lists likely item matches from the left bar on near-16:9 PC boards. Duplicate components appear in separate slots. Unclear icons can be missed. Once the view is confirmed as your own board, Yui checks possible recipes using components seen together in one frame. Ask again after moving an item, or correct the inventory by voice. If a frame is black, Yui retries the same window through Windows Graphics Capture. Windows may briefly display a capture border. A full match and live voice follow-ups still need player testing.
+**0.10.12 candidate.** The match panel lists likely item matches from the left bar on near-16:9 PC boards. Duplicate components appear in separate slots. Unclear icons can be missed. Once the view is confirmed as your own board, Yui checks possible recipes using components seen together in one frame. Ask again after moving an item, or correct the inventory by voice. If a frame is black, Yui retries the same window through Windows Graphics Capture. Windows may briefly display a capture border. A full match and live voice follow-ups still need player testing.
 
 In the companion panel, set **Chat mode** to **Auto** to follow the Golden Spatula game process. Switching windows keeps Game chat active. The panel also offers manual Game and Everyday modes, and you can add other games by executable path in plugin settings. Mode changes quietly guide the character's replies. N.E.K.O. manages its own proactive conversations separately.
 
@@ -20,7 +20,15 @@ In the companion panel, set **Chat mode** to **Auto** to follow the Golden Spatu
 
 审核说明包含所需权限、数据去向和复测步骤。[审核说明](REVIEW.md)
 
-Lanlan 实时语音回合恢复和离线思考请求的 17 张图片上限需要猫娘计划宿主集成相应补丁。实时云端的跨轮历史由服务端管理。
+## 语音和自动解说
+
+原版 N.E.K.O. 0.9.1 可以在「语音控制」里问装备、阵容和对位。实际收音、转写、合成和静默退出由猫娘计划管理。遇到「已离开」先核对角色和语音连接。遇到「繁忙」时，在陪伴页展开「聊天工具活动」，可以确认问题是否到达插件。
+
+实时语音开启时，想听自动看图解说，请允许插件「读取会话」并保持面板打开。收到玩家输入、角色回复或正在播放的回执时，Yui 会让出这一轮。面板停止刷新约 20 秒、权限撤销或语音连接状态不明时，自动看图回复和事件播报暂停。本地读盘仍按原有条件运行，也可以直接问 Yui 或点「看一眼棋盘」。
+
+独立测试宿主 v14 另加了 Lanlan 打断后的轮次恢复、短暂音频拥堵处理，以及离线思考单次请求最多 17 张图的限制。使用原版时，打断后连续追问仍可能遇到繁忙、超时或漏答。上述补丁需要单独的宿主支持，实时云端的跨轮历史由服务端管理。
+
+**Voice on stock N.E.K.O.** The host handles microphone access, transcription, playback and idle disconnects. For automatic commentary during a voice call, allow **Read conversations** and keep the panel open. If activity signals are unavailable, you can still ask for a board check. The separate v14 test host adds interrupted-turn recovery, audio buffering fixes and a 17-image cap per offline reasoning request. Stock builds may still time out after interruptions.
 
 ## 让 Yui 讲讲
 
@@ -36,6 +44,9 @@ Lanlan 实时语音回合恢复和离线思考请求的 17 张图片上限需要
 
 ## 近期更新
 
+- 0.10.12 自动分析会在发送前复查语音状态。接通语音却收不到回执时，面板显示暂停原因。自动观察最多等 3 秒核对同一张图，教练和聊天都只引用最近 6 秒的装备栏候选。启动时校验角色名格式，鼠标保护遇到连续异常会在清理后等待 30 秒重试。
+- 0.10.11 同一张己方棋盘上的散件可以查询当季配方。拖走装备或收到新画面后，先前截图里的空闲装备会失效，玩家口述的更正单独保留。
+- 0.10.10 定时任务结束前等本地识别完成。端游左侧装备栏逐格比对图标，同名散件按格计数，模糊格留空。
 - 0.10.9 区分游戏窗口、组队房间和局内读数。自动观察遇到首次识别较慢时，等待本机识别完成后再检查新画面。面板重载时，自动模式也可以从已打开的游戏窗口发出一次邀请。
 - 0.10.8 支持 Windows 单窗口捕获重试，捕获时 Windows 可能短暂显示窗口边框。识别金币时排除商店底部的卡牌价格。语音提问触发的补图过期后，恢复按原间隔观察。主动点击「看一眼」时仍保留手动重试。
 - 0.10.7 语音直接提问时，本地识别最多等待 120 毫秒。后台忙时只保留最近一次有效请求的画面。切换对局、暂停观察或玩家更正信息后，清除等待中的画面。重新打开面板会及时恢复已授权的语音回执。旧版战术窗口首次升级后需重新打开一次。
@@ -104,6 +115,8 @@ Lanlan 实时语音回合恢复和离线思考请求的 17 张图片上限需要
 2. 让金铲铲启动器或棋盘在前台停留几秒，YUI 会通过猫娘计划的浮窗邀请你。自动模式下，如果插件启动时游戏已经开着，确认游戏进程和唯一未最小化的棋盘后也会发出邀请。可以在角色聊天或陪伴面板回应。点「边看边聊」授权本次观察，切回前台棋盘后开始读盘。点「安静陪聊」只聊天。点「这次跳过」后，同一次启动期间会保持当前模式。邀请默认开启，可在陪伴面板关闭。自定义角色可以在插件配置改「角色名称」，重启插件后生效。
 3. 进入游戏后可以在角色聊天里提问。要看图，点面板里的「看一眼棋盘」，在 25 秒内切回游戏。也可以在角色聊天里说「Yui，陪我打一把金铲铲」或直接请她看棋盘。
 
+「角色名称」默认是 `YUI`，请填写猫娘计划里实际使用的名字。英文字符计 1 个单位，汉字计 2 个，最多 60 个单位。名称格式无效时，启动提示会引导你修改配置。名称格式正确但角色选错时，请核对当前角色和插件配置。
+
 用源码调试时，可在插件管理器的「开发模式」加载包含 `plugin.toml` 的 `jcc_yui_companion` 文件夹。
 
 插件启动后会在后台从官网预取赛季索引、装备、弈子、羁绊、阵容、强化和解锁条件。资料缓存约 30 分钟。装备表到期后自动核对，金铲铲游戏模式下还会核对其余到期的常用资料。陪伴面板会显示装备表的版本、核对时间和缓存状态。官网资料刷新成功后，战术板会按原来的查询重新计算仍适用的配装。当前版本暂时查不到时，面板会提示等待或标明同版本缓存。
@@ -118,7 +131,7 @@ Lanlan 实时语音回合恢复和离线思考请求的 17 张图片上限需要
 
 从陪伴面板打开时，专属窗口沿用面板语言。桌面快捷方式会读取猫娘计划的语言，读取失败时用浏览器语言。界面提供简体中文和英文，图鉴内容沿用国服原文。宿主未提供专属窗口时，可以直接在插件详情打开「Yui 战术面板」。
 
-此页面的前端由 `ui/panel.tsx`、`ui/tactics.tsx`、`ui/desktop.tsx` 和中英文文案生成。在插件目录执行 `node scripts/build-desktop.mjs <猫娘计划源码目录>` 后，将生成的 `static/` 文件一起打包。`static/build.json` 记录构建所用猫娘计划源码的提交及 UI Kit 文件校验值。
+此页面的前端由 `ui/panel.tsx`、`ui/tactics.tsx`、`ui/tactics-*.tsx`、`ui/desktop.tsx` 和中英文文案生成。在插件目录执行 `node scripts/build-desktop.mjs <猫娘计划源码目录>` 后，将生成的 `static/` 文件一起打包。`static/build.json` 记录构建所用猫娘计划源码的提交及 UI Kit 文件校验值。
 
 在插件详情打开「Yui 战术面板」，点「进入专注模式」可隐藏插件管理器的其他页面区域并展开面板。本局速览显示近期确认的回合、血量、金币和人口，以及已记住的建议。先告诉 Yui 手上的棋子和装备，再点「按本局推荐」。匹配时会考虑主 C 已穿的装备、空闲成装和能合的装备。同名弈子有多种形态时，可以报「场上是 K/DA 阿卡丽」。想在开局前找方向时，可直接点「浏览赛季攻略」。
 
@@ -299,11 +312,12 @@ When the game is in front, the plugin keeps the drag origin in memory only until
 
 ## 源码入口
 
-- 猫娘计划加载 `__init__.py`。陪伴状态在 `companion.py`，五项聊天工具在 `tool_registration.py` 注册。
-- `prompts.py` 保存主要的模型回复指引，`tool_copy.py` 保存五项工具的整体描述。参数说明随各工具的输入定义维护，例如 `match_input.py`、`screen_context.py`、`chase.py` 和 `augment_pool.py`。人设指引在 `personas.py`，实际回复和追问随对应规则维护。
+- 猫娘计划加载 `__init__.py`。普通入口共 22 个。陪伴状态在 `companion.py`，6 个聊天工具在 `tool_registration.py` 注册。
+- `prompts.py` 保存主要的模型回复指引，`tool_copy.py` 保存聊天工具的整体描述。参数说明随各工具的输入定义维护，例如 `match_input.py`、`screen_context.py`、`chase.py` 和 `augment_pool.py`。人设指引在 `personas.py`，实际回复和追问随对应规则维护。
 - 开局邀请在 `invitation.py`。看图时机和消息回传在 `observation.py`，抓取游戏窗口在 `capture.py`，拖动起点判断在 `board_drag.py`，桌宠鼠标放行在 `desktop_input.py`。
 - `game_process.py` 核对 Windows 当前桌面会话的游戏进程，`game_chat.py` 管理模式和静默提示。
-- 对局工具由 `coach.py` 处理。`match_input.py` 校验对局数据，`screen_context.py` 负责截图归属、时效和哪些信息能进入本局记忆，`match_state.py` 保存本局信息，`turn_advice.py` 用已知局势给下一步建议。
+- 对局工具由 `coach.py` 处理。`match_input.py` 校验对局数据，`coach_screen.py` 和 `screen_context.py` 核验截图归属、时效和装备，`match_state.py` 保存本局信息，`turn_advice.py` 用已知局势给下一步建议。
+- `advisor.py` 分派战术问题。`advisor_input.py` 定义每类问题所需的参数、局面和资料表，`advisor_context.py` 构建当季弈子和装备资料，`advisor_equipment.py` 计算合成、配装和装备评分。
 - `catalogue.py` 读取和校验官网数据，`catalogue_entries.py` 匹配名称和图鉴条目，`knowledge.py` 负责搜索，`lineups.py` 读取阵容攻略并根据手牌和装备匹配。`reference_queries.py` 供聊天和对局工具查询。
 - `equipment_rules.py` 核对装备适配和合成条件，`equipment.py` 给手头的装备排分配和合成顺序。
 

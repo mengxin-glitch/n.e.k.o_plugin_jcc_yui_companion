@@ -1,0 +1,174 @@
+"""Check image identity, ownership and local inventory before updating a match."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from .event_cues import atmosphere_hint
+from .local_board import supplement
+from .prompts import AUTOMATIC_EVENT_RESPONSE, SCREEN_ANSWER_GUIDE, UNVERIFIED_FRAME_GUIDE
+from .reactions import MatchReaction
+from .screen_context import clarification_rules, extend_screen_context, is_current_observation, screen_facts
+
+if TYPE_CHECKING:
+    from .companion import CompanionSession, ScreenObservation
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedScreen:
+    observation: ScreenObservation
+    screen: dict
+    snapshot: dict
+    local_values: dict
+    requested: bool
+    first_read: bool
+    preserve_board: bool
+    disputed_bar: bool
+
+
+def prepare_screen(session: CompanionSession, logger, screen: dict, snapshot: dict, *, observation_id: str,
+                   shared_question: bool, focus: str, remembered: dict, now: float, reply_guide: str) -> PreparedScreen | dict:
+    """Run under the session lock. Return a final reply for unusable or terminal views."""
+    match = session.match
+    name_key = match.name_key
+    local_values = {}
+    preserve_board = disputed_bar = False
+    session.expire_watch(now)
+    observation = session.screen_observation
+    if not is_current_observation(observation, observation_id, now):
+        if not observation_id:
+            issue = "missing_id"
+        elif observation and observation.token != observation_id:
+            issue = "wrong_id"
+        else:
+            issue = "expired" if observation else "no_frame"
+        candidates = session.local_board.recent_candidates(now) if session.local_board else {}
+        return {
+            "status": "expired", "observation_issue": issue, "answer_guide": UNVERIFIED_FRAME_GUIDE,
+            "message": "这张图没核对上，只能参考刚才的本地读数。" if candidates else "这次没看清当前棋盘。",
+            **({"local_board": candidates} if candidates else {}),
+        }
+    # A voice question can reuse an automatic frame without changing how it was captured.
+    requested = shared_question or observation.requested
+    session.mark_look_read(observation)
+    first_screen_read = observation.screen is None
+    if observation.screen is not None:
+        if observation.match_round != match.current_round:
+            return {"status": "expired", "message": "已经到了新回合，可以再看一眼当前棋盘。"}
+        if screen["view"] not in ("unknown", observation.screen["view"]):
+            return {
+                "status": "view_required", "screen": {"view": "unknown"},
+                "answer_guide": reply_guide + SCREEN_ANSWER_GUIDE,
+                "rules": {"priority": "clarify", "question": "这张图的归属有冲突，可以再看一眼当前棋盘吗？"},
+            }
+        screen = extend_screen_context(observation.screen, screen, name_key=name_key)
+        if screen != observation.screen:
+            observation.matchup = None
+            observation.matchup_basis = None
+        observation.screen = screen
+        snapshot = {}
+    if first_screen_read and session.local_board:
+        # An unclear view can still be clarified on the same observation.
+        observation.local_read_blocked = screen["view"] not in ("own_board", "own_combat", "lobby")
+        if screen["view"] == "lobby" and not session.local_board.confirm_lobby(observation.observed_at, now):
+            return {
+                "status": "view_required", "screen": {"view": "unknown"},
+                "rules": {"priority": "screen_unidentified", "next": "本地读到了对局信息，视角还没确认。"},
+                "answer_guide": "保留本地候选，等下一张棋盘确认视角。本轮跳过大厅判断和操作建议。",
+            }
+        elif observation.local_read_blocked:
+            session.local_board.clear()
+    response = _screen_reply(session, logger, observation, screen, focus, remembered, now, reply_guide, requested=requested)
+    if response is not None:
+        return response
+    if session.local_board and screen["view"] in ("own_board", "own_combat"):
+        local_values = session.local_board.matching(observation.fingerprint, now)
+        if first_screen_read:
+            snapshot = supplement(snapshot, local_values, screen["view"])
+            if (screen["view"] == "own_board" and not session.local_board.verify_inventory(
+                snapshot, local_values, observation, now, name_key,
+            )):
+                disputed_bar = True
+                snapshot.pop("components", None)
+                snapshot.pop("items", None)
+                if snapshot.get("round") and local_values.get("round") not in (None, snapshot["round"]):
+                    snapshot = {}
+                    local_values = {}
+        elif focus == "equipment":
+            disputed_bar = observation.inventory_disputed
+        if focus == "equipment" and screen["view"] == "own_board" and "item_bar" not in local_values:
+            if slots := session.local_board.pending_item_bar(observation, now):
+                local_values = {**local_values, "item_bar": slots}
+                disputed_bar = True
+    if first_screen_read:
+        snapshot, preserve_board = screen_facts(screen, snapshot, remembered, name_key=name_key)
+    return PreparedScreen(observation, screen, snapshot, local_values, requested, first_screen_read,
+                          preserve_board, disputed_bar)
+
+
+def _screen_reply(session: CompanionSession, logger, observation: ScreenObservation, screen: dict, focus: str, remembered: dict,
+                  now: float, reply_guide: str, *, requested: bool) -> dict | None:
+    """Resolve scouting, ambiguous views and personal results before writing board facts."""
+    match = session.match
+    if screen["view"] == "lobby":
+        observation.screen = screen
+        observation.match_round = match.current_round
+        return {
+            "status": "lobby", "screen": screen,
+            "rules": {"priority": "waiting_for_match", "next": "还在游戏大厅，等开局再看棋盘。"},
+            "answer_guide": reply_guide + "只在玩家提问时回应。大厅里可以聊阵容和配装，等开局后再判断局势。",
+        }
+    if rules := clarification_rules(screen, focus, requested=requested):
+        if requested:
+            logger.info("金铲铲看图等待玩家确认棋子归属")
+        return {
+            "status": "view_required", "screen": screen, "rules": rules,
+            "answer_guide": reply_guide + SCREEN_ANSWER_GUIDE,
+        }
+    if screen["view"] == "own_result":
+        if match.round_recorded_after(observation.observed_at):
+            return {"status": "expired", "message": "已有更新的回合，请核对当前结算页。"}
+        if session.match_outcome in ("match_loss", "zero_health") or remembered.get("health") == 0:
+            return {
+                "status": "view_required", "screen": {"view": "unknown"},
+                "rules": {"priority": "clarify", "question": "结算名次和本局记录有出入，这是你刚打完的那局吗？"},
+            }
+        observation.screen = screen
+        observation.match_round = match.current_round
+        return _victory_result(session, screen, requested, now, reply_guide)
+    if screen["view"] == "opponent_board":
+        observation.screen = screen
+        observation.match_round = match.current_round
+        if requested:
+            logger.info("金铲铲看图已核对为对手棋盘")
+        return None
+    return None
+
+
+def _victory_result(session: CompanionSession, screen: dict, requested: bool, now: float, reply_guide: str) -> dict:
+    """Record a verified personal first-place screen under the session lock."""
+    result = {
+        "status": "ok", "screen": screen, "events": [],
+        "rules": {"priority": "ended", "next": "本局结算显示玩家第一名。"},
+        "answer_guide": reply_guide,
+    }
+    if session.match_outcome == "match_win":
+        result["answer_guide"] += "这局第一名已经记过了，只回答玩家的追问。"
+        return result
+    session.reaction = MatchReaction("match_win", session.persona_id)
+    if not requested:
+        session.automatic_reaction = session.reaction
+    session.match_revision += 1
+    events = [{
+        "type": "match_win", "priority": "critical", "source": "screen",
+        "coalesce_key": "jcc-event-match-result", "summary": "本人整局结算第一名，吃鸡了！",
+    }]
+    session.record_events(events, now, narrate=not requested)
+    result["events"] = events
+    if requested:
+        result["atmosphere"] = atmosphere_hint(events)
+    else:
+        result["event_response"] = AUTOMATIC_EVENT_RESPONSE
+        result["answer_guide"] += AUTOMATIC_EVENT_RESPONSE
+    return result

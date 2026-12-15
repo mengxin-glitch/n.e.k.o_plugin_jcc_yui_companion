@@ -210,6 +210,17 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
         await page.getByText(messages[`panel.toolStatus.${status}`], { exact: true }).waitFor();
       }
       await page.getByText(messages["panel.toolBackground"].replace("{count}", "1"), { exact: true }).waitFor();
+      states.main.state.mode = "watching";
+      await page.reload();
+      const paused = page.getByText(messages["panel.voiceWatchPaused"], { exact: true });
+      await paused.waitFor();
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+      await page.locator(".jcc-nav-button").filter({ hasText: messages["desktop.companion"] }).click();
+      await page.getByText(messages["panel.voiceWatchHelp"], { exact: true }).waitFor();
+      states.main.state.voice.receipts = true;
+      await page.reload();
+      await page.locator(".jcc-toolbar-voice").waitFor();
+      assert.equal(await paused.count(), 0);
       assert.deepEqual(errors, []);
     } finally {
       await browser.close();

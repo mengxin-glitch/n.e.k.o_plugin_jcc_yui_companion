@@ -1,3 +1,4 @@
+import ast
 import asyncio
 import hashlib
 import importlib
@@ -51,6 +52,20 @@ def test_manifest_lists_panel_actions_when_the_host_falls_back_from_package_meta
     }
     assert all(callable(getattr(YuiJccCompanion, entry, None)) for entry in entries)
     assert all(entry["metadata"]["agent_auto"] is False for entry in plugin["entries"])
+    source = ast.parse((ROOT / "__init__.py").read_text(encoding="utf-8"))
+    decorators = [
+        node for node in ast.walk(source) if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "plugin_entry"
+    ]
+    declarations = [{kw.arg: kw.value for kw in node.keywords} for node in decorators]
+    assert len(entries) == len(plugin["entries"]) == len(declarations)
+    package = importlib.import_module("plugin.plugins.jcc_yui_companion")
+    entry_ids = [row["id"] for row in declarations]
+    # The invitation card and its panel action share the INVITE_ACTION constant.
+    assert {getattr(package, node.id) if isinstance(node, ast.Name) else ast.literal_eval(node)
+            for node in entry_ids} == entries
+    assert all(ast.literal_eval(row["metadata"])["agent_auto"] is False for row in declarations)
+    for document in ("README.md", "REVIEW.md"):
+        assert f"普通入口共 {len(entries)} 个" in (ROOT / document).read_text(encoding="utf-8")
 
 
 def test_legacy_coach_entry_forwards_to_the_canonical_handler() -> None:
@@ -217,6 +232,7 @@ def test_dedicated_golden_spatula_panel_is_packaged_alongside_hosted_surfaces() 
     assert "encodeURIComponent(props.plugin.id)" in companion_source
     assert 'dedicatedUrl?.searchParams.set("locale", props.locale)' in companion_source
     assert "ui/desktop.tsx" in generated["sources"]
+    assert {f"ui/{p.name}" for p in (ROOT / "ui").glob("*.tsx")} <= generated["sources"].keys()
     assert set(generated["sources"]) >= {
         "ui/panel.tsx", "ui/tactics.tsx", "ui/desktop.tsx", "i18n/en.json", "i18n/zh-CN.json",
     }

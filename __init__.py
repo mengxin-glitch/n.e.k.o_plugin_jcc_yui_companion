@@ -60,9 +60,10 @@ class YuiJccCompanion(NekoPluginBase):
 
     @lifecycle(id="startup")
     async def startup(self, **_):
+        if not await self.session.load_settings():
+            return Err(SdkError("角色名称无效。请在金铲铲插件设置中填写猫娘计划里已有的角色名，再重启插件。"))
         register_panel = getattr(self, "register_static_ui", None)
         self.dedicated_panel_available = bool(register_panel and register_panel(cache_control="no-cache"))
-        await self.session.load_settings()
         register_tools(self, self.session, self.references, self.match_coach)
         self.game_input.start()
         return Ok({"role": self.session.role})
@@ -92,10 +93,11 @@ class YuiJccCompanion(NekoPluginBase):
 
     @timer_interval(id="observe_board", seconds=2)
     async def observe_board(self, **_):
-        await self.session.voice.expire()
+        session = self.session
+        await session.voice.expire()
         await self.observation.observe_board()
-        if self.session.local_board:
-            await self.session.local_board.finish_timer_scan()
+        if session.local_board:
+            await session.local_board.finish_timer_scan()
 
     @timer_interval(id="detect_game_chat", seconds=2)
     async def detect_game_chat(self, **_):

@@ -45,6 +45,7 @@ from .prompts import (
     ROLE_GUIDE,
 )
 from .reactions import MATCH_OUTCOMES, OUTCOMES, REACTION_GUIDE, MatchReaction
+from .role_name import valid_role_name
 from .screen_context import SCREEN_OBSERVATION_SECONDS, is_current_observation
 from .season_rules import chat_names_for
 from .tactical_cues import tactical_cue
@@ -273,9 +274,10 @@ class CompanionSession:
             persona = settings.get("persona")
             if isinstance(persona, str) and persona in PERSONAS:
                 self.persona_id = persona
-            role = settings.get("role_name")
-            if isinstance(role, str) and role.strip():
-                self.role = role.strip()
+            role = settings.get("role_name", "YUI")
+            if not valid_role_name(role):
+                return False
+            self.role = role.strip()
             interval = settings.get("watch_interval_seconds")
             if type(interval) is int:
                 self.watch_interval = max(45, min(300, interval))
@@ -285,6 +287,7 @@ class CompanionSession:
                 drive, tail = ntpath.splitdrive(self.game_executable)
                 if not (drive and tail.startswith("\\") and tail.endswith(".exe")):
                     self.path_error = True
+        return True
 
     def reply_guide(self, *, live: bool = False, persona: Persona | None = None) -> str:
         guide = ROLE_GUIDE + (LIVE_REPLY_GUIDE if live else "")

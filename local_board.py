@@ -201,7 +201,7 @@ class LocalBoardReader:
         observation = self.session.screen_observation
         if observation is not None and reading.observed_at != observation.observed_at:
             return {}
-        state = self.view(now)
+        state = self.view(now, for_chat=True)
         if not state or state["status"] != "read":
             return {}
         delta = [abs(a - b) for a, b in zip(reading.fingerprint, fingerprint)]

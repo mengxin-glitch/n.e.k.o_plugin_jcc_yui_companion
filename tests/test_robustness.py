@@ -4,7 +4,15 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from plugin.plugins.jcc_yui_companion import capture, catalogue, companion, desktop_input, invitation, observation
+from plugin.plugins.jcc_yui_companion import (
+    YuiJccCompanion,
+    capture,
+    catalogue,
+    companion,
+    desktop_input,
+    invitation,
+    observation,
+)
 from plugin.plugins.jcc_yui_companion.capture import Frame, Window
 from plugin.plugins.jcc_yui_companion.catalogue import OfficialCatalogue, Season, SourceUnavailable
 from plugin.plugins.jcc_yui_companion.coach import MatchCoach
@@ -131,6 +139,62 @@ def test_input_monitor_does_not_start_a_second_thread_while_the_old_one_is_alive
 
     asyncio.run(monitor.stop())
     assert monitor._thread is lingering
+
+
+@pytest.mark.parametrize("role", ["../YUI", "YUI\n别的角色", "猫" * 31, "NUL", "Yui.", "A?B", 3, " "])
+def test_invalid_target_fails_before_any_tool_or_monitor_starts(role):
+    host = Mock()
+    host.config.dump = AsyncMock(return_value={"companion": {"role_name": role}})
+    host.session = CompanionSession(host)
+    host.references = ReferenceQueries(host.session)
+    host.match_coach = MatchCoach(host.session, host.references, host.logger)
+    result = asyncio.run(YuiJccCompanion.startup(host))
+    assert result.is_err()
+    host.register_llm_tool.assert_not_called()
+    host.game_input.start.assert_not_called()
+    host.push_message.assert_not_called()
+
+
+@pytest.mark.parametrize("settings,expected", [
+    ({}, "YUI"), ({"role_name": "  小悠·Yui  "}, "小悠·Yui"), ({"role_name": "Yui.2"}, "Yui.2"),
+])
+def test_valid_target_is_used_by_all_six_tools(settings, expected):
+    host = Mock()
+    host.config.dump = AsyncMock(return_value={"companion": settings})
+    host.session = CompanionSession(host)
+    host.session.live.wrap = Mock(wraps=host.session.live.wrap)
+    host.references = ReferenceQueries(host.session)
+    host.match_coach = MatchCoach(host.session, host.references, host.logger)
+    result = asyncio.run(YuiJccCompanion.startup(host))
+    assert result.unwrap() == {"role": expected}
+    assert [call.kwargs["role"] for call in host.register_llm_tool.call_args_list] == [expected] * 6
+    wrapped = [call.args[0] for call in host.session.live.wrap.call_args_list]
+    assert wrapped == [call.kwargs["name"] for call in host.register_llm_tool.call_args_list]
+
+
+def test_input_monitor_recreates_guard_after_repeated_failure_then_stops(monkeypatch):
+    session = CompanionSession(Mock())
+    monitor = desktop_input.GameInputMonitor(session, Mock())
+    failed, recovered = Mock(), Mock()
+    failed.update.side_effect = RuntimeError("window lost")
+    recovered.update.side_effect = lambda *a, **kw: monitor._shutdown.set() or False
+    build = Mock(side_effect=[failed, recovered])
+    monkeypatch.setattr(desktop_input.GameMousePassthrough, "for_current_host", build)
+    delays = []
+
+    def wait(seconds):
+        delays.append(seconds)
+        if len(delays) == 4:
+            failed.restore.assert_called_once()
+            assert session.input_issue == "failed"
+        return monitor._shutdown.is_set()
+
+    monkeypatch.setattr(monitor._shutdown, "wait", wait)
+    monitor._run()
+    assert delays[:4] == [0.5, 1, 2, 30]
+    assert build.call_count == 2 and not session.input_issue
+    recovered.recover.assert_called_once()
+    recovered.restore.assert_called_once()
 
 
 def test_unexpected_error_in_input_thread_is_shown_as_failed(monkeypatch):

@@ -12,6 +12,7 @@ from .companion import WATCH_DURATION_SECONDS, ScreenObservation
 from .event_cues import atmosphere_hint
 from .event_narration import NarrationDecision
 from .invitation import check_launch_invitation
+from .local_board import MATCH_TTL
 from .look_feedback import LOOK_FAILED, LOOK_TEXT, LookStatus
 from .prompts import (
     AUTOMATIC_OBSERVATION_GUIDE,
@@ -29,7 +30,8 @@ if TYPE_CHECKING:
 
 AUTOMATIC_RETRY_SECONDS = 10
 UPLOAD_TIMEOUT_SECONDS = 3.0
-LOBBY_CHECK_SECONDS = 1.5
+# Keep automatic window analysis on the same frame for the full OCR matching window.
+LOBBY_CHECK_SECONDS = MATCH_TTL
 WATCH_EXPIRED_NOTICE = (
     f"边看边聊已满 {WATCH_DURATION_SECONDS // 60} 分钟，先转为安静陪聊，本局记录还在。"
     "想继续让我看，在陪伴面板点「边看边聊」或直接喊我。"
@@ -145,6 +147,7 @@ class BoardObservation:
             if session.path_error or session.match_needs_confirmation:
                 return
             request, role, key = session.pending_look, session.role, self._watch_key()
+            auto = request is None and session.mode == "watching" and not session.waiting_for_board
             if request and request.expires_at <= now:
                 session.pending_look = None
                 session.look_result = request.status
@@ -152,10 +155,13 @@ class BoardObservation:
             self.host.logger.info("金铲铲看图请求到期")
             self._send(role, LOOK_FAILED + LOOK_TEXT[request.status], "jcc-look-failure", notice=True)
             return
+        allow_reply = auto and await session.voice.allow_automatic_reply(role)
         with session.lock:
-            if key != self._watch_key() or session.pending_look is not request:
+            now = time.monotonic()
+            session.expire_watch(now)
+            if key != self._watch_key() or session.pending_look is not request or role != session.role:
                 return
-            if session.waiting_for_board:
+            if session.waiting_for_board or session.match_needs_confirmation or session.path_error:
                 return
             player_busy = session.conversation_busy(now)
             if request is None and session.waiting_for_analysis(now):
@@ -165,7 +171,7 @@ class BoardObservation:
             session.expire_tip(now)
             narration_decision = session.event_narration.tick(
                 now,
-                user_busy=request is not None or player_busy,
+                user_busy=request is not None or player_busy or not allow_reply,
                 mode=session.mode,
                 match_needs_confirmation=session.match_needs_confirmation,
                 match_generation=session.match_generation,
@@ -176,6 +182,10 @@ class BoardObservation:
             early = request is None and now < session.next_watch
             if not narrating and request is None:
                 if session.mode != "watching":
+                    return
+                if not allow_reply:
+                    if session.local_board and not player_busy:
+                        session.local_board.schedule()
                     return
                 if early and now < session.next_shared_check and session.local_board and not player_busy:
                     session.local_board.schedule()
@@ -273,10 +283,17 @@ class BoardObservation:
             if shared is None:
                 async with asyncio.timeout(UPLOAD_TIMEOUT_SECONDS):
                     image = await self.host.ctx.images.upload(frame.jpeg, mime="image/jpeg", timeout=UPLOAD_TIMEOUT_SECONDS)
+            # Capture, OCR and upload can outlast the panel's last voice status.
+            if request is None and not await session.voice.allow_automatic_reply(role, fresh=True):
+                with session.lock:
+                    if key == self._watch_key() and role == session.role and not session.pending_look:
+                        self._postpone_automatic_watch(time.monotonic())
+                return
             if not is_current_board_window(frame.window, session.game_executable):
                 return
             with session.lock:
-                if not self._still_wanted(key, request) or session.match_board_pid not in (None, frame.window.process_id):
+                if (not self._still_wanted(key, request) or role != session.role
+                        or session.match_board_pid not in (None, frame.window.process_id)):
                     return
                 observation = ScreenObservation(
                     token_hex(6), captured_at, requested=request is not None,
