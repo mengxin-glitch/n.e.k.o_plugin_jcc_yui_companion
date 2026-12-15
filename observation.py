@@ -29,6 +29,7 @@ if TYPE_CHECKING:
 
 AUTOMATIC_RETRY_SECONDS = 10
 UPLOAD_TIMEOUT_SECONDS = 3.0
+LOBBY_CHECK_SECONDS = 1.5
 WATCH_EXPIRED_NOTICE = (
     f"边看边聊已满 {WATCH_DURATION_SECONDS // 60} 分钟，先转为安静陪聊，本局记录还在。"
     "想继续让我看，在陪伴面板点「边看边聊」或直接喊我。"
@@ -230,14 +231,15 @@ class BoardObservation:
             if frame is None:
                 return
             captured_at = shared.observed_at if shared else time.monotonic()
+            scan = None
             with session.lock:
                 if not self._still_wanted(key, request):
                     return
                 if session.match_board_pid not in (None, frame.window.process_id):
                     return
-                if session.local_board and request is None:
-                    session.local_board.schedule(Frame(frame.jpeg, frame.fingerprint, frame.window),
-                                                 captured_at=captured_at)
+                reader = session.local_board
+                if reader and request is None:
+                    scan = reader.schedule(Frame(frame.jpeg, frame.fingerprint, frame.window), captured_at=captured_at)
                 previous = session.screen_observation
                 if shared and previous and (shared.frame_id == previous.shared_id or captured_at <= previous.observed_at):
                     return
@@ -249,6 +251,22 @@ class BoardObservation:
                         session.next_watch = time.monotonic() + AUTOMATIC_RETRY_SECONDS
                         return
 
+            # Wait only for automatic window observations. Voice and explicit looks keep their own deadlines.
+            if reader and request is None and shared is None:
+                if scan is not None:
+                    await asyncio.wait({scan}, timeout=LOBBY_CHECK_SECONDS)
+                with session.lock:
+                    if not self._still_wanted(key, request) or role != session.role:
+                        return
+                    if reader.task and not reader.task.done():
+                        # A cold OCR engine can outlast this tick. Recheck with a fresh frame.
+                        return
+                    if reader.lobby_frame(captured_at):
+                        session.screen_observation = None
+                        session.last_frame = None
+                        session.next_watch = reader.next_scan
+                        session.next_shared_check = reader.next_scan
+                        return
             if not is_current_board_window(frame.window, session.game_executable):
                 return
             image = None

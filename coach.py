@@ -593,6 +593,14 @@ class MatchCoach:
         """Resolve scouting, ambiguous views and personal results before writing board facts."""
         session = self.session
         match = session.match
+        if screen["view"] == "lobby":
+            observation.screen = screen
+            observation.match_round = match.current_round
+            return {
+                "status": "lobby", "screen": screen,
+                "rules": {"priority": "waiting_for_match", "next": "还在游戏大厅，等开局再看棋盘。"},
+                "answer_guide": reply_guide + "只在玩家提问时回应。大厅里可以聊阵容和配装，等开局后再判断局势。",
+            }
         if rules := clarification_rules(screen, focus, requested=requested):
             if requested:
                 self.logger.info("金铲铲看图等待玩家确认棋子归属")

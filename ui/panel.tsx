@@ -58,6 +58,7 @@ type CompanionState = {
   vision_acknowledged?: boolean
   sharing_supported?: boolean
   local_test?: string
+  local_board?: { status: string }
   last_board_source?: "shared" | "window"
   last_board_age?: number
   vision_tokens?: { look: string; watch: string }
@@ -119,6 +120,7 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
     match_confirmation: t("panel.toolStatus.match_confirmation"),
     round_confirmation: t("panel.toolStatus.match_confirmation"),
     view_required: t("panel.toolStatus.view_required"),
+    lobby: t("panel.lobby"),
     waiting_for_window: t("panel.toolStatus.waiting_for_window"),
     clarify: t("panel.toolStatus.clarify"),
     conditional: t("panel.toolStatus.conditional"),
@@ -186,6 +188,8 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
     if (state.look_failed) statusMessage = t("look.failed", { message: statusMessage })
   } else if (state?.look_pending || state?.look_feedback) {
     statusMessage = state.look_feedback ?? t("panel.waitingForBoard")
+  } else if (state?.local_board?.status === "lobby") {
+    statusMessage = t("panel.lobby")
   } else if (installation?.status === "configured_missing") {
     statusMessage = t("panel.installationHint.configured_missing")
   } else if (mode === "idle" && state?.invite_on_launch && !state.board_window_available) {

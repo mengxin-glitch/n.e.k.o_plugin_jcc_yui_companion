@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 CARD_RETRY_SECONDS = 10
 INVITE_ACTION = "answer_launch_invitation"
 INVITE_DECISIONS = ("watch", "accept", "skip")
-FOREGROUND_SECONDS = 1.5
+STABLE_WINDOW_SECONDS = 1.5
 HANDOFF_SECONDS = 20.0
 INVITATION_TEXT = "要一起玩金铲铲吗？"
 MATCH_CHANGE_TEXT = "检测到新的金铲铲游戏窗口。可以在陪伴面板选择「新一局」或「继续本局」。"
@@ -54,8 +54,8 @@ class GameLaunch:
         self.is_open = False
         self._windows: dict[Window, bool] = {}
         self._missing_since: float | None = None
-        self._foreground: Window | None = None
-        self._foreground_since = 0.0
+        self._invite_window: Window | None = None
+        self._invite_since = 0.0
         self._board_pid: int | None = None
 
     @property
@@ -66,11 +66,12 @@ class GameLaunch:
     def board_pid(self) -> int | None:
         return self._board_pid
 
-    def poll(self, api: Windows, configured_path: str, now: float, *, enabled: bool) -> bool:
+    def poll(self, api: Windows, configured_path: str, now: float, *, enabled: bool,
+             board_detected: bool = False) -> bool:
         foreground = api.foreground() if enabled else None
         executable = game_window_executable(api, foreground, configured_path) if foreground else ""
         windows: dict[Window, bool] = {}
-        if executable or self.tracking:
+        if executable or self.tracking or board_detected:
             for window in api.visible_windows():
                 path = executable if window == foreground else game_window_executable(api, window, configured_path)
                 if path:
@@ -88,14 +89,21 @@ class GameLaunch:
         elif self._board_pid not in boards:
             self._board_pid = None
 
-        if verified_foreground is None:
-            self._foreground = None
+        candidate = verified_foreground
+        # Reloading while the panel has focus should still offer the running game.
+        # Capture independently requires an explicit opt-in and a foreground board.
+        if candidate is None and enabled and board_detected and len(boards) == 1:
+            visible = [window for window, board in windows.items() if board and not api.is_iconic(window.handle)]
+            if len(visible) == 1:
+                candidate = visible[0]
+        if candidate is None:
+            self._invite_window = None
             return False
-        if verified_foreground != self._foreground:
-            self._foreground = verified_foreground
-            self._foreground_since = now
+        if candidate != self._invite_window:
+            self._invite_window = candidate
+            self._invite_since = now
             return False
-        return now - self._foreground_since >= FOREGROUND_SECONDS
+        return now - self._invite_since >= STABLE_WINDOW_SECONDS
 
     def _update_windows(self, api: Windows, windows: dict[Window, bool], now: float) -> None:
         self.is_open = bool(windows)
@@ -115,7 +123,7 @@ class GameLaunch:
         handoff = self.tracking and set(self._windows.values()).isdisjoint(windows.values())
         if not (same_process or handoff):
             self.number += 1
-            self._foreground = None
+            self._invite_window = None
             self._board_pid = None
         self._windows = windows
         self._missing_since = None
@@ -180,7 +188,10 @@ async def _poll_launch(session: CompanionSession, now: float, *, enabled: bool) 
         with session.lock:
             launch = copy(session.launch)
             path = session.game_executable
-        ready = await asyncio.to_thread(launch.poll, windows_api(), path, now, enabled=enabled)
+        ready = await asyncio.to_thread(
+            launch.poll, windows_api(), path, now, enabled=enabled,
+            board_detected=enabled and session.game_chat.auto_detected_jcc(),
+        )
         with session.lock:
             if path != session.game_executable or session.path_error:
                 return False
@@ -260,12 +271,12 @@ async def check_launch_invitation(host: NekoPluginBase, session: CompanionSessio
     if sys.platform != "win32" or session.path_error:
         return
     finished = None
-    foreground_ready = await _poll_launch(session, now, enabled=True)
+    window_ready = await _poll_launch(session, now, enabled=True)
     with session.lock:
-        # The panel needs the foreground board even when launch invitations are off.
+        # The panel needs the board status even when launch invitations are off.
         match_changed = session.observe_launch() and session.invite_on_launch
         eligible = session.can_receive_invitation()
-        ready = foreground_ready and eligible
+        ready = window_ready and eligible
         invitation = session.invitation
         if invitation and (invitation.launch != session.launch.number or not session.launch.tracking):
             invitation.resolution = invitation.resolution or "这次游戏邀请已结束。"

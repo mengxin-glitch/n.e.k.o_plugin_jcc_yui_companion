@@ -133,6 +133,10 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
       await page.locator(".jcc-local-reading").getByText(messages["tactics.localReading"].replace("{age}", "4")).waitFor();
       assert.equal(await page.title(), `${messages["desktop.windowTitle"]} [${port}]`);
       assert.match(await page.locator(".jcc-local-reading").innerText(), /金克丝 · 扎克 · 金克丝/);
+      states.tactics.state.local_board = { status: "lobby" };
+      await page.reload();
+      await page.locator(".jcc-local-reading").getByText(messages["panel.lobby"], { exact: true }).waitFor();
+      assert.doesNotMatch(await page.locator(".jcc-local-reading").innerText(), /金克丝|3-2/);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
       await page.locator(".jcc-urgent").getByText(messages["panel.invite"], { exact: true }).waitFor();
       await page.locator(".jcc-urgent").getByRole("button", { name: messages["panel.acceptAndWatch"] }).waitFor();

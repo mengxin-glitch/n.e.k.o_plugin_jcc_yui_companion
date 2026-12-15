@@ -78,9 +78,26 @@ def _shop_row(offers: list[tuple[Label, str]], width: int, height: int) -> list[
     return cards if len(cards) <= 5 else []
 
 
+def is_match_lobby(boxes: list[Label], width: int, height: int) -> bool:
+    """The PC room and the match use the same executable and window title."""
+    tabs = {
+        box.text for box in boxes
+        if box.score >= 0.9 and box.y < height * 0.08 and box.x < width * 0.55
+    }
+    if "大厅" not in tabs or tabs.isdisjoint(("活动", "商城", "魔典", "藏品")):
+        return False
+    return any(
+        box.score >= 0.9 and box.x > width * 0.75 and box.y > height * 0.84
+        and (box.text in ("开始游戏", "取消匹配") or "自动接受匹配" in box.text)
+        for box in boxes
+    )
+
+
 def parse_board(image, boxes: list[Label], heroes: dict, equipment: dict) -> dict:
     """Use local coordinates for digits and exact seasonal names. Discard all other text."""
     w, h = image.size
+    if is_match_lobby(boxes, w, h):
+        return {"lobby": True}
     if any(any(word in box.text for word in ("阵容详情", "阵容推荐", "推荐阵容", "阵容排行", "战绩详情", "对局回顾"))
            for box in boxes if box.y < h * 0.25):
         return {}
@@ -168,7 +185,7 @@ class BoardOCR:
         with image:
             output, _ = self.engine(image, use_cls=False)
             result = parse_board(image, labels(output, *image.size), heroes, equipment)
-            if result and icons:
+            if result and not result.get("lobby") and icons:
                 named = result.get("equipment", [])
                 matched = visible_icons(image, icons)
                 if matched:

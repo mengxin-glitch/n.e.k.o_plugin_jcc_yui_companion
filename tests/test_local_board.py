@@ -3,11 +3,11 @@ import io
 import threading
 import time
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from PIL import Image, ImageDraw
-from plugin.plugins.jcc_yui_companion import board_icons, local_board
+from plugin.plugins.jcc_yui_companion import board_icons, local_board, observation
 from plugin.plugins.jcc_yui_companion.board_ocr import Label, labels, parse_board
 from plugin.plugins.jcc_yui_companion.capture import Frame, Window
 from plugin.plugins.jcc_yui_companion.coach import MatchCoach
@@ -64,6 +64,101 @@ def test_shop_prices_and_streak_never_replace_the_pc_coin_counter():
         assert parse_board(image, boxes, {}, {}) == {"round": "6-1"}
         draw.ellipse((842, 735, 855, 746), fill="#ffda55")
         assert parse_board(image, boxes + [text("50", 860, 730)], {}, {}) == {"round": "6-1", "gold": 50}
+
+
+def test_room_controls_are_distinct_from_board_counters():
+    with Image.new("RGB", (1280, 720)) as image:
+        navigation = [text("大厅", 85, 18), text("商城", 369, 18), text("藏品", 543, 18)]
+        start = text("开始游戏", 1124, 667)
+        counters = [text("3-2", 604, 15), text("金币50", 600, 570)]
+        assert parse_board(image, navigation + [start] + counters, {}, {}) == {"lobby": True}
+        assert parse_board(image, navigation + [text("本局自动接受匹配", 1105, 633)], {}, {}) == {"lobby": True}
+        for extras in (navigation, [start], [text("大厅", 85, 18), start],
+                       navigation + [text("开始游戏", 800, 333)]):
+            assert parse_board(image, extras + counters, {}, {}) == {"round": "3-2", "gold": 50}
+
+
+def test_lobby_skips_automatic_upload_then_reads_next_board(board, monkeypatch):
+    reader, session = board.reader, board.session
+    host = session.host
+    host.ctx.images.upload = AsyncMock(return_value={"type": "image", "url": "/mock"})
+    host.push_message.return_value = {"submitted": True}
+    reader.ocr.read = Mock(side_effect=[{"lobby": True}, {"round": "1-2", "gold": 3}])
+    monkeypatch.setattr(observation, "check_launch_invitation", AsyncMock())
+    monkeypatch.setattr(observation, "read_shared_board", AsyncMock(return_value=None))
+    monkeypatch.setattr(observation, "capture_game", lambda _: FRAME)
+    monkeypatch.setattr(observation, "is_current_board_window", lambda *_: True)
+    observer = observation.BoardObservation(host, session)
+
+    async def check():
+        await observer.observe_board()
+        await reader.task
+        assert reader.view(time.monotonic()) == {"status": "lobby"}
+        assert not reader.matching(FRAME.fingerprint, time.monotonic())
+        assert session.screen_observation is None
+        session.next_watch = 0
+        await observer.observe_board()
+        assert session.next_watch == reader.next_scan
+        reader.ocr.read.assert_called_once()
+        host.ctx.images.upload.assert_not_awaited()
+        host.push_message.assert_not_called()
+        session.next_watch = reader.next_scan = 0
+        await observer.observe_board()
+        await reader.task
+        host.ctx.images.upload.assert_awaited_once()
+        assert reader.view(time.monotonic())["round"] == "1-2"
+        assert not session.match.view(time.monotonic())[0]
+        await reader.close()
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("action", ["quiet", "request", "timeout"])
+def test_automatic_lobby_check_yields_to_new_actions_and_slow_ocr(board, monkeypatch, action):
+    reader, session = board.reader, board.session
+    host = session.host
+    host.ctx.images.upload = AsyncMock(return_value={"type": "image", "url": "/mock"})
+    host.push_message.return_value = {"submitted": True}
+    monkeypatch.setattr(observation, "check_launch_invitation", AsyncMock())
+    monkeypatch.setattr(observation, "read_shared_board", AsyncMock(return_value=None))
+    monkeypatch.setattr(observation, "capture_game", lambda _: FRAME)
+    monkeypatch.setattr(observation, "is_current_board_window", lambda *_: True)
+    observer = observation.BoardObservation(host, session)
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def slow(*args):
+        started.set()
+        await release.wait()
+
+    monkeypatch.setattr(reader, "_run", slow)
+    if action == "timeout":
+        monkeypatch.setattr(observation, "LOBBY_CHECK_SECONDS", 0.01)
+
+    async def check():
+        task = asyncio.create_task(observer.observe_board())
+        await asyncio.wait_for(started.wait(), 1)
+        if action == "timeout":
+            await asyncio.wait_for(task, 1)
+            host.ctx.images.upload.assert_not_awaited()
+            assert not reader.task.done()
+            await observer.observe_board()
+            host.ctx.images.upload.assert_not_awaited()
+        else:
+            await session.companion(action="quiet" if action == "quiet" else "look", from_panel=True)
+        release.set()
+        await task
+        await reader.task
+        host.ctx.images.upload.assert_not_awaited()
+        if action == "timeout":
+            await observer.observe_board()
+            host.ctx.images.upload.assert_awaited_once()
+        if action == "request":
+            await observer.observe_board()
+            host.ctx.images.upload.assert_awaited_once()
+            assert session.screen_observation.requested
+        await reader.close()
+
+    asyncio.run(check())
 
 
 def test_equipment_icons_match_locally_and_reject_close_ties():

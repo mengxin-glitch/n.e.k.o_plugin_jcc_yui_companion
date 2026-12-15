@@ -104,12 +104,21 @@ class LocalBoardReader:
             if self.status == "reading" and self.task and not self.task.done():
                 return {"status": "reading"}
             return {"status": "unavailable" if self.status == "unavailable" else "waiting"}
+        if reading.values.get("lobby"):
+            return {"status": "lobby"}
         season = self.catalogue.cached_season()
         if reading.season != (season.version if season else ""):
             return {"status": "waiting"}
         if self.session.match.current_round and reading.values.get("round") not in (None, self.session.match.current_round):
             return {"status": "waiting"}
         return {"status": "read", "age": max(0, int(now - reading.observed_at)), **reading.values}
+
+    def lobby_frame(self, observed_at: float) -> bool:
+        reading = self.reading
+        return bool(
+            reading and reading.context == self._context() and reading.values.get("lobby")
+            and 0 <= observed_at - reading.observed_at < SCAN_INTERVAL
+        )
 
     def matching(self, fingerprint: bytes, now: float) -> dict:
         reading = self.reading

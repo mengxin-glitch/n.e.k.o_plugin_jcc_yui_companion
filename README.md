@@ -2,13 +2,13 @@
 
 这是一个面向 Windows 上的金铲铲之战 PC 版和猫娘计划 N.E.K.O. v0.9.1 的陪伴插件。看棋盘需要在猫娘计划中配置可用的视觉模型。Yui 的回复和语音沿用你在猫娘计划里的角色与语音设置。
 
-**0.10.8 本地候选版 · 2026-12-15**。遇到窗口边缘有亮光、棋盘中央全黑的情况，插件会尝试通过 Windows 图形捕获读取同一个游戏窗口。捕获时 Windows 可能短暂显示窗口边框。画面仍不可用时，插件会跳过这张图。
+**0.10.9 本地候选版 · 2026-12-15**。自动模式会核对已经运行的游戏进程和可见窗口。进入「边看边聊」后，插件会在本地识别组队房间。认出房间时，战术面板显示「等待开局」，跳过本次窗口截图的自动解说。主动「看一眼」仍可询问房间画面。
 
-0.10.7 实测已确认进程识别、开局邀请和独立面板弹出。0.10.8 仍需在实机复测读盘、连续追问、打断后接话、敌我归属和右侧拖装备。[本轮验证记录与复测步骤](REVIEW.md#本轮验证记录)
+0.10.7 实测已确认进程识别、开局邀请和独立面板弹出。0.10.9 已用真实房间画面验证本地识别，局内读盘、连续追问、打断后接话、敌我归属和右侧拖装备仍待实测。[本轮验证记录与复测步骤](REVIEW.md#本轮验证记录)
 
 **English.** Yui JCC Companion is a Windows plugin for N.E.K.O. and Golden Spatula PC (金铲铲之战). Use **Chat only** for build, trait and augment questions, or **Watch and chat** to have your companion check the foreground game window. The **Yui Tactics Panel** groups match facts, lineup recommendations, equipment, matchups, videos and the searchable catalogue. Its matchup analysis uses the opponents you report and the same season data used by the chat adviser. Scores are rule-based estimates, not win-rate statistics. Use **Open tactics in browser** from the companion panel to view the same match in a browser. N.E.K.O. processes screenshots with your configured vision model. Third-party cloud providers receive the images when you use their service. Both panels follow the language selected in N.E.K.O.
 
-**0.10.8 candidate.** If the board appears black, Yui retries the same game window through Windows Graphics Capture. Windows may briefly display a capture border. Yui skips unusable frames. Live microphone follow-ups, interruptions, board ownership and in-game item dragging still need player testing. The Lanlan voice fixes require a separate N.E.K.O. host update.
+**0.10.9 candidate.** In Auto mode, Yui can invite you when the game is already open. The local reader checks for lobby controls before an automatic window upload. When it recognizes the lobby, the panel shows that the match is pending. Explicit look requests remain available. If a frame is black, Yui retries the same window through Windows Graphics Capture. Windows may briefly display a capture border. Live microphone follow-ups, interruptions, board ownership and in-game item dragging still need player testing.
 
 In the companion panel, set **Chat mode** to **Auto** to follow the Golden Spatula game process. Switching windows keeps Game chat active. The panel also offers manual Game and Everyday modes, and you can add other games by executable path in plugin settings. Mode changes quietly guide the character's replies. N.E.K.O. manages its own proactive conversations separately.
 
@@ -36,7 +36,8 @@ Lanlan 实时语音回合恢复和离线思考请求的 17 张图片上限需要
 
 ## 近期更新
 
-- 0.10.8 支持 Windows 单窗口捕获重试。识别金币时排除商店底部的卡牌价格。语音提问触发的补图过期后，恢复按原间隔观察。主动点击「看一眼」时仍保留手动重试。
+- 0.10.9 区分游戏窗口、组队房间和局内读数。自动观察遇到首次识别较慢时，等待本机识别完成后再检查新画面。面板重载时，自动模式也可以从已打开的游戏窗口发出一次邀请。
+- 0.10.8 支持 Windows 单窗口捕获重试，捕获时 Windows 可能短暂显示窗口边框。识别金币时排除商店底部的卡牌价格。语音提问触发的补图过期后，恢复按原间隔观察。主动点击「看一眼」时仍保留手动重试。
 - 0.10.7 语音直接提问时，本地识别最多等待 120 毫秒。后台忙时只保留最近一次有效请求的画面。切换对局、暂停观察或玩家更正信息后，清除等待中的画面。重新打开面板会及时恢复已授权的语音回执。旧版战术窗口首次升级后需重新打开一次。
 - 0.10.6 在「边看边聊」里主动请 Yui 看棋盘时，本地识别会复用本次已授权的画面。连续说话时自动解说仍会让你先说。共享画面的时效从实际采集时刻算起。
 - 0.10.5 默认可以直接拖动已解锁的 Yui 和聊天框顶栏。从棋盘拖装备时，遮住游戏的桌宠和聊天框临时让开，松开鼠标后恢复。战术面板可切换「直接拖动」与「全程穿透」。
@@ -100,7 +101,7 @@ Lanlan 实时语音回合恢复和离线思考请求的 17 张图片上限需要
 ## 安装
 
 1. 有安装包时，在猫娘计划的「插件管理」里导入 `.neko-plugin`，然后启动 **Yui 金铲铲陪伴**。已安装旧版时，导入后确认升级。要在打开猫娘计划时自动加载，请同时开启猫娘计划的插件总开关和插件卡片的「自动启动」。
-2. 让金铲铲启动器或棋盘在前台停留几秒，YUI 会通过猫娘计划的浮窗邀请你。也可以在角色聊天或陪伴面板回应。点「边看边聊」即可授权本次观察，点「安静陪聊」只聊天。点「这次跳过」后，同一次启动期间会保持当前模式。邀请默认开启，可在陪伴面板关闭。自定义角色可以在插件配置改「角色名称」，重启插件后生效。
+2. 让金铲铲启动器或棋盘在前台停留几秒，YUI 会通过猫娘计划的浮窗邀请你。自动模式下，如果插件启动时游戏已经开着，确认游戏进程和唯一未最小化的棋盘后也会发出邀请。可以在角色聊天或陪伴面板回应。点「边看边聊」授权本次观察，切回前台棋盘后开始读盘。点「安静陪聊」只聊天。点「这次跳过」后，同一次启动期间会保持当前模式。邀请默认开启，可在陪伴面板关闭。自定义角色可以在插件配置改「角色名称」，重启插件后生效。
 3. 进入游戏后可以在角色聊天里提问。要看图，点面板里的「看一眼棋盘」，在 25 秒内切回游戏。也可以在角色聊天里说「Yui，陪我打一把金铲铲」或直接请她看棋盘。
 
 用源码调试时，可在插件管理器的「开发模式」加载包含 `plugin.toml` 的 `jcc_yui_companion` 文件夹。

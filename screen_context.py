@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from .companion import ScreenObservation
 
 SCREEN_OBSERVATION_SECONDS = 55
-SCREEN_VIEWS = ("own_board", "own_combat", "opponent_board", "own_augment_panel", "own_result", "unknown")
+SCREEN_VIEWS = ("own_board", "own_combat", "opponent_board", "own_augment_panel", "own_result", "lobby", "unknown")
 SCREEN_CONTEXT_SCHEMA = {
     "type": "object",
     "properties": {
@@ -24,7 +24,7 @@ SCREEN_CONTEXT_SCHEMA = {
             "description": (
                 "own_board 为自己的备战棋盘，own_combat 为有玩家参战的这场战斗，包括客场。"
                 "在侦察其他玩家时填 opponent_board。自己的强化三选一填 own_augment_panel。"
-                "本人整局结算页用 own_result。归属看不清填 unknown。"
+                "本人整局结算页用 own_result。游戏大厅、组队房间和匹配等待页填 lobby。归属看不清填 unknown。"
             ),
         },
         "evidence": {

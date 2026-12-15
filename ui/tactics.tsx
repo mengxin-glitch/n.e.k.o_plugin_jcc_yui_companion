@@ -53,7 +53,7 @@ type LineupResult = {
 }
 type TacticsState = {
   local_board?: {
-    status: "waiting" | "reading" | "unavailable" | "read"
+    status: "waiting" | "reading" | "unavailable" | "read" | "lobby"
     age?: number
     gold?: number
     health?: number
@@ -678,6 +678,8 @@ function LocalReading({ reading, t }: { reading: NonNullable<TacticsState["local
           {reading.shop?.length && <div>{t("tactics.localShop", { names: reading.shop.join(" · ") })}</div>}
           {reading.equipment?.length && <div>{t("tactics.localEquipment", { names: reading.equipment.join(" · ") })}</div>}
         </>
+      ) : reading.status === "lobby" ? (
+        <span>{t("panel.lobby")}</span>
       ) : (
         <span>{t(reading.status === "unavailable" ? "tactics.localUnavailable" : "tactics.localWaiting")}</span>
       )}

@@ -29,6 +29,9 @@ class GameWindows:
     def visible_windows(self):
         return [*self.background, self.current] if self.current else self.background
 
+    def is_iconic(self, handle):
+        return False
+
     def window(self, handle):
         return next((window for window in [*self.visible_windows(), *self.hidden] if window.handle == handle), None)
 
@@ -52,6 +55,61 @@ def test_lobby_to_board_keeps_launch_identity_and_waits_for_stable_foreground():
     assert not launch.poll(windows, "", 4.0, enabled=True)
     assert launch.poll(windows, "", 6.0, enabled=True)
     assert launch.number == 1
+
+
+def test_reload_with_running_game_offers_once_without_starting_capture(monkeypatch):
+    windows = GameWindows(None)
+    windows.background = [LOBBY, BOARD]
+    monkeypatch.setattr(invitation, "windows_api", lambda: windows)
+    monkeypatch.setattr(invitation, "sys", SimpleNamespace(platform="win32"))
+    host = Mock()
+    host.ctx.create_card = AsyncMock()
+    session = CompanionSession(host)
+    session.game_chat.detected_game = "jcc"
+    capture = Mock()
+    monkeypatch.setattr(observation, "capture_game", capture)
+
+    async def check():
+        await invitation.check_launch_invitation(host, session, 0)
+        host.ctx.create_card.assert_not_awaited()
+        await invitation.check_launch_invitation(host, session, 2)
+        host.ctx.create_card.assert_awaited_once()
+        assert session.launch.board_pid == BOARD.process_id
+        assert session.mode == "idle" and not session.vision_acknowledged
+        await observation.BoardObservation(host, session).observe_board()
+        capture.assert_not_called()
+        host.ctx.images.upload.assert_not_called()
+        token = session.invitation.token
+        await invitation.answer_launch_invitation(session, token, "skip")
+        windows.current, windows.background = BOARD, [LOBBY]
+        for now in (4, 6):
+            await invitation.check_launch_invitation(host, session, now)
+        host.ctx.create_card.assert_awaited_once()
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("reason", ["minimized", "multiple", "daily", "unverified", "other_game", "lobby"])
+def test_background_invitation_requires_one_visible_board_and_auto_detection(monkeypatch, reason):
+    windows = GameWindows(None)
+    windows.background = {"multiple": [BOARD, NEXT_BOARD], "lobby": [LOBBY]}.get(reason, [BOARD])
+    monkeypatch.setattr(windows, "is_iconic", lambda _: reason == "minimized")
+    monkeypatch.setattr(invitation, "windows_api", lambda: windows)
+    monkeypatch.setattr(invitation, "sys", SimpleNamespace(platform="win32"))
+    host = Mock()
+    host.ctx.create_card = AsyncMock()
+    session = CompanionSession(host)
+    session.game_chat.detected_game = "lol" if reason == "other_game" else "jcc"
+    session.game_chat.preference = "daily" if reason == "daily" else "auto"
+    session.game_chat.check_unavailable = reason == "unverified"
+
+    async def check():
+        for now in (0, 2, 4):
+            await invitation.check_launch_invitation(host, session, now)
+        host.ctx.create_card.assert_not_awaited()
+        assert session.invitation is None and not session.vision_acknowledged
+
+    asyncio.run(check())
 
 
 @pytest.mark.parametrize("choice, expected", [("watch", "watching"), ("accept", "quiet"), ("skip", "quiet")])

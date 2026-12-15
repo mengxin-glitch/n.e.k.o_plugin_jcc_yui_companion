@@ -34,6 +34,18 @@ def setup_screen(monkeypatch):
     return clock, session, reviewer
 
 
+def test_lobby_look_does_not_ask_for_ownership_or_record_a_board(monkeypatch):
+    clock, session, reviewer = setup_screen(monkeypatch)
+    result = asyncio.run(reviewer.coach(
+        source="screen", observation_id="current", screen_context={"view": "lobby"},
+        snapshot={"round": "3-2", "gold": 55, "health": 0},
+    ))
+    assert result["status"] == "lobby" and "question" not in result["rules"]
+    assert session.look_result == LookStatus.READ
+    assert session.match.view(clock.now)[0] == {}
+    assert not session.recent_events and not session.match_outcome
+
+
 @pytest.mark.parametrize("changed", [
     {"placement_text": "胜利"}, {"placement_text": "第11名"}, {"placement_text": "第二名"},
     {"placement_text": 1}, {"result_owner": "opponent"}, {"evidence": ""},

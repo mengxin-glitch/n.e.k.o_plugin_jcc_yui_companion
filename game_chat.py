@@ -123,6 +123,10 @@ class GameChat:
             current = self.current
             return current is not None and current.id == JCC_PROFILE.id
 
+    def auto_detected_jcc(self) -> bool:
+        with self._lock:
+            return self.preference == "auto" and not self.check_unavailable and self.detected_game == JCC_PROFILE.id
+
     def view(self) -> dict:
         with self._lock:
             current = self.current
