@@ -94,6 +94,7 @@ class ScreenObservation:
     shared_id: str = ""
     fingerprint: bytes = b""
     local_read_blocked: bool = False
+    shared_retry: bool = False
 
 
 class CompanionSession:
@@ -518,6 +519,12 @@ class CompanionSession:
         """Protect the observation ID until the coach acknowledges the requested frame."""
         if self.look_result == LookStatus.SENT and now >= self.look_ack_deadline:
             self.look_result = LookStatus.ACK_TIMEOUT
+        observation = self.screen_observation
+        if (self.look_result == LookStatus.ACK_TIMEOUT and observation and observation.shared_retry
+                and now - observation.observed_at > SCREEN_OBSERVATION_SECONDS):
+            # A voice fallback can no longer be acknowledged. Keep the normal watch interval and deduplication.
+            self.look_result = None
+            self.look_ack_deadline = 0.0
         return self.look_result in (LookStatus.SENT, LookStatus.ACK_TIMEOUT)
 
     def mark_look_read(self, observation: ScreenObservation):

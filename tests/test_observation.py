@@ -77,7 +77,8 @@ def test_capture_is_visible_during_host_delivery_and_failed_delivery_restores_th
     def respond(**message):
         current = session.screen_observation
         assert current is not None and current is not previous
-        assert current.token in message["parts"][0]["text"]
+        header = message["parts"][0]["text"].split("。", 1)[0]
+        assert f'{{"source":"screen","observation_id":"{current.token}"}}' in header
         seen.append(current)
         session.mark_look_read(current)
         return {"submitted": accepted}

@@ -45,6 +45,7 @@ class Turn:
     started: float
     seconds: float | None = None
     status: str = "running"
+    observation_issue: str = ""
 
 
 def _request_key(tool: str, arguments: dict, fields: frozenset[str], context: Any = None) -> str:
@@ -122,6 +123,8 @@ class LiveDialogue:
                     result = await self._within_budget(tool, handler, arguments, budget, fields, cache_context, cache_version)
                 if isinstance(result, dict) and isinstance(result.get("status"), str):
                     status = result["status"]
+                    if result.get("observation_issue") in ("missing_id", "wrong_id", "expired", "no_frame"):
+                        turn.observation_issue = result["observation_issue"]
                 # A lookup may complete after the player has moved on, or
                 # finish in the background with no answer delivered at all.
                 if on_answer and number == self.latest_analysis and status == "ok" and isinstance(result, dict):
@@ -233,6 +236,10 @@ class LiveDialogue:
             "slow_turns": self.slow,
             "deferred_watch_cues": self.deferred,
             "recent": [
-                {"tool": turn.tool, "seconds": turn.seconds, "status": turn.status} for turn in list(self.turns)[-3:]
+                {
+                    "tool": turn.tool, "seconds": turn.seconds, "status": turn.status,
+                    **({"observation_issue": turn.observation_issue} if turn.observation_issue else {}),
+                }
+                for turn in list(self.turns)[-3:]
             ],
         }

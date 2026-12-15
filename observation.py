@@ -13,7 +13,13 @@ from .event_cues import atmosphere_hint
 from .event_narration import NarrationDecision
 from .invitation import check_launch_invitation
 from .look_feedback import LOOK_FAILED, LOOK_TEXT, LookStatus
-from .prompts import AUTOMATIC_OBSERVATION_GUIDE, EVENT_NARRATION_GUIDE, OBSERVATION_GUIDE, SHARED_OBSERVATION_GUIDE
+from .prompts import (
+    AUTOMATIC_OBSERVATION_GUIDE,
+    EVENT_NARRATION_GUIDE,
+    OBSERVATION_GUIDE,
+    OBSERVATION_HEADER,
+    SHARED_OBSERVATION_GUIDE,
+)
 from .shared_screen import CHECK_INTERVAL, MIN_COMMENT_INTERVAL, major_change, read_shared_board
 
 if TYPE_CHECKING:
@@ -254,17 +260,21 @@ class BoardObservation:
             with session.lock:
                 if not self._still_wanted(key, request) or session.match_board_pid not in (None, frame.window.process_id):
                     return
-                observation = ScreenObservation(token_hex(6), captured_at, requested=request is not None,
-                                                shared_id=shared.frame_id if shared else "", fingerprint=frame.fingerprint)
-                prompt = (SHARED_OBSERVATION_GUIDE if shared else "这是刚取得的游戏窗口快照。")
-                prompt += OBSERVATION_GUIDE + f"本次观察编号是 {observation.token}。"
+                observation = ScreenObservation(
+                    token_hex(6), captured_at, requested=request is not None,
+                    shared_id=shared.frame_id if shared else "", fingerprint=frame.fingerprint,
+                    shared_retry=request is not None and request.shared_retry,
+                )
+                prompt = OBSERVATION_HEADER.format(token=observation.token)
+                prompt += SHARED_OBSERVATION_GUIDE if shared else "这是刚取得的游戏窗口快照。"
+                prompt += OBSERVATION_GUIDE
                 if request is None:
                     prompt += AUTOMATIC_OBSERVATION_GUIDE
                 elif request.question:
                     prompt += f"玩家想确认的棋盘问题是「{request.question}」。请先回答这个问题。"
                 else:
                     prompt += "玩家请你看一下这轮，指出画面上最值得关注的一件事。"
-                text = session.reply_guide(live=True) + prompt
+                text = prompt + session.reply_guide(live=True)
                 previous_observation = session.screen_observation
                 previous_look = session.look_result, session.look_ack_deadline
                 # The host may invoke the coach while push_message is still returning.

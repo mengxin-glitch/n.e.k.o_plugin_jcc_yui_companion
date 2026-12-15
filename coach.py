@@ -230,7 +230,16 @@ class MatchCoach:
                 session.expire_watch(now)
                 observation = session.screen_observation
                 if not is_current_observation(observation, observation_id, now):
-                    return {"status": "expired", "message": "这张图已过期，可以再看一眼当前棋盘。"}
+                    if not observation_id:
+                        issue = "missing_id"
+                        message = "这次缺少画面编号。请从本次看图消息原样复制 observation_id，核对同一张图。"
+                    elif observation and observation.token != observation_id:
+                        issue = "wrong_id"
+                        message = "画面编号与当前棋盘不符。请重新核对最新画面和对应编号。"
+                    else:
+                        issue = "expired" if observation else "no_frame"
+                        message = "这张图已失效，可以再看一眼当前棋盘。"
+                    return {"status": "expired", "observation_issue": issue, "message": message}
                 # A voice question can reuse an automatic frame without changing how it was captured.
                 requested = shared_question or observation.requested
                 session.mark_look_read(observation)

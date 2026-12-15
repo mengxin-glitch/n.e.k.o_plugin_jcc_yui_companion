@@ -9,10 +9,12 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from PIL import Image
-from plugin.plugins.jcc_yui_companion import coach, local_board, observation, shared_screen
+from plugin.plugins.jcc_yui_companion import coach, companion, local_board, observation, shared_screen
 from plugin.plugins.jcc_yui_companion.capture import Frame, Window
 from plugin.plugins.jcc_yui_companion.companion import CompanionSession
+from plugin.plugins.jcc_yui_companion.look_feedback import LookStatus
 from plugin.plugins.jcc_yui_companion.reference_queries import ReferenceQueries
+from plugin.plugins.jcc_yui_companion.screen_context import SCREEN_OBSERVATION_SECONDS
 from plugin.plugins.jcc_yui_companion.tool_registration import register_tools
 from plugin.sdk.plugin import Ok
 
@@ -663,6 +665,80 @@ def test_completed_fallback_does_not_prompt_another_capture_during_shared_rechec
         game.host.ctx.images.upload.assert_awaited_once()
         game.host.push_message.assert_called_once()
         assert "position" in game.host.push_message.call_args.kwargs["parts"][0]["text"]
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("issue", ["missing_id", "wrong_id", "expired", "no_frame"])
+def test_rejected_frame_reports_reason_without_retaining_ids_or_changing_facts(game, issue):
+    async def check():
+        await game.observer.observe_board()
+        session = game.session
+        current = session.screen_observation
+        token = current.token
+        if issue == "expired":
+            current.observed_at -= SCREEN_OBSERVATION_SECONDS + 1
+        elif issue == "no_frame":
+            session.screen_observation = None
+        elif issue == "wrong_id":
+            token = "older-frame"
+        else:
+            token = ""
+        answer = await game.tools["jcc_coach"](
+            source="screen", observation_id=token, screen_context=OWN, snapshot={"gold": 91},
+        )
+        assert answer["status"] == "expired" and answer["observation_issue"] == issue
+        recent = session.live.view(time.monotonic())["recent"][-1]
+        assert recent["observation_issue"] == issue
+        assert current.token not in str(recent) and "older-frame" not in str(recent)
+        assert not session.match.view(time.monotonic())[0]
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("manual", [False, True])
+def test_unacknowledged_voice_fallback_stops_blocking_watch_after_the_frame_expires(game, manual, monkeypatch):
+    session = game.session
+    session.match_board_pid = BOARD.process_id
+    game.host.bus.frames.get.return_value = []
+    ask = game.tools["jcc_coach"]
+
+    async def check():
+        if manual:
+            await session.companion(action="look", from_panel=True)
+        else:
+            result = await ask(source="shared", focus="equipment", screen_context=OWN)
+            assert result["status"] == "waiting_for_window"
+        await game.observer.observe_board()
+        first = session.screen_observation
+        assert first and first.requested and session.look_result == LookStatus.SENT
+        assert session.waiting_for_analysis(session.look_ack_deadline)
+        assert session.look_result == LookStatus.ACK_TIMEOUT
+        assert session.waiting_for_analysis(first.observed_at + SCREEN_OBSERVATION_SECONDS)
+        now = first.observed_at + SCREEN_OBSERVATION_SECONDS + 1
+        clock = SimpleNamespace(monotonic=lambda: now)
+        monkeypatch.setattr(observation, "time", clock)
+        monkeypatch.setattr(companion, "time", clock)
+        await game.observer.observe_board()
+        game.host.ctx.images.upload.assert_awaited_once()
+        if manual:
+            assert session.look_result == LookStatus.ACK_TIMEOUT
+            assert session.screen_observation is first
+            return
+        assert not session.waiting_for_analysis(now)
+        assert session.look_result is None
+        now = session.next_watch
+        await game.observer.observe_board()
+        game.host.ctx.images.upload.assert_awaited_once()
+        now = session.next_watch
+        game.fallback.return_value = Frame(b"new-board", bytes([245] * 336), BOARD)
+        await game.observer.observe_board()
+        assert game.host.ctx.images.upload.await_count == 2
+        assert not session.screen_observation.requested
+        late = await ask(source="screen", focus="equipment", observation_id=first.token,
+                         screen_context=OWN, snapshot={"gold": 91})
+        assert late["status"] == "expired"
+        assert not session.match.view(time.monotonic())[0]
 
     asyncio.run(check())
 
