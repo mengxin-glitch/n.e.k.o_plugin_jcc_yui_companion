@@ -113,6 +113,49 @@ def test_lobby_skips_automatic_upload_then_reads_next_board(board, monkeypatch):
     asyncio.run(check())
 
 
+def test_model_lobby_keeps_panel_and_next_local_scan_in_sync(board, monkeypatch):
+    reader, session = board.reader, board.session
+    now = time.monotonic()
+    session.screen_observation = ScreenObservation("room", now, fingerprint=FRAME.fingerprint)
+    session.next_watch = now + session.watch_interval
+    reader.reading = BoardReading({"gold": 22}, now - 1, FRAME.fingerprint, reader._context(), "")
+    monkeypatch.setattr(local_board, "capture_game", lambda _: FRAME)
+    reader.ocr.read = Mock(return_value={"round": "1-2", "gold": 3})
+
+    async def check():
+        result = await board.coach.coach(
+            source="screen", observation_id="room", screen_context={"view": "lobby"},
+        )
+        assert result["status"] == "lobby"
+        assert reader.view(time.monotonic()) == {"status": "lobby"}
+        assert board.panel.state()["local_board"] == {"status": "lobby"}
+        assert session.next_watch <= time.monotonic() + local_board.SCAN_INTERVAL
+        assert not reader.matching(FRAME.fingerprint, time.monotonic())
+        reader.next_scan = 0
+        await reader.schedule()
+        assert reader.view(time.monotonic())["round"] == "1-2"
+        assert not session.match.view(time.monotonic())[0]
+        await reader.close()
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("age", [1, 15])
+def test_delayed_lobby_answer_cannot_replace_a_newer_board_or_extend_its_lifetime(board, age):
+    reader, session = board.reader, board.session
+    now = time.monotonic()
+    session.screen_observation = ScreenObservation("old-room", now - age, fingerprint=FRAME.fingerprint)
+    reader.reading = BoardReading({"round": "1-2", "gold": 3}, now, FRAME.fingerprint, reader._context(), "")
+    asyncio.run(board.coach.coach(
+        source="screen", observation_id="old-room", screen_context={"view": "lobby"},
+    ))
+    assert reader.view(now)["round"] == "1-2"
+    reader.clear()
+    reader.confirm_lobby(now - age, now)
+    assert reader.view(now)["status"] == ("lobby" if age == 1 else "waiting")
+    assert reader.view(now + local_board.READING_TTL)["status"] == "waiting"
+
+
 @pytest.mark.parametrize("action", ["quiet", "request", "timeout"])
 def test_automatic_lobby_check_yields_to_new_actions_and_slow_ocr(board, monkeypatch, action):
     reader, session = board.reader, board.session

@@ -76,6 +76,16 @@ class LocalBoardReader:
         self.next_scan = 0.0
         self.status = "waiting"
 
+    def confirm_lobby(self, observed_at: float, now: float) -> None:
+        """A model response can arrive after the next board scan."""
+        if not self._active(self._context(), now) or not 0 <= now - observed_at <= READING_TTL:
+            return
+        if self.reading and self.reading.observed_at > observed_at:
+            return
+        self.reading = BoardReading({"lobby": True}, observed_at, b"", self._context(), "")
+        self.next_scan = observed_at + SCAN_INTERVAL
+        self.session.next_watch = min(self.session.next_watch, self.next_scan)
+
     async def self_test(self) -> str:
         if self.closed or (self.task and not self.task.done()):
             return "busy"
@@ -209,6 +219,7 @@ class LocalBoardReader:
                 now = time.monotonic()
                 if not self._active(context, now) or (not requested and session.conversation_busy(now)):
                     return
+                previous_reading = self.reading
             observed_at = now if captured_at is None else captured_at
             if not 0 <= now - observed_at <= READING_TTL:
                 return
@@ -237,6 +248,9 @@ class LocalBoardReader:
                 values = {}
             with session.lock:
                 if not self._active(context, time.monotonic()) or self._pending_request is not None:
+                    return
+                if (self.reading is not previous_reading and self.reading and self.reading.values.get("lobby")
+                        and observed_at <= self.reading.observed_at):
                     return
                 self.status = "read" if values else "waiting"
                 self.reading = BoardReading(values, observed_at, frame.fingerprint, context, version) if values else None
