@@ -55,6 +55,17 @@ def test_conflicting_values_and_ambiguous_health_are_omitted():
     assert len(parsed) == 1 and parsed[0].text == "3-2"
 
 
+def test_shop_prices_and_streak_never_replace_the_pc_coin_counter():
+    with Image.new("RGB", (1600, 900), "#151820") as image:
+        draw = ImageDraw.Draw(image)
+        for x, y in ((348, 859), (964, 865), (945, 728)):
+            draw.ellipse((x - 24, y + 1, x - 6, y + 18), fill="#efbb2b")
+        boxes = [text("6-1", 640, 38), text("2", 348, 859), text("2", 964, 865), text("11", 945, 728)]
+        assert parse_board(image, boxes, {}, {}) == {"round": "6-1"}
+        draw.ellipse((842, 735, 855, 746), fill="#ffda55")
+        assert parse_board(image, boxes + [text("50", 860, 730)], {}, {}) == {"round": "6-1", "gold": 50}
+
+
 def test_equipment_icons_match_locally_and_reject_close_ties():
     pytest.importorskip("numpy")
     with Image.new("RGB", (24, 24), "#185572") as icon, io.BytesIO() as buf:

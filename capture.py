@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from functools import cache
 
 from .look_feedback import LOOK_TEXT, LookStatus
+from .window_capture import grab_window
 
 RENDERER_TITLE = "jkchess_hd"
 RENDERER_EXECUTABLE = RENDERER_TITLE + ".exe"
@@ -214,6 +215,37 @@ def is_current_board_window(window: Window, configured_path: str) -> bool:
     return foreground in (None, window) or not game_window_executable(api, foreground, configured_path)
 
 
+def _board_fingerprint(image) -> bytes | None:
+    from PIL import Image
+
+    with image.resize((24, 14), Image.Resampling.BOX).convert("L") as sample:
+        # A GPU window can return a bright title bar around an entirely black client area.
+        with sample.crop((2, 2, 22, 12)) as interior:
+            low, high = interior.getextrema()
+        if high - low < 12:
+            return None
+        return sample.tobytes()
+
+
+def _encode_window(api: Windows, window: Window, screenshot, fingerprint_only: bool) -> Frame | None:
+    from PIL import Image
+
+    if api.foreground() != window:
+        return None
+    if api.mouse_button_down():
+        raise MouseBusy(LookStatus.MOUSE_BUSY)
+    if screenshot.width < 320 or screenshot.height < 180:
+        raise CaptureUnavailable(LookStatus.SMALL_WINDOW)
+    screenshot.thumbnail((1280, 1280), Image.Resampling.LANCZOS)
+    with screenshot.convert("RGB") as image, io.BytesIO() as output:
+        fingerprint = _board_fingerprint(image)
+        if fingerprint is None:
+            raise CaptureUnavailable(LookStatus.DARK_FRAME)
+        if not fingerprint_only:
+            image.save(output, "JPEG", quality=84)
+        return Frame(jpeg=output.getvalue(), fingerprint=fingerprint, window=window)
+
+
 def capture_game(configured_path: str = "", *, fingerprint_only: bool = False) -> Frame | None:
     if sys.platform != "win32":
         raise CaptureUnavailable(LookStatus.WINDOWS_REQUIRED)
@@ -226,29 +258,27 @@ def capture_game(configured_path: str = "", *, fingerprint_only: bool = False) -
     if is_pc_launcher(executable):
         raise CaptureUnavailable(LookStatus.LAUNCHER)
 
-    from PIL import Image, ImageGrab
+    from PIL import ImageGrab
 
     if api.foreground() != window:
         return None
     if api.mouse_button_down():
         raise MouseBusy(LookStatus.MOUSE_BUSY)
     try:
-        with ImageGrab.grab(window=window.handle) as screenshot:
-            if api.foreground() != window:
-                return None
-            if api.mouse_button_down():
-                raise MouseBusy(LookStatus.MOUSE_BUSY)
-            if screenshot.width < 320 or screenshot.height < 180:
-                raise CaptureUnavailable(LookStatus.SMALL_WINDOW)
-            screenshot.thumbnail((1280, 1280), Image.Resampling.LANCZOS)
-            with screenshot.convert("RGB") as image, io.BytesIO() as output:
-                with image.resize((24, 14), Image.Resampling.BOX).convert("L") as sample:
-                    low, high = sample.getextrema()
-                    if high - low < 12:
-                        raise CaptureUnavailable(LookStatus.DARK_FRAME)
-                    fingerprint = sample.tobytes()
-                if not fingerprint_only:
-                    image.save(output, "JPEG", quality=84)
-                return Frame(jpeg=output.getvalue(), fingerprint=fingerprint, window=window)
+        try:
+            with ImageGrab.grab(window=window.handle) as screenshot:
+                return _encode_window(api, window, screenshot, fingerprint_only)
+        except CaptureUnavailable as error:
+            if error.status != LookStatus.DARK_FRAME:
+                raise
+        if api.foreground() != window or not is_board_target(api, window, configured_path):
+            return None
+        if api.mouse_button_down():
+            raise MouseBusy(LookStatus.MOUSE_BUSY)
+        fallback = grab_window(api, window)
+        if fallback is None:
+            raise CaptureUnavailable(LookStatus.DARK_FRAME)
+        with fallback:
+            return _encode_window(api, window, fallback, fingerprint_only)
     except (OSError, TypeError, ValueError) as error:
         raise CaptureUnavailable(LookStatus.CAPTURE_ERROR) from error

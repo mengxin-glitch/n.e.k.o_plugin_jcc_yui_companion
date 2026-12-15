@@ -56,7 +56,7 @@ def _gold_icon(image, label: Label) -> bool:
         pixels = patch.load()
         colors = (pixels[x, y] for x in range(12) for y in range(10))
         gold = sum(r >= 160 and g >= 123 and r - b >= 48 and g - b >= 24 for r, g, b in colors)
-        return 14 <= gold <= 96
+        return 10 <= gold <= 96
 
 
 def _unique(values: set):
@@ -99,7 +99,8 @@ def parse_board(image, boxes: list[Label], heroes: dict, equipment: dict) -> dic
         if y > 0.60 and box.score >= 0.93:
             if match := re.fullmatch(r"(?:金币|金钱|金)[:：]?(\d{1,3})", text):
                 gold.add(int(match[1]))
-            elif (re.fullmatch(r"(?:0|[1-9]\d{0,2})", text) and 0.12 < x < 0.86
+            # The PC shop also displays a gold coin next to each card price.
+            elif (re.fullmatch(r"(?:0|[1-9]\d{0,2})", text) and 0.36 < x < 0.59 and 0.70 < y < 0.89
                   and _gold_icon(image, box)):
                 gold.add(int(text))
         if box.score >= 0.94:
