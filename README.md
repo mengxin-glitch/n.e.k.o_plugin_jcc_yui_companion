@@ -2,7 +2,7 @@
 
 这是一个面向 Windows 上的金铲铲之战 PC 版和猫娘计划 N.E.K.O. v0.9.1 的陪伴插件。看棋盘需要在猫娘计划中配置可用的视觉模型。Yui 的回复和语音沿用你在猫娘计划里的角色与语音设置。
 
-**0.10.11 本地候选版 · 2026-12-16**。进入「边看边聊」后，在专属面板的「本局」查看回合、金币和左侧装备栏候选。识别针对接近 16:9 的端游棋盘，优先匹配基础装备和常规成装。相同的散件按格子显示，模糊的格子可能漏读。
+**0.10.11 审阅版 · 2026-12-16**。进入「边看边聊」后，在专属面板的「本局」查看回合、金币和左侧装备栏候选。识别针对接近 16:9 的端游棋盘，优先匹配基础装备和常规成装。相同的散件按格子显示，模糊的格子可能漏读。
 
 可以问「左边有哪些散件」「这两件能合什么」。确认是自己的棋盘后，Yui 会用同一张图里的散件查当季配方。拖走装备后再问，新画面还在识别时会提示等待。共用散件的配方只能选其中一种。你也可以直接说「我手里只有一把弓和一根大棒」来更正。新版的整局体验和连续语音仍待复测。[本轮验证记录与复测步骤](REVIEW.md#本轮验证记录)
 
@@ -309,10 +309,11 @@ When the game is in front, the plugin keeps the drag origin in memory only until
 
 ## 不装猫娘计划也能跑测试
 
-`tests/conftest.py` 会在找不到猫娘计划的 `plugin.sdk` 时装上一个精简的替身，并把本仓库映射成 `plugin.plugins.jcc_yui_companion`。只装 Python 3.11+ 和 pytest 就能在仓库根目录运行：
+`tests/conftest.py` 会在找不到猫娘计划的 `plugin.sdk` 时装上一个精简的替身，并把本仓库映射成 `plugin.plugins.jcc_yui_companion`。使用 Python 3.11 或更高版本，在仓库根目录安装测试依赖并运行测试。Pillow 用来构造模拟棋盘，NumPy 用来比对装备图标。
 
 ```bash
-python -m pip install pytest
+python -m pip install pytest pillow numpy
+python -m pip install "pywin32; sys_platform == 'win32'"
 python -m pytest tests
 ```
 
