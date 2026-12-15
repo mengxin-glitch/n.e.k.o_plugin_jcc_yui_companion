@@ -93,13 +93,17 @@ def is_match_lobby(boxes: list[Label], width: int, height: int) -> bool:
     )
 
 
+def _reference_page(boxes: list[Label], height: int) -> bool:
+    return any(any(word in box.text for word in ("阵容详情", "阵容推荐", "推荐阵容", "阵容排行", "战绩详情", "对局回顾"))
+               for box in boxes if box.y < height * 0.25)
+
+
 def parse_board(image, boxes: list[Label], heroes: dict, equipment: dict) -> dict:
     """Use local coordinates for digits and exact seasonal names. Discard all other text."""
     w, h = image.size
     if is_match_lobby(boxes, w, h):
         return {"lobby": True}
-    if any(any(word in box.text for word in ("阵容详情", "阵容推荐", "推荐阵容", "阵容排行", "战绩详情", "对局回顾"))
-           for box in boxes if box.y < h * 0.25):
+    if _reference_page(boxes, h):
         return {}
     names = {normalize(name): name for row in catalogue_roster(heroes).values()
              if (name := champion_name_and_form(row.get("name"))[0])}
@@ -171,23 +175,37 @@ class BoardOCR:
             image.save(buf, "PNG")
             return self.read(buf.getvalue(), {}, {}, {}) == {"round": "3-2", "gold": 54}
 
-    def read(self, data: bytes, heroes: dict, equipment: dict, icons: dict) -> dict:
+    def read(self, data: bytes, heroes: dict, equipment: dict, icons: dict, *, on_slots=None) -> dict:
         from PIL import Image
 
-        from .board_icons import visible_icons
+        from .board_icons import item_bar_icons, visible_icons
 
-        self.prepare()
         with Image.open(io.BytesIO(data), formats=["JPEG", "PNG"]) as raw:
             if raw.width * raw.height > 4096 * 2160:
                 return {}
             raw.thumbnail((1600, 1280), Image.Resampling.LANCZOS)
             image = raw.convert("RGB")
         with image:
+            slots = item_bar_icons(image, icons) if icons else []
+            if on_slots and len(slots) >= 2:
+                on_slots(slots)
+            self.prepare()
             output, _ = self.engine(image, use_cls=False)
-            result = parse_board(image, labels(output, *image.size), heroes, equipment)
-            if result and not result.get("lobby") and icons:
+            boxes = labels(output, *image.size)
+            result = parse_board(image, boxes, heroes, equipment)
+            if not icons or result.get("lobby") or _reference_page(boxes, image.height):
+                return result
+            if result:
                 named = result.get("equipment", [])
                 matched = visible_icons(image, icons)
                 if matched:
                     result["equipment"] = list(dict.fromkeys([*named, *matched]))[:12]
+            # With neither counter available require corroboration from a second slot.
+            if slots and (result or len(slots) >= 2):
+                result["item_bar"] = slots
+                other = [name for name in result.get("equipment", []) if name not in slots]
+                if other:
+                    result["equipment"] = other
+                else:
+                    result.pop("equipment", None)
             return result

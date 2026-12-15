@@ -94,6 +94,8 @@ class YuiJccCompanion(NekoPluginBase):
     async def observe_board(self, **_):
         await self.session.voice.expire()
         await self.observation.observe_board()
+        if self.session.local_board:
+            await self.session.local_board.finish_timer_scan()
 
     @timer_interval(id="detect_game_chat", seconds=2)
     async def detect_game_chat(self, **_):
@@ -124,6 +126,8 @@ class YuiJccCompanion(NekoPluginBase):
         # During a long match, renew expired non-equipment tables between questions.
         if self.session.game_chat.playing_jcc():
             await self.references.warm()
+        if reader := getattr(self.session, "local_board", None):
+            await reader.refresh_icons()
 
     @ui.context(id="companion_state")
     async def companion_state(self):

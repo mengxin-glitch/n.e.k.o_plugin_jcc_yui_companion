@@ -59,6 +59,7 @@ type TacticsState = {
     health?: number
     round?: string
     shop?: string[]
+    item_bar?: string[]
     equipment?: string[]
   } | null
   role?: string
@@ -676,6 +677,7 @@ function LocalReading({ reading, t }: { reading: NonNullable<TacticsState["local
           <span style={{ color: "#88dfcd" }}>{t("tactics.localReading", { age: reading.age ?? 0 })}</span>
           {numbers.length > 0 && <div>{numbers.join(" · ")}</div>}
           {reading.shop?.length && <div>{t("tactics.localShop", { names: reading.shop.join(" · ") })}</div>}
+          {reading.item_bar?.length && <div>{t("tactics.itemBar", { names: reading.item_bar.join(" · ") })}</div>}
           {reading.equipment?.length && <div>{t("tactics.localEquipment", { names: reading.equipment.join(" · ") })}</div>}
         </>
       ) : reading.status === "lobby" ? (

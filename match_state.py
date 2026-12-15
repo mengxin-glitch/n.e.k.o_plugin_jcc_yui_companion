@@ -124,6 +124,19 @@ class MatchContext:
     def clear_event_basis(self) -> None:
         self._event_basis.clear()
 
+    def discard_screen_inventory(self, observed_at: float) -> bool:
+        """A conflicting view invalidates only older, visually inferred loose items."""
+        removed = False
+        for key in ("items", "components"):
+            fact = self._facts.get(key)
+            if fact and fact.source == "screen" and fact.observed_at <= observed_at:
+                del self._facts[key]
+                removed = True
+            previous = self._event_basis.get(key)
+            if previous and previous.source == "screen" and previous.observed_at <= observed_at:
+                del self._event_basis[key]
+        return removed
+
     def equipment_request(self, request: dict, now: float) -> tuple[dict, str]:
         topic, timestamp, current = self._equipment_topic or ({}, float("-inf"), None)
         if now - timestamp > TOPIC_LIFETIME or (current and not current()):

@@ -95,6 +95,7 @@ class ScreenObservation:
     fingerprint: bytes = b""
     local_read_blocked: bool = False
     shared_retry: bool = False
+    inventory_disputed: bool = False
 
 
 class CompanionSession:

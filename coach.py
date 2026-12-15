@@ -13,6 +13,7 @@ from .advisor import advice_facts, topic_facts
 from .augment_pool import conflicting_tier, previous_offer_round, reports_from_observations
 from .augment_pool import report as augment_pool_report
 from .augments import clean_options, clean_rarity, resolve_option, selection_rules
+from .board_equipment import possible_recipes
 from .capture import Frame
 from .catalogue_entries import name_key_for
 from .chase import chase_count_advice
@@ -35,6 +36,7 @@ from .prompts import (
     COACH_GUIDE,
     EQUIPMENT_GUIDE,
     SCREEN_ANSWER_GUIDE,
+    UNVERIFIED_FRAME_GUIDE,
 )
 from .reactions import MatchReaction
 from .screen_context import (
@@ -139,17 +141,19 @@ class MatchCoach:
                     and now - shared.observed_at <= MATCH_TTL and not reader.matching(shared.fingerprint, now)):
                 task = reader.schedule(Frame(shared.jpeg, shared.fingerprint, shared.window),
                                        captured_at=shared.observed_at, requested=True)
-        if task is not None:
+        if task is not None and task.get_loop() is asyncio.get_running_loop():
             # Let a warm OCR result supplement this turn. Slow work stays local to the panel.
             await asyncio.wait({task}, timeout=0.12)
             if not authorized():
                 return ""
         return observation.token
 
-    async def coach(self, *, focus: str = "auto", snapshot: dict | None = None, source: str = "player",
+    async def coach(self, *, focus: str = "auto", snapshot: dict | None = None, source: str | None = None,
                     observation_id: str = "", equipment: dict | None = None, screen_context: dict | None = None, **_):
         deadline = asyncio.get_running_loop().time() + live_dialogue.READ_ONLY_BUDGET_SECONDS
         session = self.session
+        if source is None:
+            source = "screen" if observation_id or screen_context is not None else "player"
         if focus not in FOCUSES or source not in ("player", "screen", "shared", "example"):
             return {"status": "invalid_input", "message": "请选择一个对局问题，并说明信息来自玩家还是截图。"}
 
@@ -190,6 +194,7 @@ class MatchCoach:
         purchase_status = ""
         star_question = ""
         equipment_question = ""
+        disputed_bar = False
         preserve_board = False
         local_values = {}
         equipment_request = clean_equipment_request(equipment) if focus == "equipment" else {}
@@ -232,14 +237,16 @@ class MatchCoach:
                 if not is_current_observation(observation, observation_id, now):
                     if not observation_id:
                         issue = "missing_id"
-                        message = "这次缺少画面编号。请从本次看图消息原样复制 observation_id，核对同一张图。"
                     elif observation and observation.token != observation_id:
                         issue = "wrong_id"
-                        message = "画面编号与当前棋盘不符。请重新核对最新画面和对应编号。"
                     else:
                         issue = "expired" if observation else "no_frame"
-                        message = "这张图已失效，可以再看一眼当前棋盘。"
-                    return {"status": "expired", "observation_issue": issue, "message": message}
+                    candidates = session.local_board.recent_candidates(now) if session.local_board else {}
+                    return {
+                        "status": "expired", "observation_issue": issue, "answer_guide": UNVERIFIED_FRAME_GUIDE,
+                        "message": "这张图没核对上，只能参考刚才的本地读数。" if candidates else "这次没看清当前棋盘。",
+                        **({"local_board": candidates} if candidates else {}),
+                    }
                 # A voice question can reuse an automatic frame without changing how it was captured.
                 requested = shared_question or observation.requested
                 session.mark_look_read(observation)
@@ -262,17 +269,37 @@ class MatchCoach:
                 if first_screen_read and session.local_board:
                     # An unclear view can still be clarified on the same observation.
                     observation.local_read_blocked = screen["view"] not in ("own_board", "own_combat", "lobby")
-                    if screen["view"] == "lobby":
-                        session.local_board.confirm_lobby(observation.observed_at, now)
+                    if screen["view"] == "lobby" and not session.local_board.confirm_lobby(observation.observed_at, now):
+                        return {
+                            "status": "view_required", "screen": {"view": "unknown"},
+                            "rules": {"priority": "screen_unidentified", "next": "本地读到了对局信息，视角还没确认。"},
+                            "answer_guide": "保留本地候选，等下一张棋盘确认视角。本轮跳过大厅判断和操作建议。",
+                        }
                     elif observation.local_read_blocked:
                         session.local_board.clear()
                 response = self._screen_reply(observation, screen, focus, remembered, now, reply_guide, requested=requested)
                 if response is not None:
                     return response
-                if first_screen_read:
-                    if session.local_board and screen["view"] in ("own_board", "own_combat"):
-                        local_values = session.local_board.matching(observation.fingerprint, now)
+                if session.local_board and screen["view"] in ("own_board", "own_combat"):
+                    local_values = session.local_board.matching(observation.fingerprint, now)
+                    if first_screen_read:
                         snapshot = supplement(snapshot, local_values, screen["view"])
+                        if (screen["view"] == "own_board" and not session.local_board.verify_inventory(
+                            snapshot, local_values, observation, now, name_key,
+                        )):
+                            disputed_bar = True
+                            snapshot.pop("components", None)
+                            snapshot.pop("items", None)
+                            if snapshot.get("round") and local_values.get("round") not in (None, snapshot["round"]):
+                                snapshot = {}
+                                local_values = {}
+                    elif focus == "equipment":
+                        disputed_bar = observation.inventory_disputed
+                    if focus == "equipment" and screen["view"] == "own_board" and "item_bar" not in local_values:
+                        if slots := session.local_board.pending_item_bar(observation, now):
+                            local_values = {**local_values, "item_bar": slots}
+                            disputed_bar = True
+                if first_screen_read:
                     snapshot, preserve_board = screen_facts(screen, snapshot, remembered, name_key=name_key)
                 observed_at = observation.observed_at
                 remember_topic = requested and screen["view"] == "own_board"
@@ -315,11 +342,19 @@ class MatchCoach:
                 return {"status": "expired", "message": "已有更新的对局信息。请按最近一轮继续聊。"}
             elif snapshot and not example:
                 session.match_revision += 1
-            if not example and snapshot:
+            if disputed_bar and first_screen_read:
+                removed = match.discard_screen_inventory(observed_at)
+                if removed and not snapshot:
+                    session.match_revision += 1
+            board_updated = not example and (bool(snapshot) or (disputed_bar and first_screen_read))
+            if board_updated:
                 session.retire_tips()
                 if source == "player" and session.pending_look and session.pending_look.shared_retry:
                     session.pending_look = None
-                if session.local_board and (source == "player" or (last_round and reported_round and reported_round != last_round)):
+                if session.local_board and (source == "player" or (
+                    last_round and reported_round and reported_round != last_round
+                    and not local_values
+                )):
                     session.local_board.clear()
             if resolving_round:
                 session.clear_match_confirmation()
@@ -330,7 +365,7 @@ class MatchCoach:
             if source != "screen" and snapshot.get("equipment_updates") and purchase_status not in ("already_recorded", "recount"):
                 equipment_question = match.update_equipment(snapshot["equipment_updates"], carry_reported="carry_items" in snapshot)
             facts, provenance = match.view(now)
-            if not example and snapshot:
+            if board_updated:
                 session.check_equipment_follow_up(now, snapshot)
             if not example and session.mode == "watching" and snapshot:
                 if round_corrected:
@@ -348,6 +383,7 @@ class MatchCoach:
             if screen is not None and first_screen_read:
                 observation.screen = screen
                 observation.match_round = match.current_round
+                observation.inventory_disputed = disputed_bar
             conflicts = match.number_conflicts()
             revision = session.match_revision
             turn_number = session.live.latest_analysis
@@ -377,7 +413,20 @@ class MatchCoach:
             result["screen"] = screen
             if local_values.get("equipment"):
                 result["visible_equipment"] = local_values["equipment"]
+            if local_values.get("item_bar"):
+                result["item_bar"] = local_values["item_bar"]
+                if focus == "equipment" and screen["view"] == "own_board":
+                    recipes = possible_recipes(local_values["item_bar"], self.references.catalogue.cached_rows("equipurl"))
+                    if recipes:
+                        result["possible_recipes"] = recipes
             result["answer_guide"] += SCREEN_ANSWER_GUIDE
+            if disputed_bar:
+                result["rules"] = {
+                    "priority": "equipment_clarify",
+                    "question": "左侧装备栏没核对齐，你手上还有哪些散件？" if requested else "",
+                    "next": "这次装备没看清，等确认后再判断能合什么。",
+                }
+                return result
             if requested:
                 self.logger.info("金铲铲看图已核对画面视角")
             if screen["view"] == "opponent_board" or (

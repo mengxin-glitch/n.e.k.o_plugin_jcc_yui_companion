@@ -263,6 +263,46 @@ def test_shared_question_does_not_wait_for_slow_ocr_or_write_its_late_result(gam
     asyncio.run(check())
 
 
+def test_voice_gets_item_candidates_while_full_ocr_is_running(game, monkeypatch):
+    from plugin.plugins.jcc_yui_companion import board_icons
+
+    session = game.session
+    reader = session.local_board = local_board.LocalBoardReader(session, game.refs.catalogue)
+    reader.icons = {"反曲之弓": b"signature"}
+    reader.icon_version = ""
+    started, release = threading.Event(), threading.Event()
+
+    def slow(*_args, **_kwargs):
+        started.set()
+        release.wait(3)
+        return [], None
+
+    reader.ocr.engine = slow
+    monkeypatch.setattr(local_board, "foreground_board", lambda *_: BOARD)
+    monkeypatch.setattr(board_icons, "item_bar_icons", lambda *_: ["反曲之弓", "反曲之弓"])
+
+    async def check():
+        try:
+            answer = await asyncio.wait_for(game.tools["jcc_coach"](
+                source="shared", focus="equipment", screen_context=OWN,
+                snapshot={"components": ["反曲之弓", "反曲之弓"]},
+            ), timeout=1)
+            assert started.is_set() and not reader.task.done()
+            assert answer["item_bar"] == ["反曲之弓", "反曲之弓"]
+            assert answer["rules"]["priority"] == "equipment_clarify"
+            assert "components" not in answer["facts"]
+            assert "item_bar" not in reader.view(time.monotonic())
+            assert not session.match.view(time.monotonic())[0]
+        finally:
+            release.set()
+            await reader.task
+        assert reader.view(time.monotonic())["item_bar"] == ["反曲之弓", "反曲之弓"]
+        game.host.ctx.images.upload.assert_not_awaited()
+        await reader.close()
+
+    asyncio.run(check())
+
+
 @pytest.mark.parametrize("requested", [True, False])
 def test_host_frame_gets_one_number_and_no_second_upload(game, requested):
     async def check():

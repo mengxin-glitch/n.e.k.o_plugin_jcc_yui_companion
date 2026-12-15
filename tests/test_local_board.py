@@ -7,9 +7,10 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from PIL import Image, ImageDraw
-from plugin.plugins.jcc_yui_companion import board_icons, local_board, observation
-from plugin.plugins.jcc_yui_companion.board_ocr import Label, labels, parse_board
+from plugin.plugins.jcc_yui_companion import YuiJccCompanion, board_icons, local_board, observation
+from plugin.plugins.jcc_yui_companion.board_ocr import BoardOCR, Label, labels, parse_board
 from plugin.plugins.jcc_yui_companion.capture import Frame, Window
+from plugin.plugins.jcc_yui_companion.catalogue import Season
 from plugin.plugins.jcc_yui_companion.coach import MatchCoach
 from plugin.plugins.jcc_yui_companion.companion import CompanionSession, ScreenObservation
 from plugin.plugins.jcc_yui_companion.local_board import BoardReading, LocalBoardReader, supplement
@@ -140,6 +141,21 @@ def test_model_lobby_keeps_panel_and_next_local_scan_in_sync(board, monkeypatch)
     asyncio.run(check())
 
 
+def test_model_lobby_cannot_erase_same_frame_board_evidence(board):
+    reader, session = board.reader, board.session
+    now = time.monotonic()
+    session.screen_observation = ScreenObservation("board", now, fingerprint=FRAME.fingerprint)
+    values = {"round": "3-2", "gold": 56, "item_bar": ["反曲之弓", "无用大棒"]}
+    reader.reading = BoardReading(values, now, FRAME.fingerprint, reader._context(), "")
+    result = asyncio.run(board.coach.coach(
+        source="screen", observation_id="board", screen_context={"view": "lobby"},
+    ))
+    assert result["status"] == "view_required"
+    assert reader.view(time.monotonic())["round"] == "3-2"
+    assert session.screen_observation.screen is None
+    assert not session.match.view(now)[0]
+
+
 @pytest.mark.parametrize("age", [1, 15])
 def test_delayed_lobby_answer_cannot_replace_a_newer_board_or_extend_its_lifetime(board, age):
     reader, session = board.reader, board.session
@@ -215,6 +231,277 @@ def test_equipment_icons_match_locally_and_reject_close_ties():
         board.paste(icon, (168, 220))
     assert board_icons.visible_icons(board, {"反曲之弓": signature}) == ["反曲之弓"]
     assert not board_icons.visible_icons(board, {"甲": signature, "乙": signature})
+
+
+def test_pc_item_bar_survives_missing_numbers_and_preserves_separate_slots():
+    pytest.importorskip("numpy")
+    with Image.new("RGB", (28, 28), "#1b2358") as icon, io.BytesIO() as buf:
+        icon.paste("#4adbea", (0, 0, 14, 15))
+        icon.paste("#b9174c", (14, 14, 28, 28))
+        icon.save(buf, "PNG")
+        signature = board_icons.icon_signature(buf.getvalue())
+        with Image.new("RGB", (1280, 720), "#1e1f27") as image, io.BytesIO() as frame:
+            image.paste(icon, (20, 421))
+            image.paste(icon, (20, 385))
+            image.paste(icon, (344, 122))
+            image.save(frame, "JPEG", quality=84)
+            payload = frame.getvalue()
+    reader = BoardOCR()
+    reader.engine = Mock(return_value=([], None))
+    icons = {"反曲之弓": signature}
+    result = reader.read(payload, {}, EQUIPMENT, icons)
+    assert result["item_bar"] == ["反曲之弓", "反曲之弓"]
+    assert not ({"items", "components", "gold", "round"} & result.keys())
+    assert reader.read(payload, {}, EQUIPMENT, {**icons, "相似装备": signature}) == {}
+    reader.engine.return_value = ([([[64, 4], [161, 4], [161, 23], [64, 23]], "阵容推荐", 0.99)], None)
+    assert reader.read(payload, {}, EQUIPMENT, icons) == {}
+
+
+def test_timer_finishes_local_work_before_host_closes_its_loop(board, monkeypatch):
+    reader, session = board.reader, board.session
+    session.next_watch = session.next_shared_check = time.monotonic() + 40
+    monkeypatch.setattr(observation, "check_launch_invitation", AsyncMock())
+    monkeypatch.setattr(local_board, "capture_game", Mock(return_value=FRAME))
+    reader.ocr.read = Mock(return_value={"round": "3-2", "item_bar": ["反曲之弓"]})
+    plugin = SimpleNamespace(session=session, observation=observation.BoardObservation(session.host, session))
+    # Each host timer tick uses its own asyncio.run, including its task cancellation phase.
+    asyncio.run(YuiJccCompanion.observe_board(plugin))
+    assert reader.task.done() and not reader.task.cancelled()
+    assert reader.view(time.monotonic())["item_bar"] == ["反曲之弓"]
+    assert not session.match.view(time.monotonic())[0]
+    session.host.ctx.images.upload.assert_not_called()
+    session.host.push_message.assert_not_called()
+
+
+def test_late_unknown_perspective_does_not_freeze_local_scans_forever(board, monkeypatch):
+    reader, session = board.reader, board.session
+    now = time.monotonic()
+    session.screen_observation = ScreenObservation("old", now - 80, local_read_blocked=True)
+    monkeypatch.setattr(local_board, "capture_game", Mock(return_value=FRAME))
+    reader.ocr.read = Mock(return_value={"round": "3-2", "item_bar": ["反曲之弓"]})
+
+    async def check():
+        await reader.schedule()
+        assert reader.view(time.monotonic())["item_bar"] == ["反曲之弓"]
+        assert not session.match.view(time.monotonic())[0]
+        await reader.close()
+
+    asyncio.run(check())
+
+
+def test_icon_refresh_retries_missing_templates_and_stops_after_watching(board, monkeypatch):
+    reader = board.reader
+    rows = {"1": {"type": "基础装备", "picture": "a", "name": "反曲之弓"},
+            "2": {"type": "基础装备", "picture": "b", "name": "无用大棒"}}
+    monkeypatch.setattr(reader.catalogue, "cached_season", lambda: SimpleNamespace(version="current"))
+    monkeypatch.setattr(reader.catalogue, "cached_rows", lambda _: rows)
+
+    async def download(remaining, active):
+        assert active()
+        if "1" in remaining:
+            return {"反曲之弓": b"bow"}
+        assert set(remaining) == {"2"}
+        return {"无用大棒": b"rod"}
+
+    load = AsyncMock(side_effect=download)
+    monkeypatch.setattr(local_board, "load_icons", load)
+    asyncio.run(reader.refresh_icons())
+    assert reader.icons == {"反曲之弓": b"bow"}
+    reader.next_icon_retry = 0
+    asyncio.run(reader.refresh_icons())
+    asyncio.run(reader.refresh_icons())
+    assert reader.icons == {"反曲之弓": b"bow", "无用大棒": b"rod"}
+    board.session.set_mode("quiet")
+    reader.next_icon_retry = 0
+    asyncio.run(reader.refresh_icons())
+    assert load.await_count == 2
+
+
+@pytest.mark.parametrize("age", [1, 20])
+def test_wrong_frame_never_confirms_gear_or_replays_the_old_question(board, age):
+    reader, session = board.reader, board.session
+    now = time.monotonic()
+    session.screen_observation = ScreenObservation("current", now, fingerprint=FRAME.fingerprint)
+    values = {"round": "3-2", "item_bar": ["反曲之弓", "反曲之弓"], "equipment": ["无尽之刃"]}
+    reader.reading = BoardReading(values, now - age, FRAME.fingerprint, reader._context(), "")
+    response = asyncio.run(board.coach.coach(
+        source="screen", focus="equipment", observation_id="wrong", screen_context={"view": "own_board", "evidence": "自身"},
+        snapshot={"items": ["鬼索的狂暴之刃"], "gold": 81},
+    ))
+    assert response["status"] == "expired" and response["observation_issue"] == "wrong_id"
+    assert "鬼索" not in str(response) and "无尽" not in str(response)
+    assert "answer_guide" in response and "observation_id" not in response["message"]
+    if age == 1:
+        assert response["local_board"]["item_bar"] == values["item_bar"]
+    else:
+        assert "local_board" not in response and "反曲之弓" not in str(response)
+    assert session.match.view(now)[0] == {} and not session.pending_look
+    session.host.push_message.assert_not_called()
+
+
+@pytest.mark.parametrize("components", [["反曲之弓", "反曲之弓"], ["无用大棒"], []])
+def test_screen_gear_disagreement_cannot_generate_false_inventory_or_a_craft_tip(board, components):
+    reader, session = board.reader, board.session
+    now = time.monotonic()
+    session.screen_observation = ScreenObservation("current", now, fingerprint=FRAME.fingerprint)
+    reader.reading = BoardReading({"item_bar": ["反曲之弓"]}, now, FRAME.fingerprint, reader._context(), "")
+    result = asyncio.run(board.coach.coach(
+        source="screen", observation_id="current", focus="equipment", screen_context={"view": "own_board", "evidence": "自身"},
+        snapshot={"components": components, "round": "3-2"},
+    ))
+    assert result["rules"]["priority"] == "equipment_clarify"
+    assert result["item_bar"] == ["反曲之弓"]
+    assert "components" not in session.match.view(time.monotonic())[0]
+    assert "official_equipment" not in result and not session.pending_tip
+
+
+@pytest.mark.parametrize("reading", ["busy", "late", "different", "expired"])
+def test_missing_or_slow_scan_never_turns_a_guessed_inventory_into_a_craft(board, reading):
+    reader, session = board.reader, board.session
+    now = time.monotonic()
+    captured = now - (5 if reading == "late" else 15 if reading == "expired" else 1)
+    session.match.update({"items": ("无尽之刃",), "components": ("无用大棒",)}, "screen", captured - 5)
+    session.screen_observation = ScreenObservation("current", captured, requested=True, fingerprint=FRAME.fingerprint)
+    if reading != "busy":
+        timestamp = captured - 0.2 if reading == "different" else captured
+        values = {"round": "3-2", "gold": 56, "item_bar": ["反曲之弓"]}
+        reader.reading = BoardReading(values, timestamp, FRAME.fingerprint, reader._context(), "")
+    result = asyncio.run(board.coach.coach(
+        source="screen", focus="equipment", observation_id="current",
+        screen_context={"view": "own_board", "evidence": "本人棋盘"},
+        snapshot={"components": ["反曲之弓", "无用大棒"]},
+    ))
+    assert result["rules"]["priority"] == "equipment_clarify"
+    assert not ({"components", "items", "gold"} & result["facts"].keys())
+    assert result.get("item_bar") == (["反曲之弓"] if reading == "late" else None)
+    assert session.match.view(now)[0] == {}
+    assert "official_equipment" not in result and not session.pending_tip
+
+
+def test_verified_aliases_count_individual_slots_and_do_not_overwrite_player_corrections(board, monkeypatch):
+    reader, session = board.reader, board.session
+    season = Season("测试", "19", "S20", "19.19.2", "", {})
+    monkeypatch.setattr(reader.catalogue, "cached_season", lambda: season)
+    rows = {**EQUIPMENT, "2": {"name": "女神之泪", "type": "基础装备"},
+            "3": {"name": "鬼索的狂暴之刃", "type": "成型装备"}}
+    monkeypatch.setattr(reader.catalogue, "cached_rows", lambda _: rows)
+    now = time.monotonic()
+    slots = ["女神之泪", "反曲之弓", "反曲之弓", "鬼索的狂暴之刃"]
+    session.screen_observation = ScreenObservation("current", now, fingerprint=FRAME.fingerprint)
+    reader.reading = BoardReading({"item_bar": slots}, now, FRAME.fingerprint, reader._context(), season.version)
+    args = {"observation_id": "current", "screen_context": {"view": "own_board", "evidence": "本人棋盘"}}
+    answer = asyncio.run(board.coach.coach(
+        **args, focus="position", snapshot={"components": ["弓", "水滴", "反曲弓"], "items": ["羊刀"]},
+    ))
+    assert answer["observations"]["components"]["source"] == "screen"
+    assert answer["facts"]["items"] == ["羊刀"] and answer["item_bar"] == slots
+    corrected = asyncio.run(board.coach.coach(**args, source="player", focus="position", snapshot={"components": ["腰带"]}))
+    assert corrected["facts"]["components"] == ["腰带"]
+    assert corrected["observations"]["components"]["source"] == "player"
+
+
+def test_new_round_can_be_shown_without_rewriting_the_previous_round(board):
+    now = time.monotonic()
+    board.session.match.update({"round": "3-1"}, "player", now - 10)
+    board.reader.reading = BoardReading({"round": "3-2"}, now, FRAME.fingerprint, board.reader._context(), "")
+    assert board.reader.view(now)["round"] == "3-2"
+    assert board.session.match.current_round == "3-1"
+
+
+def test_omitted_source_with_visual_arguments_still_requires_a_valid_frame(board):
+    result = asyncio.run(board.coach.coach(screen_context={}, snapshot={"items": ["无尽"], "gold": 90}))
+    assert result["status"] == "expired" and result["observation_issue"] == "missing_id"
+    assert not board.session.match.view(time.monotonic())[0]
+
+
+def test_same_frame_followup_can_consult_late_slots_without_spending_them(board, monkeypatch):
+    reader, session = board.reader, board.session
+    now = time.monotonic()
+    session.screen_observation = ScreenObservation("current", now, requested=True, fingerprint=FRAME.fingerprint)
+    rows = {
+        "1": {"name": "反曲之弓", "type": "基础装备"},
+        "2": {"name": "无用大棒", "type": "基础装备"},
+        "3": {"name": "鬼索的狂暴之刃", "type": "成型装备", "synthesis1": 1, "synthesis2": 2},
+        "4": {"name": "双弓", "type": "成型装备", "synthesis1": 1, "synthesis2": 1},
+    }
+    monkeypatch.setattr(reader.catalogue, "cached_rows", lambda _: rows)
+    session.match.update({"items": ("玩家说的装备",)}, "player", now - 1)
+    args = {"source": "screen", "observation_id": "current", "focus": "equipment",
+            "screen_context": {"view": "own_board", "evidence": "本人棋盘"}}
+    first = asyncio.run(board.coach.coach(**args, snapshot={"components": ["猜错的装备"]}))
+    assert first["rules"]["priority"] == "equipment_clarify"
+    slots = ["反曲之弓", "无用大棒"]
+    reader.reading = BoardReading({"item_bar": slots}, now, FRAME.fingerprint, reader._context(), "")
+    revision = session.match_revision
+    repeat = asyncio.run(board.coach.coach(**args, snapshot={"components": ["反曲之弓"] * 2}))
+    assert repeat["item_bar"] == slots and repeat["rules"]["priority"] == "equipment_clarify"
+    assert repeat["possible_recipes"] == [{"item": "鬼索的狂暴之刃", "recipe": slots}]
+    assert session.match.view(now)[0] == {"items": ["玩家说的装备"]}
+    assert session.match_revision == revision and not session.pending_tip
+    assert "official_equipment" not in repeat
+
+
+def test_wrong_frame_cannot_clear_fresher_inventory_or_use_stale_candidates(board):
+    now = time.monotonic()
+    session, reader = board.session, board.reader
+    session.match.update({"components": ("反曲之弓",)}, "screen", now - 1)
+    session.screen_observation = ScreenObservation("current", now - 8, fingerprint=FRAME.fingerprint)
+    reader.reading = BoardReading({"item_bar": ["大棒"]}, now - 6.5, FRAME.fingerprint, reader._context(), "")
+    args = {"source": "screen", "focus": "equipment", "snapshot": {"items": ["无尽"]},
+            "screen_context": {"view": "own_board", "evidence": "本人棋盘"}}
+    wrong = asyncio.run(board.coach.coach(**args, observation_id="other"))
+    assert "local_board" not in wrong and wrong["status"] == "expired"
+    asyncio.run(board.coach.coach(**args, observation_id="current"))
+    assert session.match.view(now)[0]["components"] == ["反曲之弓"]
+
+
+@pytest.mark.parametrize("case", ["late", "wrong_type", "different_round"])
+def test_item_names_alone_cannot_confirm_current_components(board, monkeypatch, case):
+    reader, session = board.reader, board.session
+    now = time.monotonic()
+    captured = now - 5 if case == "late" else now
+    monkeypatch.setattr(reader.catalogue, "cached_rows", lambda _: EQUIPMENT)
+    session.screen_observation = ScreenObservation("current", captured, requested=True, fingerprint=FRAME.fingerprint)
+    values = {"round": "3-2", "item_bar": ["反曲之弓"]}
+    reader.reading = BoardReading(values, captured, FRAME.fingerprint, reader._context(), "")
+    field = "items" if case == "wrong_type" else "components"
+    answer = asyncio.run(board.coach.coach(
+        source="screen", observation_id="current", focus="equipment",
+        screen_context={"view": "own_board", "evidence": "本人棋盘"},
+        snapshot={field: ["反曲之弓"], "round": "3-3" if case == "different_round" else "3-2"},
+    ))
+    assert field not in answer["facts"] and answer["rules"]["priority"] == "equipment_clarify"
+    assert "official_equipment" not in answer
+
+
+def test_late_ocr_can_correct_a_premature_lobby_reply(board, monkeypatch):
+    reader, session = board.reader, board.session
+    started, release = threading.Event(), threading.Event()
+
+    def slow(*args):
+        started.set()
+        assert release.wait(3)
+        return {"round": "3-2", "gold": 56}
+
+    monkeypatch.setattr(reader.ocr, "read", slow)
+
+    async def check():
+        now = time.monotonic()
+        session.screen_observation = ScreenObservation("current", now, fingerprint=FRAME.fingerprint)
+        task = reader.schedule(FRAME, captured_at=now)
+        try:
+            assert await asyncio.to_thread(started.wait, 2)
+            await board.coach.coach(source="screen", observation_id="current", screen_context={"view": "lobby"})
+            assert reader.view(time.monotonic())["status"] == "lobby"
+        finally:
+            release.set()
+            await task
+        assert reader.view(time.monotonic())["round"] == "3-2"
+        assert session.screen_observation.screen is None
+        assert not session.match.view(time.monotonic())[0]
+        await reader.close()
+
+    asyncio.run(check())
 
 
 def test_reference_icons_only_fetch_approved_assets_and_skip_failed_requests(monkeypatch):

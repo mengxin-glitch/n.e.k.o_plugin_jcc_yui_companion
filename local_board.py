@@ -6,10 +6,13 @@ import asyncio
 import time
 from dataclasses import dataclass
 
+from .board_equipment import verified_inventory
 from .board_icons import load_icons
 from .board_ocr import BoardOCR
 from .capture import CaptureUnavailable, Frame, capture_game
+from .catalogue_entries import NameKey
 from .live_dialogue import cancel_background_tasks
+from .screen_context import SCREEN_OBSERVATION_SECONDS
 from .shared_screen import foreground_board
 
 SCAN_INTERVAL = 6.0
@@ -24,6 +27,10 @@ class BoardReading:
     fingerprint: bytes
     context: tuple
     season: str
+
+
+def _match_hud(values: dict) -> bool:
+    return bool(values.get("round")) and any(key in values for key in ("gold", "shop", "item_bar"))
 
 
 def supplement(snapshot: dict, values: dict, view: str) -> dict:
@@ -47,11 +54,12 @@ class LocalBoardReader:
         self.catalogue = catalogue
         self.ocr = BoardOCR()
         self.reading: BoardReading | None = None
+        self._preview: BoardReading | None = None
         self.task = None
         self._pending_request: tuple[tuple, Frame, float] | None = None
-        self.icon_task = None
         self.next_scan = 0.0
         self.icon_version = None
+        self.next_icon_retry = 0.0
         self.icons = {}
         self.status = "waiting"
         self.test_status = ""
@@ -72,19 +80,25 @@ class LocalBoardReader:
     def clear(self):
         self.revision += 1
         self.reading = None
+        self._preview = None
         self._pending_request = None
         self.next_scan = 0.0
         self.status = "waiting"
 
-    def confirm_lobby(self, observed_at: float, now: float) -> None:
+    def confirm_lobby(self, observed_at: float, now: float) -> bool:
         """A model response can arrive after the next board scan."""
         if not self._active(self._context(), now) or not 0 <= now - observed_at <= READING_TTL:
-            return
-        if self.reading and self.reading.observed_at > observed_at:
-            return
+            return True
+        reading = self.reading
+        if reading and reading.context == self._context() and reading.observed_at >= observed_at:
+            if _match_hud(reading.values):
+                return False
+            if reading.observed_at > observed_at:
+                return True
         self.reading = BoardReading({"lobby": True}, observed_at, b"", self._context(), "")
         self.next_scan = observed_at + SCAN_INTERVAL
         self.session.next_watch = min(self.session.next_watch, self.next_scan)
+        return True
 
     async def self_test(self) -> str:
         if self.closed or (self.task and not self.task.done()):
@@ -107,7 +121,8 @@ class LocalBoardReader:
         if not self._active(self._context(), now):
             return None
         observation = self.session.screen_observation
-        if observation and observation.local_read_blocked:
+        if (observation and observation.local_read_blocked
+                and now - observation.observed_at <= SCREEN_OBSERVATION_SECONDS):
             return {"status": "waiting"}
         reading = self.reading
         if not reading or reading.context != self._context() or not 0 <= now - reading.observed_at <= READING_TTL:
@@ -119,7 +134,7 @@ class LocalBoardReader:
         season = self.catalogue.cached_season()
         if reading.season != (season.version if season else ""):
             return {"status": "waiting"}
-        if self.session.match.current_round and reading.values.get("round") not in (None, self.session.match.current_round):
+        if self.session.match.is_earlier_round(reading.values.get("round")):
             return {"status": "waiting"}
         return {"status": "read", "age": max(0, int(now - reading.observed_at)), **reading.values}
 
@@ -129,6 +144,37 @@ class LocalBoardReader:
             reading and reading.context == self._context() and reading.values.get("lobby")
             and 0 <= observed_at - reading.observed_at < SCAN_INTERVAL
         )
+
+    def recent_candidates(self, now: float) -> dict:
+        """A rejected observation may only quote independent HUD candidates, never match facts."""
+        state = self.view(now)
+        if (not state or state["status"] != "read" or not self.reading
+                or now - self.reading.observed_at > SCAN_INTERVAL):
+            return {}
+        values = {key: state[key] for key in ("round", "gold", "item_bar") if key in state}
+        return {"age": state["age"], **values} if values else {}
+
+    def pending_item_bar(self, observation, now: float) -> list[str]:
+        """An in-flight read can answer the same question, never establish inventory."""
+        preview = self._preview
+        if (not preview or not self._active(preview.context, now) or self._pending_request
+                or observation is not self.session.screen_observation or observation.local_read_blocked
+                or preview.observed_at != observation.observed_at or preview.fingerprint != observation.fingerprint
+                or not 0 <= now - preview.observed_at <= MATCH_TTL):
+            return []
+        season = self.catalogue.cached_season()
+        return preview.values["item_bar"] if preview.season == (season.version if season else "") else []
+
+    def verify_inventory(self, snapshot: dict, values: dict, observation, now: float, name_key: NameKey) -> bool:
+        """Retain only corroborated screen reports. The player input path is independent."""
+        if "items" not in snapshot and "components" not in snapshot:
+            return True
+        slots = values.get("item_bar")
+        if not slots or not 0 <= now - observation.observed_at <= MATCH_TTL:
+            return False
+        if snapshot.get("round") and values.get("round") not in (None, snapshot["round"]):
+            return False
+        return verified_inventory(snapshot, slots, self.catalogue.cached_rows("equipurl"), name_key)
 
     def matching(self, fingerprint: bytes, now: float) -> dict:
         reading = self.reading
@@ -142,11 +188,15 @@ class LocalBoardReader:
         state = self.view(now)
         if not state or state["status"] != "read":
             return {}
-        # A 24x14 comparison alone cannot establish that a small number did not change.
-        if now - reading.observed_at > MATCH_TTL:
-            return {}
         delta = [abs(a - b) for a, b in zip(reading.fingerprint, fingerprint)]
         if max(delta) > 8 or sum(delta) > len(delta) * 2:
+            return {}
+        if now - reading.observed_at > MATCH_TTL:
+            # A slow scan can still veto an inventory guess on this exact image.
+            # Never extend the lifetime of gold, health, shop or round readings.
+            slots = reading.values.get("item_bar")
+            if observation is not None and slots and reading.fingerprint == fingerprint:
+                return {"item_bar": slots}
             return {}
         return reading.values
 
@@ -160,7 +210,9 @@ class LocalBoardReader:
                 or (not requested and self.session.conversation_busy(now))):
             return
         observation = self.session.screen_observation
-        if observation and observation.local_read_blocked and (frame is None or captured_at == observation.observed_at):
+        if (observation and observation.local_read_blocked
+                and now - observation.observed_at <= SCREEN_OBSERVATION_SECONDS
+                and (frame is None or captured_at == observation.observed_at)):
             return
         if captured_at is not None and not 0 <= now - captured_at <= READING_TTL:
             return
@@ -196,20 +248,54 @@ class LocalBoardReader:
                 self.next_scan = now + SCAN_INTERVAL
             await self._run(context, frame, captured_at, requested=True)
 
-    async def _refresh_icons(self, version, equipment):
+    async def finish_timer_scan(self):
+        # The host closes each timer's loop, while commands run on a separate loop.
+        task = self.task
+        if task and task.get_loop() is asyncio.get_running_loop() and not task.done():
+            await asyncio.shield(task)
+
+    async def refresh_icons(self):
+        """Run on the catalogue timer, which can outlive individual board scans."""
+        with self.session.lock:
+            now = time.monotonic()
+            season = self.catalogue.cached_season()
+            if not season or not self._active(self._context(), now):
+                return
+            version = season.version
+            if self.icon_version == version and now < self.next_icon_retry:
+                return
+            equipment = self.catalogue.cached_rows("equipurl")
+            if not equipment:
+                return
+            if self.icon_version != version:
+                self.icons = {}
+            self.icon_version = version
+            self.next_icon_retry = now + 60
+
+        def active_locked():
+            current = self.catalogue.cached_season()
+            return (self._active(self._context(), time.monotonic()) and version == self.icon_version
+                    and current is not None and current.version == version)
+
         def active():
             with self.session.lock:
-                return self._active(self._context(), time.monotonic()) and version == self.icon_version
+                return active_locked()
 
         try:
-            icons = await load_icons(equipment, active)
+            missing = {key: row for key, row in equipment.items() if row.get("name") not in self.icons}
+            icons = await load_icons(missing, active)
         except Exception as error:
             self.session.host.logger.debug(f"金铲铲图标比对暂缓（{type(error).__name__}）")
             return
-        if active():
-            self.icons = icons
-        elif not self.icons:
-            self.icon_version = None
+        with self.session.lock:
+            if active_locked():
+                self.icons = {**self.icons, **icons}
+                expected = {row["name"] for row in equipment.values()
+                            if row.get("type") in ("基础装备", "成型装备") and row.get("name") and row.get("picture")}
+                if expected.issubset(self.icons):
+                    self.next_icon_retry = float("inf")
+            elif not self.icons:
+                self.next_icon_retry = 0.0
 
     async def _run(self, context, frame, captured_at=None, requested=False):
         session = self.session
@@ -238,20 +324,30 @@ class LocalBoardReader:
             version = season.version if season else ""
             heroes = self.catalogue.cached_rows("herourl")
             equipment = self.catalogue.cached_rows("equipurl")
-            if self.icon_version != version and equipment and (not self.icon_task or self.icon_task.done()):
-                self.icons = {}
-                self.icon_version = version
-                self.icon_task = asyncio.create_task(self._refresh_icons(version, equipment))
             icons = self.icons if self.icon_version == version else {}
-            values = await asyncio.to_thread(self.ocr.read, frame.jpeg, heroes, equipment, icons)
+
+            def preview_slots(slots):
+                if foreground_board(path, pid) != frame.window:
+                    return
+                with session.lock:
+                    if self._active(context, time.monotonic()) and not self._pending_request:
+                        self._preview = BoardReading({"item_bar": slots}, observed_at, frame.fingerprint, context, version)
+
+            options = {"on_slots": preview_slots} if requested and icons else {}
+            values = await asyncio.to_thread(self.ocr.read, frame.jpeg, heroes, equipment, icons, **options)
             if foreground_board(path, pid) != frame.window:
                 values = {}
             with session.lock:
                 if not self._active(context, time.monotonic()) or self._pending_request is not None:
                     return
-                if (self.reading is not previous_reading and self.reading and self.reading.values.get("lobby")
-                        and observed_at <= self.reading.observed_at):
-                    return
+                if self.reading is not previous_reading and self.reading and self.reading.values.get("lobby"):
+                    if (observed_at < self.reading.observed_at
+                            or (observed_at == self.reading.observed_at and not _match_hud(values))):
+                        return
+                    observation = session.screen_observation
+                    if (observation and observation.observed_at == observed_at and observation.screen
+                            and observation.screen["view"] == "lobby" and _match_hud(values)):
+                        observation.screen = None
                 self.status = "read" if values else "waiting"
                 self.reading = BoardReading(values, observed_at, frame.fingerprint, context, version) if values else None
         except CaptureUnavailable:
@@ -268,12 +364,14 @@ class LocalBoardReader:
             session.host.logger.debug(f"金铲铲本地读盘暂缓（{type(error).__name__}）")
         finally:
             with session.lock:
+                if self._preview and self._preview.context == context:
+                    self._preview = None
                 if context == self._context() and self.status == "reading":
                     self.status = "waiting"
 
     async def close(self):
         self.closed = True
         self.clear()
-        await cancel_background_tasks((self.task, self.icon_task))
+        await cancel_background_tasks((self.task,))
         self.icons = {}
         self.ocr.engine = None

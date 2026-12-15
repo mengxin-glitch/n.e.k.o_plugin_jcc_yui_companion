@@ -22,7 +22,14 @@ JCC_GAME_CHAT_GUIDE = (
     "有观察编号时用 jcc_coach 的 source=screen，原样填写 observation_id。"
     "仅当实时语音里刚看到无编号的共享棋盘时用 source=shared。两种画面都填 screen_context 和看清的 snapshot。"
     "只有玩家口述时用 source=player。需要新画面时用 jcc_companion 的 look。"
-    "玩家问本地识别结果或商店读数时用 jcc_companion 的 status 查 local_board。"
+    "问现在几杠几、金币、商店、左侧装备栏，先用 jcc_companion 的 status 查 local_board。"
+    "只读本次有值的字段。缺失、过期或工具失败就说没看清，禁止猜测或从聊天历史补全。"
+)
+
+UNVERIFIED_FRAME_GUIDE = (
+    "本次画面核对失败。只可把 local_board 中本机刚识别的字段说成候选，注明几秒前。"
+    "没有对应字段就说这次没看清。装备栏只说图标像什么，不能推断持有者、已穿、可合成或数量齐全。"
+    "本轮直接回答，别重试编号、引用旧画面或改成玩家口述。"
 )
 
 OTHER_GAME_CHAT_GUIDE = (
@@ -133,6 +140,8 @@ EQUIPMENT_GUIDE = (
 
 
 SCREEN_ANSWER_GUIDE = (
+    "item_bar 是左侧栏的候选，可能漏格。只按 facts 确认库存，缺少依据时说没看清，禁止补猜装备或穿戴者。"
+    "possible_recipes 是根据候选图标查到的独立备选。用「如果这两件还在，就能合…」，不要把共用散件的方案一起推荐。"
     "visible_equipment 只是画面上出现的装备候选，先确认在背包还是已经穿上。"
     "根据 screen.view 说明当前看的棋盘。"
     "screen.own_units 和 screen.opponent_units 只表示这张画面里辨认出的棋子。"
@@ -200,6 +209,7 @@ EXPLANATION_GUIDE = (
 OBSERVATION_HEADER = (
     '先用 jcc_coach 核对本次画面，参数包含 {{"source":"screen","observation_id":"{token}"}}。'
     "原样复制本次编号，填写 screen_context。看不清归属时填 view=unknown。"
+    "核对失败按工具提示收住，禁止凭旧图推测数字、装备和归属。"
 )
 
 SHARED_OBSERVATION_GUIDE = (

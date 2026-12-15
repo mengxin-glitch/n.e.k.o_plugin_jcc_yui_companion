@@ -53,6 +53,40 @@ async def load_icons(rows: dict, active) -> dict[str, bytes]:
     return icons
 
 
+def item_bar_icons(image, icons: dict[str, bytes]) -> list[str]:
+    """Read separate slots in the PC client's left rail, without assigning ownership."""
+    import numpy as np
+    from PIL import Image
+
+    if not icons or image.height < 360 or not 1.70 <= image.width / image.height <= 1.85:
+        return []
+    names = list(icons)
+    templates = np.frombuffer(b"".join(icons.values()), np.uint8).reshape(len(names), -1).astype(np.int16)
+    # The client scales the rail with board height. Search around each center
+    # independently so two adjacent copies remain two candidates.
+    height = image.height
+    offset = max(1, round(height / 360))
+    slots = []
+    for index in range(10):
+        samples = []
+        for ratio in (0.035, 0.038, 0.041):
+            side = round(height * ratio)
+            x = round(height * 0.047 - side / 2)
+            y = round(height * (0.604 - index * 0.0502) - side / 2)
+            for dy in (-offset, 0, offset):
+                for dx in (-offset, 0, offset):
+                    bounds = (x + dx, y + dy, x + dx + side, y + dy + side)
+                    with image.resize((GRID, GRID), Image.Resampling.BOX, box=bounds) as patch:
+                        samples.append(patch.tobytes())
+        pixels = np.frombuffer(b"".join(samples), np.uint8).reshape(len(samples), -1)
+        errors = np.abs(templates[:, None, :] - pixels).mean(axis=2).min(axis=1)
+        best = int(errors.argmin())
+        if errors[best] > 19 or (len(names) > 1 and np.partition(errors, 1)[1] - errors[best] < 7):
+            continue
+        slots.append(names[best])
+    return slots[::-1]
+
+
 def visible_icons(image, icons: dict[str, bytes]) -> list[str]:
     """Use a cheap color screen before comparing the full 6x6 patches at several scales."""
     import numpy as np
