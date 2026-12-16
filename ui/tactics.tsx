@@ -6,7 +6,7 @@ import { needIcons, Pane, Tile, Chip, ScoreBar, TabBar } from "./tactics-kit"
 import { EquipmentCard, SearchCard, CatalogueCard, VideoSection } from "./tactics-library"
 import { SeasonPicks, TargetLineupCard, LineupSection } from "./tactics-lineups"
 import { MatchupSection, AdvisorSection } from "./tactics-advisor"
-import { MatchRoster } from "./tactics-roster"
+import { MatchRoster, UnitGroup } from "./tactics-roster"
 
 function useReadingVisible(deadline: number) {
   const [expired, setExpired] = useState(0)
@@ -68,7 +68,10 @@ function RecipeOptions({ state, t }: { state: TacticsState; t: Translate }) {
   )
 }
 
-function LocalReading({ reading, state, t }: { reading: NonNullable<TacticsState["local_board"]>; state: TacticsState; t: Translate }) {
+function LocalReading({ reading, state, t, origin }: {
+  reading: NonNullable<TacticsState["local_board"]>; state: TacticsState; t: Translate; origin?: string
+}) {
+  const visible = useReadingVisible(state.worn_until_ms ?? 0)
   const numbers = (["round", "gold", "health"] as const)
     .filter(key => reading[key] != null)
     .map(key => `${t(`tactics.metricLabel.${key}`)} ${reading[key]}`)
@@ -81,8 +84,23 @@ function LocalReading({ reading, state, t }: { reading: NonNullable<TacticsState
           <ShopReading state={state} t={t} />
           {reading.item_bar?.length && <div>{t("tactics.itemBar", { names: reading.item_bar.join(" · ") })}</div>}
           {reading.equipment?.length && <div>{t("tactics.localEquipment", { names: reading.equipment.join(" · ") })}</div>}
+          {visible && !!reading.worn_groups?.length && (
+            <div className="jcc-gear-groups" style={{ marginTop: "6px" }}>
+              <strong style={{ color: "#ffdb91" }}>{t("tactics.gearGroups")}</strong>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "5px" }}>
+                {reading.worn_groups.map((group, index) => (
+                  <span key={index} style={{ background: "#13232b", padding: "3px 8px", borderRadius: "5px" }}>
+                    {group.equipment.join(" · ")}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
           <RecipeOptions state={state} t={t} />
         </>
+      ) : reading.status === "reference" ? (
+        state.guide ? <UnitGroup group={state.guide} location="guide" t={t} origin={origin} />
+          : <span>{t("tactics.referencePage")}</span>
       ) : reading.status === "lobby" ? (
         <span>{t("panel.lobby")}</span>
       ) : (
@@ -127,7 +145,7 @@ function HeroHeader({ state, role, t, extra, origin }: {
           {extra}
         </div>
       </div>
-      {!checking && !ended && state?.local_board && <LocalReading reading={state.local_board} state={state} t={t} />}
+      {!checking && !ended && state?.local_board && <LocalReading reading={state.local_board} state={state} t={t} origin={origin} />}
       {!checking && !ended && state?.roster && hasRoster && <MatchRoster roster={state.roster} t={t} origin={origin} />}
       {!checking && !ended && !state?.roster && !!state?.worn_equipment?.length && (
         <div className="jcc-worn-items" style={{ marginTop: "10px", fontSize: "13px", lineHeight: 1.65, overflowWrap: "anywhere" }}>

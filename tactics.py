@@ -405,14 +405,19 @@ class TacticsPanel:
             ended = bool(session.match_outcome) and not checking_match
             reader = session.local_board
             reading = reader.view(now) if reader else None
-            show_roster = not (checking_match or ended or reading and reading.get("status") == "lobby")
+            show_roster = not (checking_match or ended or reading and reading.get("status") in ("lobby", "reference"))
             roster = recorded_roster(facts, provenance) if show_roster else {}
             recipes = reader.chat_recipes(now) if reader and not checking_match and not ended else []
             upgrades = reader.shop_options(now, facts) if reader and not checking_match and not ended else []
             deadline = 0
-            if recipes or (reading and reading.get("shop")):
+            if recipes or (reading and (reading.get("shop") or reading.get("worn_groups") or reading.get("guide_units"))):
                 remaining = reader.reading.observed_at + SCREEN_INVENTORY_TTL - time.monotonic()
                 deadline = int((wall_time() + remaining) * 1000)
+            guide = None
+            if reading and reading.get("guide_units") and not checking_match and not ended:
+                group = {"members": reading["guide_units"], "age_seconds": reading["age"], "complete": False}
+                guide = roster_cards({"guide": group}, self.references.catalogue, wall_time())["guide"]
+                guide["until_ms"] = deadline
             worn = [
                 {key: member[key] for key in ("name", "form", "equipment") if key in member}
                 for member in facts.get("board", ()) if member.get("equipment")
@@ -420,6 +425,8 @@ class TacticsPanel:
             return {
                 "role": session.role,
                 "local_board": reading,
+                "guide": guide,
+                "worn_until_ms": deadline if reading and reading.get("worn_groups") else 0,
                 "possible_recipes": recipes,
                 "recipes_until_ms": deadline if recipes else 0,
                 "shop_upgrades": upgrades,

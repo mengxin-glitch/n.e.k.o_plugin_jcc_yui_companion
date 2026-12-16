@@ -279,7 +279,7 @@ def test_pc_item_bar_survives_missing_numbers_and_preserves_separate_slots():
     assert not ({"items", "components", "gold", "round"} & result.keys())
     assert reader.read(payload, {}, EQUIPMENT, {**icons, "相似装备": signature}) == {}
     reader.engine.return_value = ([([[64, 4], [161, 4], [161, 23], [64, 23]], "阵容推荐", 0.99)], None)
-    assert reader.read(payload, {}, EQUIPMENT, icons) == {}
+    assert reader.read(payload, {}, EQUIPMENT, icons) == {"reference": True}
 
 
 def test_timer_finishes_local_work_before_host_closes_its_loop(board, monkeypatch):
@@ -903,3 +903,105 @@ def test_self_test_uses_only_a_fixture_and_recovers_from_an_unavailable_engine(b
         assert board.session.screen_observation is None
 
     asyncio.run(check())
+
+
+def test_detail_page_overrides_misreported_perspective_without_changing_the_match(board):
+    reader, session = board.reader, board.session
+    now = time.monotonic()
+    session.match.update({"round": "3-2", "board": ({"name": "安妮"},), "gold": 33, "items": ("无尽",)}, "player", now - 1)
+    before = session.match.view(now)[0]
+    session.screen_observation = ScreenObservation("ref", now, requested=True, fingerprint=FRAME.fingerprint)
+    cards = [{"name": "金克丝", "stars": 3, "equipment": ["羊刀", "羊刀"]}]
+    values = {"reference": True, "guide_units": cards}
+    reader.reading = BoardReading(values, now, FRAME.fingerprint, reader._context(), "")
+    register_tools(session.host, session, board.coach.references, board.coach)
+    tools = {call.kwargs["name"]: call.kwargs["handler"] for call in session.host.register_llm_tool.call_args_list}
+    result = asyncio.run(tools["jcc_coach"](
+        source="screen", observation_id="ref", screen_context={"view": "own_board", "evidence": "误判"},
+        snapshot={"board": cards, "board_complete": True, "health": 0, "gold": 0, "round": "4-2"},
+    ))
+    assert result["status"] == "reference" and result["guide_units"] == cards
+    assert not session.match_outcome and not session.recent_events
+    assert session.match.view(now)[0] == before and not session.match_revision
+    chat = asyncio.run(tools["jcc_companion"](action="status"))
+    assert chat["local_board"]["guide_units"] == cards and "roster" not in chat
+    panel = board.panel.state()
+    assert not panel["roster"] and not panel["worn_equipment"]
+    assert len(panel["guide"]["members"][0]["items"]) == 2
+    assert time.time() * 1000 < panel["guide"]["until_ms"] <= (time.time() + 6) * 1000
+    assert not reader.matching(FRAME.fingerprint, now)
+    assert reader.view(now + 7) == {"status": "waiting"}
+    assert reader.reference_frame(session.screen_observation, now + 7) == {"status": "reference"}
+    assert reader.reference_frame(ScreenObservation("other", now + 1, fingerprint=FRAME.fingerprint), now + 1) is None
+
+
+@pytest.mark.parametrize("issue", ["ok", "stale", "other_frame", "other_pixels", "other_round", "wrong_item", "no_marker"])
+def test_binding_requires_a_current_own_capture_and_independent_local_icons(board, monkeypatch, issue):
+    reader, session = board.reader, board.session
+    now = time.monotonic()
+    captured = now - 7 if issue == "stale" else now
+    session.screen_observation = ScreenObservation("board", captured, requested=True, fingerprint=FRAME.fingerprint)
+    season = Season("测试", "19", "S20", "19.19.2", "", {})
+    monkeypatch.setattr(reader.catalogue, "cached_season", lambda: season)
+    monkeypatch.setattr(reader.catalogue, "cached_rows", lambda key: HEROES if key == "herourl" else {})
+    group = {"equipment": ["鬼索的狂暴之刃"], "x": 54, "y": 32}
+    values = {"round": "3-3" if issue == "other_round" else "3-2", "worn_groups": [group]}
+    reader.reading = BoardReading(values, captured - .1 if issue == "other_frame" else captured,
+                                  bytes([81] * 336) if issue == "other_pixels" else FRAME.fingerprint,
+                                  reader._context(), board_icons.icon_set_id(season))
+    marker = {"name": "金克丝", "x": 54, "y": 32}
+    unit = {"name": "金克丝", "equipment": ["青龙刀" if issue == "wrong_item" else "羊刀"]}
+    result = asyncio.run(board.coach.coach(
+        focus="position", source="screen", observation_id="board",
+        screen_context={"view": "own_board", "evidence": "本人棋盘", "wearers": [] if issue == "no_marker" else [marker]},
+        snapshot={"board": [unit, {"name": "过季弈子"}], "board_complete": True, "round": "3-2", "carry_items": ["羊刀"]},
+    ))
+    assert "carry_items" not in result["facts"] and not result["facts"]["board_complete"]
+    if issue == "ok":
+        assert result["facts"]["board"] == [unit]
+        assert board.panel.state()["worn_equipment"] == [unit]
+        assert session.match.view(now + 7)[0]["board"] == [{"name": "金克丝"}]
+    else:
+        assert result["facts"]["board"] == [{"name": "金克丝"}]
+        assert result["screen"]["unverified_wearers"] == ["金克丝"]
+        assert not board.panel.state()["worn_equipment"]
+
+
+def test_scouting_and_player_corrections_break_a_two_capture_inference(board):
+    reader, session = board.reader, board.session
+    now = time.monotonic()
+    values = {"round": "3-2", "worn_groups": [{"equipment": ["羊刀"], "x": 45, "y": 36}]}
+
+    def observe(token, captured, view="own_board"):
+        session.screen_observation = ScreenObservation(token, captured, requested=True, fingerprint=FRAME.fingerprint)
+        reader.reading = BoardReading(values, captured, FRAME.fingerprint, reader._context(), "")
+        return asyncio.run(board.coach.coach(
+            focus="position", source="screen", observation_id=token, screen_context={"view": view, "evidence": "本人标记"},
+            snapshot={"round": "3-2", "board": [{"name": "甲", "equipment": ["羊刀"]}]},
+        ))
+
+    assert observe("a", now - 4)["facts"]["board"] == [{"name": "甲"}]
+    assert observe("b", now - 3)["facts"]["board"][0]["equipment"] == ["羊刀"]
+    observe("c", now - 2, "opponent_board")
+    assert reader.gear_reading is None
+    assert observe("d", now - 1)["facts"]["board"] == [{"name": "甲"}]
+    asyncio.run(board.coach.coach(focus="position", snapshot={"equipment_updates": [{"name": "甲", "equipment": ["青龙刀"]}]}))
+    assert reader.gear_reading is None
+    assert board.panel.state()["roster"]["board"]["members"][0]["confirmed_fields"] == ["equipment"]
+
+
+def test_same_picture_after_player_correction_does_not_repeat_the_original_gear(board):
+    reader, session = board.reader, board.session
+    now = time.monotonic()
+    session.screen_observation = ScreenObservation("same", now - 2, requested=True, fingerprint=FRAME.fingerprint)
+    group = {"equipment": ["羊刀"], "x": 45, "y": 36}
+    reader.reading = BoardReading({"worn_groups": [group]}, now - 2, FRAME.fingerprint, reader._context(), "")
+    args = {"focus": "position", "source": "screen", "observation_id": "same",
+            "screen_context": {"view": "own_board", "evidence": "本人", "wearers": [{"name": "甲", "x": 45, "y": 36}]}}
+    first = asyncio.run(board.coach.coach(**args, snapshot={"board": [{"name": "甲", "equipment": ["羊刀"]}]}))
+    assert first["screen"]["visible_board"][0]["equipment"] == ["羊刀"]
+    asyncio.run(board.coach.coach(focus="position", snapshot={"equipment_updates": [{"name": "甲", "equipment": ["青龙刀"]}]}))
+    repeat = asyncio.run(board.coach.coach(**args))
+    assert repeat["facts"]["board"][0]["equipment"] == ["青龙刀"]
+    assert "羊刀" not in str(repeat["screen"]) and "worn_groups" not in repeat
+    assert repeat["screen"]["board_basis"] == "player_confirmed"

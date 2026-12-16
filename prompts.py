@@ -139,6 +139,16 @@ EQUIPMENT_GUIDE = (
 )
 
 
+REFERENCE_GUIDE = (
+    "当前是攻略或回顾页面。guide_units 是本机从阵容详情顶部读出的推荐弈子、目标星级和参考配装。"
+    "只回答看清的攻略内容，缺项留空，禁止记作玩家持牌、实战升星或已穿装备。看的是列表时请玩家打开具体阵容。"
+)
+
+WEARER_GUIDE = (
+    "worn_groups 是同一血条下读到的装备图标，位置按左上角起算的百分数表示。单凭图标不能确定敌我或归属。"
+    "unverified_wearers 中的穿戴者待核对，装备依据 facts 中的记录和玩家刚才的更正。"
+)
+
 ROSTER_GUIDE = (
     "roster 是本轮最近记下的我方名单。board 为上场，bench 为备战席，age_seconds 为记录距今秒数。"
     "同名多张逐只区分，完整上场名单需要 complete=true。星级和装备只说本只明确列出的内容，"
@@ -156,12 +166,13 @@ ITEM_BAR_GUIDE = (
     "possible_recipes 是根据候选图标查到的独立备选。用「如果这两件还在，就能合…」，不要把共用散件的方案一起推荐。"
 )
 
-SCREEN_ANSWER_GUIDE = ITEM_BAR_GUIDE + (
+SCREEN_ANSWER_GUIDE = ITEM_BAR_GUIDE + WEARER_GUIDE + (
     "visible_equipment 只是画面上出现的装备候选，先确认在背包还是已经穿上。"
     "根据 screen.view 说明当前看的棋盘。"
     "screen.own_units 和 screen.opponent_units 只表示这张画面里辨认出的棋子。"
     "一侧名单为空时，说明该侧的棋子还没认出来。归属有冲突时按 rules.question 核对。"
     "后续算阵容或羁绊使用玩家的 facts，按能确认的归属描述站位和棋子。"
+    "screen.board_basis 为 player_confirmed 时，以 facts 中的玩家更正为准。"
     "screen.board_basis 为 last_confirmed 时，说清楚阵容按上一次确认的完整名单计算。"
     "这张图认出的我方备战棋子见 screen.visible_board。玩家补充归属或继续问同一张图时，沿用仍有效的观察编号。"
 )
@@ -241,6 +252,8 @@ OBSERVATION_GUIDE = (
     "先按玩家说明或画面中的棋盘归属标识填写 screen_context。"
     "即使只请你说一眼画面，也先用 jcc_coach 的 position 核对本次观察。"
     "战斗中棋子会走动，画面上下、距离和血条颜色不能单独确认敌我。"
+    "阵容推荐、阵容详情或战绩回顾用 reference，省略 snapshot。"
+    "自己备战时，能看清穿装弈子的血条中心，就在 screen_context.wearers 按名字填写 x、y 百分数，同时报 board 里的装备。"
     "自己的备战棋盘用 own_board。有玩家参战的战斗用 own_combat，明确归属的棋子分别填 own_units 和 opponent_units。"
     "主动侦察其他玩家时用 opponent_board，所见对手棋子填 opponent_units，尽量带上能看清的星级和装备。"
     "返回 matchup 时按 threat_summary 和 next 回答，主力是推测。只描述能确认的站位，避免猜具体格子。"

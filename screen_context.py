@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from .companion import ScreenObservation
 
 SCREEN_OBSERVATION_SECONDS = 55
-SCREEN_VIEWS = ("own_board", "own_combat", "opponent_board", "own_augment_panel", "own_result", "lobby", "unknown")
+SCREEN_VIEWS = ("own_board", "own_combat", "opponent_board", "own_augment_panel", "own_result", "lobby", "reference", "unknown")
 SCREEN_CONTEXT_SCHEMA = {
     "type": "object",
     "properties": {
@@ -24,7 +24,7 @@ SCREEN_CONTEXT_SCHEMA = {
             "description": (
                 "own_board 为自己的备战棋盘，own_combat 为有玩家参战的这场战斗，包括客场。"
                 "在侦察其他玩家时填 opponent_board。自己的强化三选一填 own_augment_panel。"
-                "本人整局结算页用 own_result。游戏大厅、组队房间和匹配等待页填 lobby。归属看不清填 unknown。"
+                "本人整局结算页用 own_result。游戏大厅、组队房间和匹配等待页填 lobby。阵容攻略或战绩回顾填 reference。归属看不清填 unknown。"
             ),
         },
         "evidence": {
@@ -38,6 +38,18 @@ SCREEN_CONTEXT_SCHEMA = {
         "placement_text": {
             "type": "string", "maxLength": 24,
             "description": "仅用于 own_result，照抄本人整局最终名次的原文。看不清时省略。",
+        },
+        "wearers": {
+            "type": "array", "maxItems": MEMBER_LIMITS["board"],
+            "description": "仅我方备战画面。穿装弈子的名字和血条中心位置。x、y 分别为从左、从上算的百分数，位置不明就省略。",
+            "items": {
+                "type": "object", "additionalProperties": False, "required": ["name", "x", "y"],
+                "properties": {
+                    "name": MEMBER_SCHEMA["properties"]["name"],
+                    "x": {"type": "integer", "minimum": 0, "maximum": 100},
+                    "y": {"type": "integer", "minimum": 0, "maximum": 100},
+                },
+            },
         },
         "own_units": {
             "type": "array", "items": MEMBER_SCHEMA, "maxItems": MEMBER_LIMITS["board"],
@@ -87,6 +99,13 @@ def clean_screen_context(value: object) -> dict:
     if (view == "own_board" and opponent_units) or (view == "opponent_board" and own_units):
         return {"view": "unknown"}
     context = {"view": view}
+    if view == "own_board" and isinstance(value.get("wearers"), list):
+        context["wearers"] = [
+            {"name": clean(row["name"])[:36], "x": row["x"], "y": row["y"]}
+            for row in value["wearers"][:MEMBER_LIMITS["board"]]
+            if isinstance(row, dict) and isinstance(row.get("name"), str) and normalize(row["name"][:36])
+            and all(type(row.get(axis)) is int and 0 <= row[axis] <= 100 for axis in ("x", "y"))
+        ]
     if view == "own_combat":
         context["own_units"] = list(own_units)
     if view in ("own_combat", "opponent_board"):

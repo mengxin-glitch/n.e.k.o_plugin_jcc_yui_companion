@@ -11,6 +11,7 @@ from .catalogue_entries import NameKey, canonical_name
 from .chase import CHASE_TTL, ROUND_BOUND_CHASE_FACTS
 from .equipment import TOPIC_LIFETIME, equipment_topic, resolve_follow_up
 from .knowledge import augment_name_key, normalize
+from .match_facts import PLAYER_PRIORITY, Fact, RosterFact
 from .match_input import (
     CONFLICT_LABELS,
     EQUIPMENT_FACTS,
@@ -37,13 +38,6 @@ ROUND_BOUND_FACTS = (
     | {"augment_options", "augment_need", "augment_offer_rarity", "carry_items"}
 )
 EVENT_FIELDS = ("round", "health", "level", "board", "bench", "items")
-
-
-@dataclass(frozen=True)
-class Fact:
-    value: str | int | bool | tuple[str | dict, ...]
-    observed_at: float
-    source: str
 
 
 @dataclass(frozen=True)
@@ -128,6 +122,13 @@ class MatchContext:
     def discard_screen_inventory(self, observed_at: float, snapshot: dict) -> bool:
         """Retire loose items and offers missing from a newer view of the player's board."""
         removed = False
+        for key in MEMBER_LIMITS:
+            fact = self._facts.get(key)
+            if isinstance(fact, RosterFact) and fact.observed_at < observed_at:
+                updated = fact.discard_screen_gear()
+                if updated != fact:
+                    self._facts[key] = updated
+                    removed = True
         for key in ("items", "components", "shop"):
             if key in snapshot:
                 continue
@@ -175,7 +176,7 @@ class MatchContext:
             if source == "screen" and key not in ("own", "opponents"):
                 continue
             previous = self._chase.get(key)
-            if source == "screen" and previous and previous.source == "player" and now - previous.observed_at < 35:
+            if source == "screen" and previous and previous.source == "player" and now - previous.observed_at < PLAYER_PRIORITY:
                 continue
             if value is None:
                 self._chase.pop(key, None)
@@ -292,12 +293,6 @@ class MatchContext:
             and (not form or not member.get("form") or normalize(member["form"]) == form)
         ]
 
-    def _replace_member(self, location: str, index: int, member: dict):
-        fact = self._facts[location]
-        members = list(fact.value)
-        members[index] = member
-        self._facts[location] = replace(fact, value=tuple(members))
-
     def update_stars(self, updates: tuple[dict, ...], now: float) -> str:
         question = ""
         for update in updates:
@@ -314,12 +309,11 @@ class MatchContext:
             updated = {**member, "stars": stars}
             if update.get("form"):
                 updated["form"] = update["form"]
-            if updated != member:
-                self._replace_member(location, index, updated)
-                self._star_update_at = now
+            self._facts[location] = self._facts[location].correct(index, updated, update, now)
+            self._star_update_at = now
         return question
 
-    def update_equipment(self, updates: tuple[dict, ...], *, carry_reported: bool) -> str:
+    def update_equipment(self, updates: tuple[dict, ...], *, carry_reported: bool, now: float | None = None) -> str:
         question = ""
         targets = self._facts.get("targets")
         carry = self.name_key(targets.value[0]) if targets and len(targets.value) == 1 else ""
@@ -346,7 +340,10 @@ class MatchContext:
             updated.update((key, update[key]) for key in WORN_FIELDS if key in update)
             if "form" in update:
                 updated["form"] = update["form"]
-            self._replace_member(location, index, updated)
+            fact = self._facts[location]
+            timestamp = fact.observed_at if now is None else now
+            self._facts[location] = fact.correct(index, updated, update, timestamp)
+            self._equipment_changed_at = timestamp
             if location == "board" and not carry_reported and carry in (
                 self.name_key(member["name"]), normalize(updated.get("form", "") + member["name"]),
             ):
@@ -391,10 +388,7 @@ class MatchContext:
             if not targeted_equipment:
                 for key in MEMBER_LIMITS:
                     if (fact := self._facts.get(key)) and key not in snapshot:
-                        members = tuple({
-                            field: value for field, value in member.items() if field not in WORN_FIELDS
-                        } for member in fact.value)
-                        self._facts[key] = replace(fact, value=members)
+                        self._facts[key] = fact.without_gear()
         if snapshot.get("upgraded"):
             upgraded_names = {self.name_key(name) for name in snapshot["upgraded"]}
             if (pairs := self._facts.get("pairs")) and "pairs" not in snapshot:
@@ -463,7 +457,7 @@ class MatchContext:
         previous_board = self._facts.get("board")
         keep_player_board = (
             source == "screen" and previous_board and previous_board.source == "player"
-            and now - previous_board.observed_at < 35
+            and now - previous_board.observed_at < PLAYER_PRIORITY
         )
         if "board" in snapshot and "open_slots" not in snapshot and not keep_player_board:
             self._facts.pop("open_slots", None)
@@ -483,7 +477,7 @@ class MatchContext:
             previous = self._facts.get(key)
             if (
                 source == "screen" and key not in ("shop", "augment_options")
-                and previous and previous.source == "player" and now - previous.observed_at < 35
+                and previous and previous.source == "player" and now - previous.observed_at < PLAYER_PRIORITY
             ):
                 if key in CONFLICT_LABELS and value != previous.value:
                     self._number_conflicts[key] = value
@@ -494,7 +488,16 @@ class MatchContext:
                 old_targets = previous.value if previous else ()
                 if tuple(map(self.name_key, value)) != tuple(map(self.name_key, old_targets)):
                     self._facts.pop("carry_items", None)
-            fact = Fact(value, now, source)
+            if source == "screen" and isinstance(previous, RosterFact):
+                other = "bench" if key == "board" else "board"
+                elsewhere = {self.name_key(unit["name"]) for unit in snapshot.get(other, ())}
+                partial = bool(value) and (key == "bench" or not snapshot.get("board_complete"))
+                fact = previous.from_screen(value, now, self.name_key, partial=partial,
+                                            elsewhere=elsewhere, limit=MEMBER_LIMITS[key])
+            elif key in MEMBER_LIMITS:
+                fact = RosterFact(value, now, source)
+            else:
+                fact = Fact(value, now, source)
             self._facts[key] = fact
             if key in ("augment_options", "augment_offer_rarity") and panel_round and value:
                 panels = self._augment_panels.setdefault(panel_round, AugmentPanels())
@@ -519,6 +522,10 @@ class MatchContext:
             if key not in FACT_TTL:
                 continue
             lifetime = FACT_TTL[key]
+            if isinstance(fact, RosterFact):
+                if fresh := fact.fresh(now, lifetime):
+                    facts[key] = fresh
+                continue
             if fact.source == "player" and key in ("health", "gold", "level"):
                 lifetime = FACT_TTL["round"]
             elif fact.source == "screen" and key in ("items", "components", "shop"):
@@ -546,7 +553,9 @@ class MatchContext:
             for key, fact in facts.items()
         }
         provenance = {
-            key: {"source": fact.source, "age_seconds": max(0, int(now - fact.observed_at))}
+            key: fact.observation(now, FACT_TTL[key]) if isinstance(fact, RosterFact) else {
+                "source": fact.source, "age_seconds": max(0, int(now - fact.observed_at)),
+            }
             for key, fact in facts.items()
         }
         if chase:

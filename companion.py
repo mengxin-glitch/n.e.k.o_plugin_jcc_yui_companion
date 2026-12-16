@@ -43,10 +43,12 @@ from .prompts import (
     PERSONA_CHANGED_GUIDE,
     PERSONA_REPLY_GUIDE,
     QUIET_REPLY_GUIDE,
+    REFERENCE_GUIDE,
     REVIEW_GUIDE,
     ROLE_GUIDE,
     ROSTER_GUIDE,
     SHOP_READING_GUIDE,
+    WEARER_GUIDE,
 )
 from .reactions import MATCH_OUTCOMES, OUTCOMES, REACTION_GUIDE, MatchReaction
 from .role_name import valid_role_name
@@ -856,17 +858,22 @@ class CompanionSession:
                     result["vision_tokens"] = self._panel_tokens.copy()
                 if self.local_board and (reading := self.local_board.view(now, for_chat=not from_panel)):
                     result["local_board"] = reading
+                    if not from_panel and any(reading.get(field) for field in ("guide_units", "worn_groups", "item_bar")):
+                        result["chat_names"] = chat_names_for(self.local_board.catalogue.cached_season())
                     if not from_panel and reading.get("item_bar"):
                         result["answer_guide"] = ITEM_BAR_GUIDE
-                        result["chat_names"] = chat_names_for(self.local_board.catalogue.cached_season())
                         if recipes := self.local_board.chat_recipes(now):
                             result["possible_recipes"] = recipes
+                    if not from_panel and reading["status"] == "reference":
+                        result["answer_guide"] = REFERENCE_GUIDE
+                    if not from_panel and reading.get("worn_groups"):
+                        result["answer_guide"] = result.get("answer_guide", "") + WEARER_GUIDE
                     if not from_panel and reading.get("shop"):
                         result["answer_guide"] = result.get("answer_guide", "") + SHOP_READING_GUIDE
                         if options := self.local_board.shop_options(now, match_facts):
                             result["shop_upgrades"] = options
                 if (not from_panel and not self.match_needs_confirmation and not self.match_outcome
-                        and result.get("local_board", {}).get("status") != "lobby"):
+                        and result.get("local_board", {}).get("status") not in ("lobby", "reference")):
                     if roster := recorded_roster(match_facts, match_provenance):
                         result["roster"] = roster
                         result["answer_guide"] = result.get("answer_guide", "") + ROSTER_GUIDE

@@ -13,7 +13,9 @@ from .board_shop import checked_offers, shop_upgrades
 from .capture import CaptureUnavailable, Frame, capture_game
 from .catalogue_entries import NameKey
 from .live_dialogue import cancel_background_tasks
+from .reference_pack import ReferencePack
 from .screen_context import SCREEN_OBSERVATION_SECONDS
+from .screen_gear import GearReading
 from .shared_screen import foreground_board
 
 SCAN_INTERVAL = 6.0
@@ -56,6 +58,7 @@ class LocalBoardReader:
         self.ocr = BoardOCR()
         self.reading: BoardReading | None = None
         self._preview: BoardReading | None = None
+        self.gear_reading: GearReading | None = None
         self.task = None
         self._pending_request: tuple[tuple, Frame, float] | None = None
         self.next_scan = 0.0
@@ -85,6 +88,7 @@ class LocalBoardReader:
         self.revision += 1
         self.reading = None
         self._preview = None
+        self.gear_reading = None
         self._pending_request = None
         self.next_scan = 0.0
         self.status = "waiting"
@@ -95,7 +99,7 @@ class LocalBoardReader:
             return True
         reading = self.reading
         if reading and reading.context == self._context() and reading.observed_at >= observed_at:
-            if _match_hud(reading.values):
+            if _match_hud(reading.values) or reading.values.get("reference"):
                 return False
             if reading.observed_at > observed_at:
                 return True
@@ -145,9 +149,16 @@ class LocalBoardReader:
         season = self.catalogue.cached_season()
         if reading.season != (icon_set_id(season) if season else ""):
             return {"status": "waiting"}
+        if reading.values.get("reference"):
+            if stale_inventory:
+                return {"status": "waiting"}
+            return {"status": "reference", "age": int(now - reading.observed_at),
+                    "guide_units": reading.values.get("guide_units", [])}
         if self.session.match.is_earlier_round(reading.values.get("round")):
             return {"status": "waiting"}
         result = {"status": "read", "age": max(0, int(now - reading.observed_at)), **reading.values}
+        if stale_inventory:
+            result.pop("worn_groups", None)
         if "shop" in result and (stale_inventory or (
             observation and observation.screen and observation.screen["view"] != "own_board"
         )):
@@ -155,10 +166,20 @@ class LocalBoardReader:
             result.pop("shop_prices", None)
         return result
 
-    def lobby_frame(self, observed_at: float) -> bool:
+    def reference_frame(self, observation, now: float) -> dict | None:
+        reading = self.reading
+        if (not reading or not reading.values.get("reference") or reading.context != self._context()
+                or not self._active(reading.context, now) or reading.observed_at != observation.observed_at
+                or len(reading.fingerprint) != 336 or reading.fingerprint != observation.fingerprint):
+            return None
+        state = self.view(now, for_chat=True)
+        return state if state and state["status"] == "reference" else {"status": "reference"}
+
+    def non_match_frame(self, observed_at: float) -> bool:
         reading = self.reading
         return bool(
-            reading and reading.context == self._context() and reading.values.get("lobby")
+            reading and reading.context == self._context()
+            and (reading.values.get("lobby") or reading.values.get("reference"))
             and 0 <= observed_at - reading.observed_at < SCAN_INTERVAL
         )
 
@@ -203,16 +224,19 @@ class LocalBoardReader:
             return []
         return shop_upgrades(facts, values, self.catalogue.cached_rows("herourl"), self.session.match.name_key)
 
-    def pending_item_bar(self, observation, now: float) -> list[str]:
+    def pending_values(self, observation, now: float) -> dict:
         """An in-flight read can answer the same question, never establish inventory."""
         preview = self._preview
         if (not preview or not self._active(preview.context, now) or self._pending_request
                 or observation is not self.session.screen_observation or observation.local_read_blocked
                 or preview.observed_at != observation.observed_at or preview.fingerprint != observation.fingerprint
                 or not 0 <= now - preview.observed_at <= MATCH_TTL):
-            return []
+            return {}
         season = self.catalogue.cached_season()
-        return preview.values["item_bar"] if preview.season == (icon_set_id(season) if season else "") else []
+        return preview.values if preview.season == (icon_set_id(season) if season else "") else {}
+
+    def pending_item_bar(self, observation, now: float) -> list[str]:
+        return self.pending_values(observation, now).get("item_bar", [])
 
     def verify_inventory(self, snapshot: dict, values: dict, observation, now: float, name_key: NameKey) -> bool:
         """Retain only corroborated screen reports. The player input path is independent."""
@@ -243,10 +267,11 @@ class LocalBoardReader:
         if now - reading.observed_at > MATCH_TTL:
             # A slow scan can still veto an inventory guess on this exact image.
             # Never extend the lifetime of gold, health, shop or round readings.
-            slots = reading.values.get("item_bar")
-            if observation is not None and slots and reading.fingerprint == fingerprint:
-                return {"item_bar": slots}
+            if observation is not None and reading.fingerprint == fingerprint:
+                return {key: reading.values[key] for key in ("item_bar", "worn_groups") if key in reading.values}
             return {}
+        if reading.fingerprint != fingerprint and "worn_groups" in reading.values:
+            return {key: value for key, value in reading.values.items() if key != "worn_groups"}
         return reading.values
 
     def schedule(self, frame: Frame | None = None, *, captured_at: float | None = None, requested: bool = False):
@@ -432,14 +457,23 @@ class LocalBoardReader:
             icons = self.icons if (season and self.icon_version == icon_set_id(season)
                                    and self._sources == icon_sources(equipment)) else {}
 
-            def preview_slots(slots):
+            def preview(field, candidates):
                 if foreground_board(path, pid) != frame.window:
                     return
                 with session.lock:
                     if self._active(context, time.monotonic()) and not self._pending_request:
-                        self._preview = BoardReading({"item_bar": slots}, observed_at, frame.fingerprint, context, version)
+                        values = dict(self._preview.values) if self._preview else {}
+                        values[field] = candidates
+                        self._preview = BoardReading(values, observed_at, frame.fingerprint, context, version)
 
-            options = {"on_slots": preview_slots} if requested and icons else {}
+            options = {}
+            if requested and icons:
+                options["on_slots"] = lambda slots: preview("item_bar", slots)
+            pack = self.catalogue.pack
+            if isinstance(pack, ReferencePack) and season and pack.matches(season) and pack.signatures:
+                options["atlas"] = pack.signatures
+                if requested:
+                    options["on_groups"] = lambda groups: preview("worn_groups", groups)
             values = await asyncio.to_thread(self.ocr.read, frame.jpeg, heroes, equipment, icons, **options)
             if foreground_board(path, pid) != frame.window:
                 values = {}

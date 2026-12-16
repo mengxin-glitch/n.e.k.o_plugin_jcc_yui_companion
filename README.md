@@ -2,7 +2,11 @@
 
 这是一个面向 Windows 上的金铲铲之战 PC 版和猫娘计划 N.E.K.O. v0.9.1 的陪伴插件。看棋盘需要在猫娘计划中配置可用的视觉模型。Yui 的回复和语音沿用你在猫娘计划里的角色与语音设置。
 
-**0.10.15 本地完整版 · 2026-12-16**。在「本局」可以核对我方上场弈子和备战席，查看已记录的星级、形态及装备。已确认空装和装备待确认分别显示。同名弈子逐只列出。名单来自本轮已确认的己方画面和玩家口述，头像用于核对记录。
+**0.10.16 本地完整版 · 2026-12-17**。进入「边看边聊」后，打开游戏内一套阵容的详情，可以问「这套攻略谁要追三，给谁哪些装备」。本机用同版本的图鉴匹配顶部头像、两星和三星标记以及各自的推荐装备。读到的攻略单独标明，打开其他页面后等待新画面。推荐页的目标星级和出装仅供参考。
+
+己方备战时，插件在本机查找血条下的装备组。视觉模型确认的弈子、血条位置和图标相符时，才给对应弈子记装备。位置或装备有一项缺失时，尝试用同回合 15 秒内的两张画面复核。重名、重叠或证据冲突时先保留待确认。画面里的装备记录最多保留 6 秒。玩家可以说「场上那只金克丝两星，已经穿了羊刀」，纠正的字段独立计时，在本回合内最多保留 55 秒，前 35 秒优先采信玩家。弈子三维模型、实战星级和敌我归属仍需视觉模型或玩家确认。
+
+在「本局」可以核对我方上场弈子和备战席，查看已记录的星级、形态及装备。已确认空装和装备待确认分别显示。同名弈子逐只列出。名单来自本轮已确认的己方画面和玩家口述，头像用于核对记录。
 
 进入「边看边聊」后，在专属面板「本局」核对商店牌名、读到的价格、回合、金币和装备。Yui 会结合本轮已知对子或追牌进度，列出升星还要买几张、共花多少、买完剩多少。买完会低于留钱目标时，面板会提醒你。「资料库」展示本地图鉴和装备图标的准备进度。重启后先加载已保存的官网资料，再核对赛季。
 
@@ -10,7 +14,9 @@
 
 **English.** Yui JCC Companion is a Windows plugin for N.E.K.O. and Golden Spatula PC (金铲铲之战). Use **Chat only** for build, trait and augment questions, or **Watch and chat** to have your companion check the foreground game window. The **Yui Tactics Panel** groups match facts, lineup recommendations, equipment, matchups, videos and the searchable catalogue. Its matchup analysis uses the opponents you report and the same season data used by the chat adviser. Scores are rule-based estimates, not win-rate statistics. Use **Open tactics in browser** from the companion panel to view the same match in a browser. N.E.K.O. processes screenshots with your configured vision model. Third-party cloud providers receive the images when you use their service. Both panels follow the language selected in N.E.K.O.
 
-**0.10.15 local full build.** The match panel shows the recorded board and bench with separate entries for each unit, including known stars, forms and items. A bundled edition lets you browse the reference library before the first online sync. Portraits illustrate recorded units. Live analysis uses data verified for your patch.
+**0.10.16 local full build.** The reader matches portraits, two- and three-star markers and suggested items on a PC lineup detail page. The Match tab labels these as guide targets. On your preparation board it checks item icons below health bars against the unit and position reported by your vision model. Ambiguous assignments stay unconfirmed. Screen-based equipment expires after six seconds. Spoken corrections to stars and equipment have separate clocks within the current round. Live unit identity still depends on the configured model or your report.
+
+The match panel shows the recorded board and bench with separate entries for each unit, including known stars, forms and items. A bundled edition lets you browse the reference library before the first online sync. Portraits illustrate recorded units. Live analysis uses data verified for your patch.
 
 Check the match panel for shop cards, readable prices and possible upgrades. When Yui can match your holdings, the current shop and your gold, each upgrade shows its total cost and remaining balance. Cards with unclear prices show their names only. Shop scans and recipe suggestions expire six seconds after capture. The library shows download progress. Yui stores public game data and item icon signatures locally. Match records, screenshots and chat stay out of this store. Fresh entries are ready for local lookups after a restart. The item reader works best on near-16:9 PC boards and can miss unclear icons. A full match and live voice follow-ups still need player testing.
 

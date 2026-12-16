@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 
+from .board_equipment import SCREEN_INVENTORY_TTL
 from .catalogue_entries import champion_name_and_form, name_key_for, normalize, reported_champion
 from .match_state import FACT_TTL
 from .pool import catalogue_roster
@@ -16,14 +17,18 @@ def recorded_roster(facts: dict, provenance: dict) -> dict:
     for location in MEMBER_LIMITS:
         if not facts.get(location):
             continue
+        updates = provenance[location].get("player_updates", [])
         roster[location] = {
             "members": facts[location], "age_seconds": provenance[location]["age_seconds"],
             "complete": location == "board" and facts.get("board_complete") is True,
+            **({"player_updates": updates} if updates else {}),
+            **({"screen_age": provenance[location].get("screen_age", provenance[location]["age_seconds"])}
+               if provenance[location]["source"] == "screen" else {}),
         }
     return roster
 
 
-def _image_indexes(catalogue):
+def _image_indexes(catalogue, *, guide=False):
     pack = catalogue.pack
     if not isinstance(pack, ReferencePack) or not catalogue.pack_compatible():
         return {}, {}, normalize
@@ -31,11 +36,15 @@ def _image_indexes(catalogue):
     portraits = defaultdict(set)
     items = {}
     heroes = catalogue.cached_rows("herourl") or pack.tables["herourl"]
-    for row in catalogue_roster(heroes).values():
+    entries = heroes if guide else catalogue_roster(heroes)
+    for row in entries.values():
         name, form = champion_name_and_form(row.get("name"))
         # Include missing URLs in the ambiguity check. A missing portrait
         # for one form must never make another form stand in for it.
         url = pack.images.get(row.get("picture"))
+        # Guide candidates come exclusively from tiles present in this pack.
+        if guide and row.get("picture") not in pack.signatures:
+            continue
         portraits[name_key(name), ""].add(url)
         if form:
             portraits[name_key(name), normalize(form)].add(url)
@@ -49,16 +58,21 @@ def _image_indexes(catalogue):
 def roster_cards(roster: dict, catalogue, wall_now: float) -> dict:
     if not roster:
         return {}
-    portraits, items, name_key = _image_indexes(catalogue)
+    portraits, items, name_key = _image_indexes(catalogue, guide="guide" in roster)
     result = {}
     for location, group in roster.items():
         members = []
-        for member in group["members"]:
+        updates = {row["index"]: row["ages"] for row in group.get("player_updates", ())}
+        for index, member in enumerate(group["members"]):
             identity = reported_champion(member["name"], member.get("form", ""))
             if not identity:
                 continue
             name, form = identity
             unit = {**member, "name": name}
+            if index in updates:
+                fields = [field for field in updates[index] if field in member]
+                if fields:
+                    unit["confirmed_fields"] = fields
             if form:
                 unit["form"] = form
             if portrait := portraits.get((name_key(name), normalize(form))):
@@ -70,8 +84,11 @@ def roster_cards(roster: dict, catalogue, wall_now: float) -> dict:
             members.append(unit)
         # Integer ages round down. Hide early when the client cannot poll
         # rather than extending a 55-second record by one more second.
-        remaining = max(0, FACT_TTL[location] - group["age_seconds"] - 1)
+        remaining = max(0, FACT_TTL.get(location, SCREEN_INVENTORY_TTL) - group["age_seconds"] - 1)
         result[location] = {**group, "members": members, "until_ms": int((wall_now + remaining) * 1000)}
+        if "screen_age" in group:
+            gear_life = max(0, SCREEN_INVENTORY_TTL - group["screen_age"] - 1)
+            result[location]["gear_until_ms"] = int((wall_now + gear_life) * 1000)
     return result
 
 

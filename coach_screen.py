@@ -7,9 +7,11 @@ from typing import TYPE_CHECKING
 
 from .event_cues import atmosphere_hint
 from .local_board import supplement
-from .prompts import AUTOMATIC_EVENT_RESPONSE, SCREEN_ANSWER_GUIDE, UNVERIFIED_FRAME_GUIDE
+from .prompts import AUTOMATIC_EVENT_RESPONSE, REFERENCE_GUIDE, SCREEN_ANSWER_GUIDE, UNVERIFIED_FRAME_GUIDE
 from .reactions import MatchReaction
 from .screen_context import clarification_rules, extend_screen_context, is_current_observation, screen_facts
+from .screen_gear import GearReading, check_wearers
+from .season_rules import chat_names_for
 
 if TYPE_CHECKING:
     from .companion import CompanionSession, ScreenObservation
@@ -25,6 +27,7 @@ class PreparedScreen:
     first_read: bool
     preserve_board: bool
     disputed_bar: bool
+    gear: GearReading | None
 
 
 def prepare_screen(session: CompanionSession, logger, screen: dict, snapshot: dict, *, observation_id: str,
@@ -53,6 +56,20 @@ def prepare_screen(session: CompanionSession, logger, screen: dict, snapshot: di
     requested = shared_question or observation.requested
     session.mark_look_read(observation)
     first_screen_read = observation.screen is None
+    gear = None
+    reference = session.local_board.reference_frame(observation, now) if session.local_board else None
+    if reference or screen["view"] == "reference" or (observation.screen or {}).get("view") == "reference":
+        observation.screen = {"view": "reference"}
+        observation.match_round = match.current_round
+        if session.local_board:
+            session.local_board.gear_reading = None
+            reading = session.local_board.reading
+            if not reference and reading and reading.observed_at <= observation.observed_at:
+                session.local_board.reading = None
+        return {"status": "reference", "screen": observation.screen,
+                "chat_names": chat_names_for(session.local_board.catalogue.cached_season() if session.local_board else None),
+                "guide_units": (reference or {}).get("guide_units", []), "answer_guide": reply_guide + REFERENCE_GUIDE}
+
     if observation.screen is not None:
         if observation.match_round != match.current_round:
             return {"status": "expired", "message": "已经到了新回合，可以再看一眼当前棋盘。"}
@@ -102,9 +119,23 @@ def prepare_screen(session: CompanionSession, logger, screen: dict, snapshot: di
                 local_values = {**local_values, "item_bar": slots}
                 disputed_bar = True
     if first_screen_read:
+        if session.local_board and screen["view"] == "own_board":
+            reader = session.local_board
+            heroes = reader.catalogue.cached_rows("herourl")
+            current_round = snapshot.get("round", match.current_round)
+            if "worn_groups" not in local_values and (groups := reader.pending_values(observation, now).get("worn_groups")):
+                local_values = {**local_values, "worn_groups": groups}
+            if current_round and local_values.get("round") not in (None, current_round):
+                local_values = {}
+            context = (session.match_generation, session.watch_revision, current_round, reader.icon_version)
+            gear = check_wearers(snapshot, screen, local_values, heroes, name_key,
+                                 reader.gear_reading, context, observation.observed_at)
         snapshot, preserve_board = screen_facts(screen, snapshot, remembered, name_key=name_key)
+        if screen.get("unverified_wearers"):
+            preserve_board = False
+            screen.pop("board_basis", None)
     return PreparedScreen(observation, screen, snapshot, local_values, requested, first_screen_read,
-                          preserve_board, disputed_bar)
+                          preserve_board, disputed_bar, gear)
 
 
 def _screen_reply(session: CompanionSession, logger, observation: ScreenObservation, screen: dict, focus: str, remembered: dict,

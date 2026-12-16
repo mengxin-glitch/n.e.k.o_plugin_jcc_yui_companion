@@ -157,8 +157,8 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
       assert.equal(await page.locator(".jcc-worn-items").count(), 1);
       const icon = `${pluginPath}ui/favicon.svg`;
       states.tactics.state.roster = {
-        board: { complete: false, age_seconds: 2, until_ms: Date.now() + 30000, members: [
-          { name: "金克丝", stars: 2, portrait_url: icon, items: [{ name: "羊刀", url: icon }, { name: "羊刀", url: icon }] },
+        board: { complete: false, age_seconds: 2, until_ms: Date.now() + 30000, gear_until_ms: Date.now() + 2100, members: [
+          { name: "金克丝", stars: 2, confirmed_fields: ["stars"], portrait_url: icon, items: [{ name: "羊刀", url: icon }, { name: "羊刀", url: icon }] },
           { name: "阿卡丽", form: "真实伤害", stars: 1, items: [] },
         ] },
         bench: { complete: false, age_seconds: 51, until_ms: Date.now() + 2300, members: [
@@ -169,6 +169,7 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
       const board = page.locator('.jcc-unit-group[data-location="board"]');
       const bench = page.locator('.jcc-unit-group[data-location="bench"]');
       await board.getByText("★★", { exact: true }).waitFor();
+      await board.getByText(messages["tactics.playerConfirmed"].replace("{fields}", messages["tactics.confirmed.stars"])).waitFor();
       assert.equal(await board.getByText("羊刀", { exact: true }).count(), 2);
       assert.equal(await board.locator("img").count(), 3);
       await board.getByText(messages["tactics.roster.unknown"], { exact: true }).waitFor();
@@ -176,7 +177,27 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
       await bench.waitFor({ state: "hidden" });
       assert.equal(await board.locator(".jcc-unit-card").count(), 2);
+      assert.equal(await board.getByText("羊刀", { exact: true }).count(), 0);
+      await board.getByText("★★", { exact: true }).waitFor();
       states.tactics.state.roster = {};
+      states.tactics.state.local_board = { status: "reference", age: 2 };
+      states.tactics.state.guide = { complete: false, age_seconds: 2, until_ms: Date.now() + 2200, members: [
+        { name: "萨勒芬妮", stars: 2, portrait_url: icon, items: [{ name: "纳什之牙", url: icon }, { name: "纳什之牙", url: icon }] },
+      ] };
+      await page.reload();
+      const guide = page.locator('.jcc-unit-group[data-location="guide"]');
+      await guide.getByText(messages["tactics.roster.guide"].replace("{count}", "1")).waitFor();
+      assert.equal(await guide.getByText("纳什之牙", { exact: true }).count(), 2);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+      await guide.waitFor({ state: "hidden" });
+      states.tactics.state.guide = null;
+      states.tactics.state.local_board = { status: "read", age: 1, worn_groups: [{ x: 50, y: 30, equipment: ["朔极之矛"] }] };
+      states.tactics.state.worn_until_ms = Date.now() + 2100;
+      await page.reload();
+      const groups = page.locator(".jcc-gear-groups");
+      await groups.getByText(messages["tactics.gearGroups"]).waitFor();
+      assert.match(await groups.innerText(), /朔极之矛/);
+      await groups.waitFor({ state: "hidden" });
       states.tactics.state.local_board = { status: "lobby" };
       states.tactics.state.worn_equipment = [];
       await page.reload();

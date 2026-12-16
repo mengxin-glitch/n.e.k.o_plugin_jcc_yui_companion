@@ -13,7 +13,7 @@ from .advisor import advice_facts, topic_facts
 from .augment_pool import conflicting_tier, previous_offer_round, reports_from_observations
 from .augment_pool import report as augment_pool_report
 from .augments import clean_options, clean_rarity, resolve_option, selection_rules
-from .board_equipment import possible_recipes
+from .board_equipment import SCREEN_INVENTORY_TTL, possible_recipes
 from .capture import Frame
 from .catalogue_entries import name_key_for
 from .chase import chase_count_advice
@@ -26,7 +26,7 @@ from .knowledge import clean, reference_records
 from .lineups import coach_lineups
 from .local_board import MATCH_TTL
 from .look_feedback import LOOK_WINDOW_SECONDS, LookStatus
-from .match_input import FOCUSES, clean_round, clean_snapshot, round_key
+from .match_input import FOCUSES, WORN_FIELDS, clean_round, clean_snapshot, round_key
 from .match_state import MatchContext
 from .personas import PERSONAS
 from .pool import copy_estimate
@@ -130,7 +130,7 @@ class MatchCoach:
             session.next_shared_check = now + MIN_COMMENT_INTERVAL
             reader = session.local_board
             task = None
-            if (reader and shared.jpeg and view in ("own_board", "own_combat")
+            if (reader and shared.jpeg and view in ("own_board", "own_combat", "reference")
                     and now - shared.observed_at <= MATCH_TTL and not reader.matching(shared.fingerprint, now)):
                 task = reader.schedule(Frame(shared.jpeg, shared.fingerprint, shared.window),
                                        captured_at=shared.observed_at, requested=True)
@@ -286,8 +286,22 @@ class MatchCoach:
             elif purchase_status == "recount" and snapshot.get("star_updates"):
                 star_question = "能确认一下现在的上场名单和星级吗？"
             if source != "screen" and snapshot.get("equipment_updates") and purchase_status not in ("already_recorded", "recount"):
-                equipment_question = match.update_equipment(snapshot["equipment_updates"], carry_reported="carry_items" in snapshot)
+                equipment_question = match.update_equipment(
+                    snapshot["equipment_updates"], carry_reported="carry_items" in snapshot, now=now,
+                )
             facts, provenance = match.view(now)
+            if screen is not None and screen.get("visible_board"):
+                board_origin = provenance.get("board", {})
+                if board_origin.get("player_updates") or board_origin.get("source") == "player":
+                    screen = {**screen, "board_basis": "player_confirmed"}
+                    screen.pop("visible_board")
+                elif now - observed_at > SCREEN_INVENTORY_TTL or not first_screen_read:
+                    screen = {**screen, "visible_board": [
+                        {key: value for key, value in unit.items() if key not in WORN_FIELDS}
+                        for unit in screen["visible_board"]
+                    ]}
+                if not first_screen_read:
+                    observation.screen = screen
             if board_updated:
                 session.check_equipment_follow_up(now, snapshot)
             if not example and session.mode == "watching" and snapshot:
@@ -304,6 +318,8 @@ class MatchCoach:
             if not example:
                 session.record_events(events, now, narrate=proactive_events)
             if screen is not None and first_screen_read:
+                if session.local_board:
+                    session.local_board.gear_reading = prepared.gear
                 observation.screen = screen
                 observation.match_round = match.current_round
                 observation.inventory_disputed = disputed_bar
@@ -334,6 +350,8 @@ class MatchCoach:
             result["atmosphere"] = hint
         if screen is not None:
             result["screen"] = screen
+            if local_values.get("worn_groups"):
+                result["worn_groups"] = local_values["worn_groups"]
             if local_values.get("equipment"):
                 result["visible_equipment"] = local_values["equipment"]
             if local_values.get("item_bar"):

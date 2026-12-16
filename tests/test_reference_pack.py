@@ -203,6 +203,8 @@ def test_full_package_covers_all_guide_portraits_and_gear():
         pytest.skip("Reference pack is generated in the full Windows build")
     from plugin.plugins.jcc_yui_companion.knowledge import reference_records
 
+    assert set(pack.signatures) == set(pack.images)
+    assert all(len(tile) == 8 * 8 * 3 for tile in pack.signatures.values())
     records = reference_records("lineup", pack.tables, pack.season, None)
     assert records
     for record in records:

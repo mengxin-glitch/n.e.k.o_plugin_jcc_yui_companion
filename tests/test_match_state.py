@@ -191,3 +191,70 @@ def test_future_augment_pick_needs_clarification_before_recording_or_clearing_th
         assert session.match.review.entries("2-1")[0]["selected_augments"] == ["珠光莲花 I"]
 
     asyncio.run(check())
+
+
+def test_spoken_corrections_keep_their_own_clocks_and_expire_without_the_old_roster():
+    match = MatchContext()
+    match.update({"round": "3-2", "board_complete": True, "board": (
+        {"name": "安妮", "stars": 3}, {"name": "金克丝", "stars": 1, "equipment": ["大棒"]},
+    )}, "screen", 100)
+    match.update_stars(({"name": "金克丝", "stars": 2},), 150)
+    match.update_equipment(({"name": "金克丝", "equipment": ["羊刀"]},), carry_reported=False, now=154)
+    assert match.view(154)[0]["board"][1] == {"name": "金克丝", "stars": 2, "equipment": ["羊刀"]}
+    match.prune(156)
+    facts, provenance = match.view(156)
+    assert facts == {"round": "3-2", "board": [{"name": "金克丝", "stars": 2, "equipment": ["羊刀"]}]}
+    assert provenance["board"] == {"source": "player", "age_seconds": 6,
+                                   "player_updates": [{"index": 0, "ages": {"stars": 6, "equipment": 2}}]}
+    assert match.view(206)[0] == {"board": [{"name": "金克丝", "equipment": ["羊刀"]}]}
+    assert match.view(210)[0] == {}
+
+
+def test_reordered_screen_cannot_revert_player_fields_or_freeze_other_champions():
+    match = MatchContext()
+    match.update({"board": ({"name": "甲", "stars": 1}, {"name": "乙", "stars": 1})}, "screen", 100)
+    match.update_stars(({"name": "甲", "stars": 2},), 154)
+    match.update_equipment(({"name": "甲", "equipment": ["羊刀"]},), carry_reported=False, now=154)
+    assert not match.update({"board": ({"name": "甲"},)}, "screen", 153)
+    match.update({"board": ({"name": "乙", "stars": 3}, {"name": "甲", "stars": 1, "equipment": ["大棒"]})}, "screen", 155)
+    assert match.view(163)[0]["board"] == [{"name": "乙", "stars": 3}, {"name": "甲", "stars": 2, "equipment": ["羊刀"]}]
+    match.update({"board": ({"name": "乙", "stars": 3},)}, "screen", 165)
+    assert match.view(165)[0]["board"][1] == {"name": "甲", "stars": 2, "equipment": ["羊刀"]}
+    match.update({"board": ({"name": "甲", "stars": 3},)}, "screen", 190)
+    assert match.view(190)[0]["board"] == [{"name": "甲", "stars": 3}]
+
+
+def test_same_name_or_changed_location_never_inherits_an_unrelated_correction():
+    for replacement in (
+        {"board": ({"name": "甲"}, {"name": "甲"})},
+        {"board": ({"name": "乙"},), "bench": ({"name": "甲"},)},
+        {"board": ({"name": "乙"},), "board_complete": True},
+        {"board": ({"name": "甲", "form": "另一形态"},)},
+    ):
+        match = MatchContext()
+        match.update({"round": "3-2", "board": ({"name": "甲"},)}, "screen", 1)
+        match.update_equipment(({"name": "甲", "equipment": ["羊刀"]},), carry_reported=False, now=2)
+        match.update(replacement, "screen", 3)
+        facts = match.view(3)[0]
+        assert facts["board"] == list(replacement["board"]) and "羊刀" not in str(facts)
+
+
+def test_unclear_transfer_invalidates_equipment_but_keeps_explicit_star_update():
+    match = MatchContext()
+    match.update({"round": "3-2", "bench": ({"name": "甲"},)}, "screen", 100)
+    match.update_stars(({"name": "甲", "stars": 2},), 150)
+    match.update_equipment(({"name": "甲", "equipment": ["羊刀"]},), carry_reported=False, now=151)
+    match.update({"equipment_changed": True}, "player", 152)
+    assert match.view(160)[0]["bench"] == [{"name": "甲", "stars": 2}]
+    match.update({"round": "3-3"}, "screen", 161)
+    assert match.view(161)[0] == {"round": "3-3"}
+
+
+def test_equipment_from_a_screen_expires_before_unit_identity_and_spoken_corrections():
+    match = MatchContext()
+    match.update({"board": ({"name": "甲", "stars": 2, "equipment": ["羊刀"]}, {"name": "乙"})}, "screen", 1)
+    match.update_equipment(({"name": "乙", "equipment": ["青龙刀"]},), carry_reported=False, now=2)
+    assert match.view(7)[0]["board"][0]["equipment"] == ["羊刀"]
+    assert match.view(7.1)[0]["board"] == [{"name": "甲", "stars": 2}, {"name": "乙", "equipment": ["青龙刀"]}]
+    assert match.discard_screen_inventory(3, {})
+    assert match.view(3)[0]["board"] == match.view(7.1)[0]["board"]

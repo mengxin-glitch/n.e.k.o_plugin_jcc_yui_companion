@@ -271,7 +271,7 @@ class BoardObservation:
                     if reader.task and not reader.task.done():
                         # A cold OCR engine can outlast this tick. Recheck with a fresh frame.
                         return
-                    if reader.lobby_frame(captured_at):
+                    if reader.non_match_frame(captured_at):
                         session.screen_observation = None
                         session.last_frame = None
                         session.next_watch = reader.next_scan

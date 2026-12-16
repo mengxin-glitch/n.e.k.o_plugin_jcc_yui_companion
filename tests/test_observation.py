@@ -79,7 +79,7 @@ def test_timer_keeps_local_scans_without_forcing_a_voice_turn(monkeypatch, statu
     reader = session.local_board = Mock()
     reader.finish_timer_scan = AsyncMock()
     reader.schedule.return_value = reader.task = None
-    reader.lobby_frame.return_value = False
+    reader.non_match_frame.return_value = False
     plugin = SimpleNamespace(session=session, observation=board)
 
     async def check():

@@ -55,25 +55,30 @@ export type RosterGroup = {
   complete: boolean
   age_seconds: number
   until_ms: number
+  gear_until_ms?: number
   members: {
     name: string
     form?: string
     stars?: number
     portrait_url?: string
+    confirmed_fields?: string[]
     equipment_complete?: boolean
     items: { name: string; url?: string | null }[]
   }[]
 }
 export type TacticsState = {
   roster?: { board?: RosterGroup; bench?: RosterGroup }
+  guide?: RosterGroup | null
+  worn_until_ms?: number
   local_board?: {
-    status: "waiting" | "reading" | "unavailable" | "read" | "lobby"
+    status: "waiting" | "reading" | "unavailable" | "read" | "lobby" | "reference"
     age?: number
     gold?: number
     health?: number
     round?: string
     shop?: string[]
     shop_prices?: (number | null)[]
+    worn_groups?: { x: number; y: number; equipment: string[] }[]
     item_bar?: string[]
     equipment?: string[]
   } | null

@@ -7,7 +7,9 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
+from .board_portraits import Templates, lineup_cards
 from .board_shop import read_shop
+from .board_wearers import worn_groups
 from .catalogue_entries import normalize
 from .match_input import clean_round
 
@@ -155,7 +157,7 @@ class BoardOCR:
             image.save(buf, "PNG")
             return self.read(buf.getvalue(), {}, {}, {}) == {"round": "3-2", "gold": 54}
 
-    def read(self, data: bytes, heroes: dict, equipment: dict, icons: dict, *, on_slots=None) -> dict:
+    def read(self, data: bytes, heroes: dict, equipment: dict, icons: dict, *, on_slots=None, atlas=None, on_groups=None) -> dict:
         from PIL import Image
 
         from .board_icons import item_bar_icons, visible_icons
@@ -166,6 +168,13 @@ class BoardOCR:
             raw.thumbnail((1600, 1280), Image.Resampling.LANCZOS)
             image = raw.convert("RGB")
         with image:
+            items = Templates.select(equipment, atlas) if atlas else None
+            portraits = Templates.select(heroes, atlas) if atlas else None
+            if cards := lineup_cards(image, portraits, items):
+                return {"reference": True, "guide_units": cards}
+            groups = worn_groups(image, items)
+            if on_groups and groups:
+                on_groups(groups)
             slots = item_bar_icons(image, icons) if icons else []
             if on_slots and len(slots) >= 2:
                 on_slots(slots)
@@ -173,7 +182,12 @@ class BoardOCR:
             output, _ = self.engine(image, use_cls=False)
             boxes = labels(output, *image.size)
             result = parse_board(image, boxes, heroes, equipment, recognize_prices=getattr(self.engine, "text_rec", None))
-            if not icons or result.get("lobby") or _reference_page(boxes, image.height):
+            if _reference_page(boxes, image.height):
+                return {"reference": True}
+            has_hud = bool(result)
+            if not result.get("lobby") and groups:
+                result["worn_groups"] = groups
+            if not icons or result.get("lobby"):
                 return result
             if result:
                 named = result.get("equipment", [])
@@ -181,7 +195,7 @@ class BoardOCR:
                 if matched:
                     result["equipment"] = list(dict.fromkeys([*named, *matched]))[:12]
             # With neither counter available require corroboration from a second slot.
-            if slots and (result or len(slots) >= 2):
+            if slots and (has_hud or len(slots) >= 2):
                 result["item_bar"] = slots
                 other = [name for name in result.get("equipment", []) if name not in slots]
                 if other:
