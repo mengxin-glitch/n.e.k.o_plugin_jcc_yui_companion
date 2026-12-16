@@ -121,6 +121,11 @@ def test_only_verified_slots_reuse_pack_signatures(setup, monkeypatch):
     load = AsyncMock(return_value={})
     monkeypatch.setattr(local_board, "load_icons", load)
     reader = session.local_board
+    client.library = Mock()
+    client.library.store.get = AsyncMock(return_value=Mock(unwrap=Mock(return_value=None)))
+    asyncio.run(reader.restore_icons())
+    assert reader.icons == {"反曲之弓": b"a" * 108}
+    load.assert_not_awaited()
     asyncio.run(reader.refresh_icons(preload=True))
     assert reader.icons == {"反曲之弓": b"a" * 108}
     assert set(load.await_args.args[0]) == {"3"}

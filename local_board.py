@@ -311,13 +311,21 @@ class LocalBoardReader:
             async with asyncio.timeout(1):
                 record = (await library.store.get(ICON_KEY)).unwrap()
             self._saved_icons = record
-            season = self.catalogue.cached_season()
-            if season:
-                self._sources = icon_sources(self.catalogue.cached_rows("equipurl"))
-                self.icon_version = icon_set_id(season)
-                self.icons = read_signatures(record, season, self._sources)
         except Exception as error:
             self.session.host.logger.debug(f"装备特征读取失败，将重新核对（{type(error).__name__}）")
+        season = self.catalogue.cached_season()
+        if season:
+            self._sources = icon_sources(self.catalogue.cached_rows("equipurl"))
+            self.icon_version = icon_set_id(season)
+            self.icons = read_signatures(self._saved_icons, season, self._sources)
+            self._include_pack_icons(season)
+
+    def _include_pack_icons(self, season):
+        pack = self.catalogue.pack
+        if pack and pack.matches(season):
+            for name, (url, data) in pack.icons.items():
+                if self._sources.get(name) == url:
+                    self.icons.setdefault(name, data)
 
     def icon_status(self):
         season = self.catalogue.cached_season()
@@ -349,11 +357,7 @@ class LocalBoardReader:
                 restored = read_signatures(self._saved_icons, season, sources)
                 self.icons = {**restored, **self.icons}
                 self._saved_icons = None
-            pack = self.catalogue.pack
-            if pack and pack.matches(season):
-                for name, (url, data) in pack.icons.items():
-                    if sources.get(name) == url:
-                        self.icons.setdefault(name, data)
+            self._include_pack_icons(season)
             self.next_icon_retry = now + 60
             missing = {k: row for k, row in equipment.items()
                        if isinstance(row.get("name"), str) and row["name"] in sources and row["name"] not in self.icons}
