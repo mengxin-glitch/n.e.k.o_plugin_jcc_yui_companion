@@ -7,16 +7,55 @@ import { EquipmentCard, SearchCard, CatalogueCard, VideoSection } from "./tactic
 import { SeasonPicks, TargetLineupCard, LineupSection } from "./tactics-lineups"
 import { MatchupSection, AdvisorSection } from "./tactics-advisor"
 
-function RecipeOptions({ state, t }: { state: TacticsState; t: Translate }) {
-  const deadline = state.recipes_until_ms ?? 0
+function useReadingVisible(deadline: number) {
   const [expired, setExpired] = useState(0)
   useEffect(() => {
     if (deadline <= Date.now()) return
     const timer = setTimeout(() => setExpired(deadline), deadline - Date.now())
     return () => clearTimeout(timer)
   }, [deadline])
+  return deadline > Date.now() && expired !== deadline
+}
+
+function ShopReading({ state, t }: { state: TacticsState; t: Translate }) {
+  const fresh = useReadingVisible(state.shop_until_ms ?? 0)
+  const names = state.local_board?.shop
+  const prices = state.local_board?.shop_prices
+  if (!fresh || !names?.length) return null
+  return (
+    <div className="jcc-shop-reading" style={{ margin: "8px 0" }}>
+      <strong style={{ color: "#88dfcd" }}>{t("tactics.shopCandidates")}</strong>
+      <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginTop: "4px" }}>
+        {names.map((name, index) => {
+          const price = prices?.[index]
+          return (
+            <span key={index} style={{ background: "#16232b", padding: "3px 8px", borderRadius: "5px" }}>
+              {name}{price != null && <strong style={{ color: "#ffdb91", marginLeft: "6px" }}>{t("tactics.shopPrice", { price })}</strong>}
+            </span>
+          )
+        })}
+      </div>
+      {state.shop_upgrades?.map((offer, index) => {
+        const label = [offer.form, offer.name].filter(Boolean).join(" ")
+        const balance = offer.remaining < 0
+          ? t("tactics.shopShort", { gold: -offer.remaining })
+          : t("tactics.shopLeft", { gold: offer.remaining })
+        return (
+          <div className="jcc-shop-upgrade" key={index} style={{ marginTop: "6px" }}>
+            {t("tactics.shopUpgrade", { name: label, count: offer.count, stars: offer.stars, cost: offer.cost })}
+            <strong style={{ color: offer.remaining >= offer.floor ? "#88dfcd" : "#ffdb91" }}> · {balance}</strong>
+            {offer.remaining >= 0 && offer.remaining < offer.floor && <span> · {t("tactics.shopFloor", { gold: offer.floor })}</span>}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+function RecipeOptions({ state, t }: { state: TacticsState; t: Translate }) {
+  const fresh = useReadingVisible(state.recipes_until_ms ?? 0)
   const recipes = state.possible_recipes
-  if (!recipes?.length || deadline <= Date.now() || expired === deadline) return null
+  if (!recipes?.length || !fresh) return null
   return (
     <div className="jcc-recipe-options" style={{ marginTop: "8px", padding: "8px 10px", borderRadius: "6px", background: "#14262e" }}>
       <strong style={{ color: "#88dfcd" }}>{t("tactics.recipeOptions")}</strong>
@@ -38,7 +77,7 @@ function LocalReading({ reading, state, t }: { reading: NonNullable<TacticsState
         <>
           <span style={{ color: "#88dfcd" }}>{t("tactics.localReading", { age: reading.age ?? 0 })}</span>
           {numbers.length > 0 && <div>{numbers.join(" · ")}</div>}
-          {reading.shop?.length && <div>{t("tactics.localShop", { names: reading.shop.join(" · ") })}</div>}
+          <ShopReading state={state} t={t} />
           {reading.item_bar?.length && <div>{t("tactics.itemBar", { names: reading.item_bar.join(" · ") })}</div>}
           {reading.equipment?.length && <div>{t("tactics.localEquipment", { names: reading.equipment.join(" · ") })}</div>}
           <RecipeOptions state={state} t={t} />

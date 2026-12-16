@@ -402,20 +402,24 @@ class TacticsPanel:
             latest = recent_rounds[-1] if recent_rounds and not checking_match else {}
             ended = bool(session.match_outcome) and not checking_match
             reader = session.local_board
+            reading = reader.view(now) if reader else None
             recipes = reader.chat_recipes(now) if reader and not checking_match and not ended else []
-            recipes_until = 0
-            if recipes:
+            upgrades = reader.shop_options(now, facts) if reader and not checking_match and not ended else []
+            deadline = 0
+            if recipes or (reading and reading.get("shop")):
                 remaining = reader.reading.observed_at + SCREEN_INVENTORY_TTL - time.monotonic()
-                recipes_until = int((time.time() + remaining) * 1000)
+                deadline = int((time.time() + remaining) * 1000)
             worn = [
                 {key: member[key] for key in ("name", "form", "equipment") if key in member}
                 for member in facts.get("board", ()) if member.get("equipment")
             ] if not checking_match and not ended else []
             return {
                 "role": session.role,
-                "local_board": reader.view(now) if reader else None,
+                "local_board": reading,
                 "possible_recipes": recipes,
-                "recipes_until_ms": recipes_until,
+                "recipes_until_ms": deadline if recipes else 0,
+                "shop_upgrades": upgrades,
+                "shop_until_ms": deadline if reading and reading.get("shop") else 0,
                 "worn_equipment": worn,
                 "item_icons": reader.icon_status() if reader else None,
                 "auto_explain": session.auto_explain,

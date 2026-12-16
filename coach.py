@@ -454,6 +454,9 @@ class MatchCoach:
             with session.lock:
                 if revision != session.match_revision:
                     return {"status": "expired", "message": "这轮信息已经更新，请结合最新情况重新判断。"}
+                if (facts.get("shop") and provenance["shop"]["source"] == "screen"
+                        and match.view(time.monotonic())[0].get("shop") != facts["shop"]):
+                    return {"status": "expired", "message": "刚才那排牌已经过期，重新看一眼商店再决定。"}
                 if automatic:
                     checked = time.monotonic()
                     if (session.mode != "watching" or checked >= session.watch_until

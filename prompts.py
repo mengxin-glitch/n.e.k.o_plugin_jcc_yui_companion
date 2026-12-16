@@ -139,6 +139,12 @@ EQUIPMENT_GUIDE = (
 )
 
 
+SHOP_READING_GUIDE = (
+    "local_board.shop 是从左到右看清的牌，同名不同格分别计数，漏读的格子不能补猜。"
+    "shop_prices 与这些牌一一对应，空值表示没看清价格。shop_upgrades 只列单独算的升星花费，"
+    "remaining 是购买后余钱，负数表示还差钱。买牌前按 jcc_coach 核对预算。刷新后重新看。"
+)
+
 ITEM_BAR_GUIDE = (
     "item_bar 是左侧栏的候选，可能漏格。只按 facts 或玩家口述确认库存，缺少依据时说没看清，禁止补猜装备或穿戴者。"
     "possible_recipes 是根据候选图标查到的独立备选。用「如果这两件还在，就能合…」，不要把共用散件的方案一起推荐。"

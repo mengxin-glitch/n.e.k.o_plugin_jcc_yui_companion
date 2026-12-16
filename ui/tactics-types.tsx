@@ -58,11 +58,14 @@ export type TacticsState = {
     health?: number
     round?: string
     shop?: string[]
+    shop_prices?: (number | null)[]
     item_bar?: string[]
     equipment?: string[]
   } | null
   possible_recipes?: { item: string; recipe: string[] }[]
   recipes_until_ms?: number
+  shop_until_ms?: number
+  shop_upgrades?: { name: string; form?: string; count: number; stars: number; cost: number; remaining: number; floor: number }[]
   worn_equipment?: { name: string; form?: string; equipment: string[] }[]
   role?: string
   auto_explain?: boolean

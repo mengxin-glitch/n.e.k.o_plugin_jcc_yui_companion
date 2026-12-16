@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from plugin.sdk.plugin import Err, Ok, SdkError
 
+from .board_equipment import SCREEN_INVENTORY_TTL
 from .capture import normalize_executable
 from .equipment import equipment_facts
 from .event_cues import coalesce_event_cues
@@ -33,7 +34,7 @@ from .look_feedback import (
     LookStatus,
 )
 from .match_input import clean_round
-from .match_state import FACT_TTL, MatchContext
+from .match_state import MatchContext
 from .personas import DEFAULT_PERSONA, PERSONAS, Persona
 from .prompts import (
     ITEM_BAR_GUIDE,
@@ -43,6 +44,7 @@ from .prompts import (
     QUIET_REPLY_GUIDE,
     REVIEW_GUIDE,
     ROLE_GUIDE,
+    SHOP_READING_GUIDE,
 )
 from .reactions import MATCH_OUTCOMES, OUTCOMES, REACTION_GUIDE, MatchReaction
 from .role_name import valid_role_name
@@ -176,7 +178,7 @@ class CompanionSession:
 
     def offer_tip(self, decision: Decision, observation: ScreenObservation, now: float, *,
                   pressure: bool = False, current=None) -> dict | None:
-        lifetime = FACT_TTL["shop"] if decision.topic == "upgrade" else SCREEN_OBSERVATION_SECONDS
+        lifetime = SCREEN_INVENTORY_TTL if decision.topic == "upgrade" else SCREEN_OBSERVATION_SECONDS
         expires = observation.observed_at + lifetime
         if expires <= now or self.screen_observation is not observation or self.match_outcome:
             return None
@@ -857,6 +859,10 @@ class CompanionSession:
                         result["chat_names"] = chat_names_for(self.local_board.catalogue.cached_season())
                         if recipes := self.local_board.chat_recipes(now):
                             result["possible_recipes"] = recipes
+                    if not from_panel and reading.get("shop"):
+                        result["answer_guide"] = result.get("answer_guide", "") + SHOP_READING_GUIDE
+                        if options := self.local_board.shop_options(now, match_facts):
+                            result["shop_upgrades"] = options
                 if from_panel:
                     result["voice"] = self.voice.view(result["live"], now)
                     if self.screen_observation:

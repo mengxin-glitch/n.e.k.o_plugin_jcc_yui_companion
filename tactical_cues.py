@@ -32,7 +32,8 @@ def tactical_decision(facts: dict, previous: dict, result: dict, persona: Person
         choice = candidates.get("upgrade") or candidates.get("craft")
         if not choice:
             if rules.get("priority") in ("hold_shop_offer", "bench_upgrade", "recheck_after_upgrade"):
-                choice = Decision("survive", rules["next"], rules.get("reason", ""))
+                topic = "upgrade" if rules["priority"] == "hold_shop_offer" else "survive"
+                choice = Decision(topic, rules["next"], rules.get("reason", ""))
             else:
                 choice = Decision("survive", "血量吃紧，先上最强的牌，把能用的成装给上场弈子。", pace.get("reason", ""))
     else:

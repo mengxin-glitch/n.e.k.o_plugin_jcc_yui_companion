@@ -126,9 +126,9 @@ class MatchContext:
         self._event_basis.clear()
 
     def discard_screen_inventory(self, observed_at: float, snapshot: dict) -> bool:
-        """Never combine loose items from different images of the player's board."""
+        """Retire loose items and offers missing from a newer view of the player's board."""
         removed = False
-        for key in ("items", "components"):
+        for key in ("items", "components", "shop"):
             if key in snapshot:
                 continue
             fact = self._facts.get(key)
@@ -521,7 +521,7 @@ class MatchContext:
             lifetime = FACT_TTL[key]
             if fact.source == "player" and key in ("health", "gold", "level"):
                 lifetime = FACT_TTL["round"]
-            elif fact.source == "screen" and key in ("items", "components"):
+            elif fact.source == "screen" and key in ("items", "components", "shop"):
                 lifetime = SCREEN_INVENTORY_TTL
             if lifetime is None or now - fact.observed_at <= lifetime:
                 facts[key] = fact

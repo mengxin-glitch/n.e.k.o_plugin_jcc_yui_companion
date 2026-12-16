@@ -7,9 +7,9 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
-from .catalogue_entries import champion_name_and_form, normalize
+from .board_shop import read_shop
+from .catalogue_entries import normalize
 from .match_input import clean_round
-from .pool import catalogue_roster
 
 
 @dataclass(frozen=True)
@@ -63,21 +63,6 @@ def _unique(values: set):
     return next(iter(values)) if len(values) == 1 else None
 
 
-def _shop_row(offers: list[tuple[Label, str]], width: int, height: int) -> list[str]:
-    if not offers:
-        return []
-    groups = [[offer for offer in offers if abs(offer[0].y - box.y) < height * 0.035] for box, _ in offers]
-    row = sorted(max(groups, key=len), key=lambda item: item[0].x)
-    cards = []
-    previous = -width
-    for box, name in row:
-        if box.x - previous < width * 0.065:
-            continue
-        cards.append(name)
-        previous = box.x
-    return cards if len(cards) <= 5 else []
-
-
 def is_match_lobby(boxes: list[Label], width: int, height: int) -> bool:
     """The PC room and the match use the same executable and window title."""
     tabs = {
@@ -98,19 +83,17 @@ def _reference_page(boxes: list[Label], height: int) -> bool:
                for box in boxes if box.y < height * 0.25)
 
 
-def parse_board(image, boxes: list[Label], heroes: dict, equipment: dict) -> dict:
+def parse_board(image, boxes: list[Label], heroes: dict, equipment: dict, *, recognize_prices=None) -> dict:
     """Use local coordinates for digits and exact seasonal names. Discard all other text."""
     w, h = image.size
     if is_match_lobby(boxes, w, h):
         return {"lobby": True}
     if _reference_page(boxes, h):
         return {}
-    names = {normalize(name): name for row in catalogue_roster(heroes).values()
-             if (name := champion_name_and_form(row.get("name"))[0])}
     items = {normalize(row["name"]): row["name"] for row in equipment.values()
              if row.get("name") and str(row.get("type")) != "-1"}
     rounds, gold, health = set(), set(), set()
-    shop, visible = [], []
+    visible = []
     for box in boxes:
         x, y, text = box.x / w, box.y / h, box.text
         if 0.18 < x < 0.82 and y < 0.17 and box.score >= 0.92:
@@ -134,16 +117,13 @@ def parse_board(image, boxes: list[Label], heroes: dict, equipment: dict) -> dic
                        for marker in boxes):
                     health.add(int(text))
         key = normalize(text)
-        if y >= 0.79 and 0.075 < x < 0.96 and box.score >= 0.92 and key in names:
-            shop.append((box, names[key]))
         if key in items and box.score >= 0.87 and len(key) >= 2:
             visible.append(items[key])
     result = {key: value for key, values in (("round", rounds), ("gold", gold), ("health", health))
               if (value := _unique(values)) is not None}
     if "round" not in result and "gold" not in result:
         return {}
-    if cards := _shop_row(shop, w, h):
-        result["shop"] = cards
+    result.update(read_shop(image, boxes, heroes, recognize_prices))
     if visible:
         result["equipment"] = list(dict.fromkeys(visible))[:12]
     return result
@@ -192,7 +172,7 @@ class BoardOCR:
             self.prepare()
             output, _ = self.engine(image, use_cls=False)
             boxes = labels(output, *image.size)
-            result = parse_board(image, boxes, heroes, equipment)
+            result = parse_board(image, boxes, heroes, equipment, recognize_prices=getattr(self.engine, "text_rec", None))
             if not icons or result.get("lobby") or _reference_page(boxes, image.height):
                 return result
             if result:

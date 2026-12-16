@@ -10,7 +10,7 @@ from .advisor import MATCH_FACT_TOPICS, advice_facts, required_tables, tables_fo
 from .advisor import advise as run_advisor
 from .advisor import clean_request as clean_advisor_request
 from .augments import existing_skill_crit, resolve_option
-from .catalogue_entries import catalogue_cost, champion_name_and_form, name_key_for
+from .catalogue_entries import name_key_for
 from .equipment import TABLES as EQUIPMENT_TABLES
 from .equipment import analyze as analyze_equipment
 from .equipment import cached_equipment
@@ -20,6 +20,7 @@ from .pool import catalogue_roster, copy_estimate, holdings, reported_pool
 from .pool import report as pool_report
 from .prompts import ADVISOR_GUIDE
 from .season_rules import chat_names_for, spoken_advice
+from .shop import unique_shop_prices
 from .synergies import TABLES as SYNERGY_TABLES
 from .synergies import analyze as analyze_synergies
 from .synergies import member_emblems
@@ -176,11 +177,7 @@ class ReferenceQueries:
         if reference.get("stale"):
             return {}
         name_key = name_key_for(season)
-        matches: dict[str, list[int]] = {}
-        for row in catalogue_roster(data.get("herourl", {})).values():
-            name, _ = champion_name_and_form(row["name"])
-            matches.setdefault(name_key(name), []).append(catalogue_cost(row))
-        return {name: prices[0] for name in names if len(prices := matches.get(name_key(name), [])) == 1}
+        return unique_shop_prices(catalogue_roster(data.get("herourl", {})), names, name_key)
 
     async def augment_reference(self, facts: dict) -> dict:
         options = facts.get("augment_options", [])

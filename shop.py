@@ -3,7 +3,14 @@
 from collections import defaultdict
 
 from .catalogue import clean
-from .catalogue_entries import NameKey, canonical_name, normalize, reported_champion
+from .catalogue_entries import (
+    NameKey,
+    canonical_name,
+    catalogue_cost,
+    champion_name_and_form,
+    normalize,
+    reported_champion,
+)
 from .chase import MIN_REFRESH_BUDGET, minimum_gold_floor, ready_bench_move
 
 SHOP_SIZE = 5
@@ -113,6 +120,25 @@ def price_offers(offers: list[dict], catalogue_prices: dict[str, int], *, name_k
     return priced
 
 
+def unique_shop_prices(roster: dict, names: set[str], name_key: NameKey) -> dict[str, int]:
+    matches = defaultdict(list)
+    for row in roster.values():
+        name, _ = champion_name_and_form(row["name"])
+        matches[name_key(name)].append(catalogue_cost(row))
+    return {name: costs[0] for name in names if len(costs := matches.get(name_key(name), [])) == 1}
+
+
+def shop_floor(facts: dict, pace: dict, offers: list[dict]) -> int:
+    # An already visible upgrade can save the board without risking a single refresh.
+    plan = facts.get("chase", {})
+    if offers and pace["priority"] == "survive" and plan.get("gold_floor", plan.get("match_gold_floor")) is None:
+        return 0
+    return minimum_gold_floor(
+        facts,
+        pressure=pace["priority"] in ("survive", "stabilize", "improve_board", "recheck_after_upgrade"),
+    )
+
+
 def compare_turn(
     facts: dict, synergies: dict, offers: list[dict], fallback: dict, pace: dict, *, name_key: NameKey = canonical_name,
 ) -> dict:
@@ -120,14 +146,7 @@ def compare_turn(
         return fallback
 
     gold = facts.get("gold")
-    floor = minimum_gold_floor(
-        facts,
-        pressure=pace["priority"] in ("survive", "stabilize", "improve_board", "recheck_after_upgrade"),
-    )
-    # An already visible upgrade can save the board without risking a single refresh.
-    plan = facts.get("chase", {})
-    if offers and pace["priority"] == "survive" and plan.get("gold_floor", plan.get("match_gold_floor")) is None:
-        floor = 0
+    floor = shop_floor(facts, pace, offers)
     budget = max(0, (gold or 0) - floor)
     affordable = []
     for offer in offers:

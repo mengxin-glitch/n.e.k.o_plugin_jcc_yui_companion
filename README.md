@@ -2,13 +2,13 @@
 
 这是一个面向 Windows 上的金铲铲之战 PC 版和猫娘计划 N.E.K.O. v0.9.1 的陪伴插件。看棋盘需要在猫娘计划中配置可用的视觉模型。Yui 的回复和语音沿用你在猫娘计划里的角色与语音设置。
 
-**0.10.13 候选版 · 2026-12-16**。在专属面板「资料库」查看本地图鉴和装备图标的准备进度。重启后会先加载已保存的官网资料，再核对赛季。进入「边看边聊」后，「本局」会显示回合、金币、左侧装备栏候选、可合配方和我方上场弈子的出装记录。识别针对接近 16:9 的端游棋盘，优先匹配基础装备和常规成装。相同的散件按格子显示，模糊的格子可能漏读。
+**0.10.14 候选版 · 2026-12-16**。进入「边看边聊」后，在专属面板「本局」核对商店牌名、读到的价格、回合、金币和装备。Yui 会结合本轮已知对子或追牌进度，列出升星还要买几张、共花多少、买完剩多少。买完会低于留钱目标时，面板会提醒你。「资料库」展示本地图鉴和装备图标的准备进度。重启后先加载已保存的官网资料，再核对赛季。
 
 可以问「左边有哪些散件」「这两件能合什么」。确认是自己的棋盘后，Yui 会用同一张图里的散件查当季配方。拖走装备后再问，新画面还在识别时会提示等待。共用散件的配方只能选其中一种。你也可以直接说「我手里只有一把弓和一根大棒」来更正。新版的整局体验和连续语音仍待复测。[本轮验证记录与复测步骤](REVIEW.md#本轮验证记录)
 
 **English.** Yui JCC Companion is a Windows plugin for N.E.K.O. and Golden Spatula PC (金铲铲之战). Use **Chat only** for build, trait and augment questions, or **Watch and chat** to have your companion check the foreground game window. The **Yui Tactics Panel** groups match facts, lineup recommendations, equipment, matchups, videos and the searchable catalogue. Its matchup analysis uses the opponents you report and the same season data used by the chat adviser. Scores are rule-based estimates, not win-rate statistics. Use **Open tactics in browser** from the companion panel to view the same match in a browser. N.E.K.O. processes screenshots with your configured vision model. Third-party cloud providers receive the images when you use their service. Both panels follow the language selected in N.E.K.O.
 
-**0.10.13 candidate.** Open the library to check download progress. Yui saves public game data and small item icon signatures in the plugin's local store. Match records, screenshots and chat stay out of this store. After a restart, fresh entries are ready for local lookups while Yui checks the season. Older entries are labeled as cached. The match panel shows possible recipes for up to six seconds after a confirmed capture of your own board. It also shows recorded loadouts. The item reader works best on near-16:9 PC boards and can miss unclear icons. Ask again after moving an item, or correct the inventory by voice. If a frame is black, Yui retries the same window through Windows Graphics Capture. Windows may briefly display a capture border. A full match and live voice follow-ups still need player testing.
+**0.10.14 candidate.** Check the match panel for shop cards, readable prices and possible upgrades. When Yui can match your holdings, the current shop and your gold, each upgrade shows its total cost and remaining balance. Cards with unclear prices show their names only. Shop scans and recipe suggestions expire six seconds after capture. The library shows download progress. Yui stores public game data and item icon signatures locally. Match records, screenshots and chat stay out of this store. Fresh entries are ready for local lookups after a restart. The item reader works best on near-16:9 PC boards and can miss unclear icons. A full match and live voice follow-ups still need player testing.
 
 In the companion panel, set **Chat mode** to **Auto** to follow the Golden Spatula game process. Switching windows keeps Game chat active. The panel also offers manual Game and Everyday modes, and you can add other games by executable path in plugin settings. Mode changes quietly guide the character's replies. N.E.K.O. manages its own proactive conversations separately.
 
@@ -44,6 +44,7 @@ In the companion panel, set **Chat mode** to **Auto** to follow the Golden Spatu
 
 ## 近期更新
 
+- 0.10.14 商店识别按当季弈子名核对。重复牌按格计数，同一格出现冲突时跳过。对牌名右侧金币图案旁的数字做两次局部识别，两次结果一致且置信度足够才列出买价。换牌后可问「现在这排能升谁，买完还能剩多少」。每条升星机会单独计算。
 - 0.10.13 图鉴刷新由独立定时任务负责。启动时先恢复本地资料，再在线核对版本。缺少的资料表和装备图标会自动重试。「本局」只用同一张己方棋盘里看到的散件列出配方，采集满 6 秒就撤下。弈子出装沿用本轮己方记录。散件移出装备栏后，穿戴者需要通过画面或玩家口述确认。
 - 0.10.12 自动分析会在发送前复查语音状态。接通语音却收不到回执时，面板显示暂停原因。自动观察最多等 3 秒核对同一张图，教练和聊天都只引用最近 6 秒的装备栏候选。启动时校验角色名格式，鼠标保护遇到连续异常会在清理后等待 30 秒重试。
 - 0.10.11 同一张己方棋盘上的散件可以查询当季配方。拖走装备或收到新画面后，先前截图里的空闲装备会失效，玩家口述的更正单独保留。
@@ -193,7 +194,7 @@ In the companion panel, set **Chat mode** to **Auto** to follow the Golden Spatu
 
 刚说错回合时，可以说「刚才报错了，现在是 4-2」，Yui 会用订正后的回合继续，并保留更早的复盘。棋盘窗口临时消失时，面板会等待它回来。检测到新的棋盘进程，或者刚看到的回合比记录更早时，Yui 会暂停看图和局内建议，请你确认「继续本局」或「新一局」。下一局也可以直接说「我开新一局了」。
 
-「我的扎克差一张两星，商店有一张，卖 4 金。现在 32 金，帮我看看该买还是搜。」YUI 会先判断直接拿下升星牌能不能守住预算，再考虑免费上替补、搜牌和升人口。已知场上和备战席有两张同名一星时，可以据此核对升星机会。确认过的买价够凑齐且在预算内时优先采用，涉及估价时会提示核对实际买价。要看升人口能多开哪档羁绊，可以报完整上场名单、备战席和升级还差多少金币。买牌或刷新后告诉她一声，商店信息也会在换回合或约 20 秒后过期。截图和你刚报的血量或金币有出入时，只有结论受影响才会问你确认。
+「我的扎克差一张两星，商店有一张，卖 4 金。现在 32 金，帮我看看该买还是搜。」YUI 会先判断直接拿下升星牌能不能守住预算，再考虑免费上替补、搜牌和升人口。已知场上和备战席有两张同名一星时，可以据此核对升星机会。确认过的买价够凑齐且在预算内时优先采用，涉及估价时会提示核对实际买价。要看升人口能多开哪档羁绊，可以报完整上场名单、备战席和升级还差多少金币。识图商店记录最多保留 6 秒，口述商店记录最多保留 20 秒。买牌、刷新或换回合后重新核对。截图和你刚报的血量或金币有出入时，只有结论受影响才会问你确认。
 
 遇到同名的多形态弈子时，可以直接报场上、备战席和商店的形态。例如「两张一星阿卡丽(K/DA)，商店又来了这形态，卖 5 金」。Yui 会据此核对升星机会和实际买价。
 

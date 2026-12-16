@@ -45,10 +45,12 @@ function context(id, locale, messages) {
     catalogue: { season: "Test", version: "19.19.2", checked_at: "2026-12-16", stale: false, issues: [],
       local: { saved: 8, total: 8, failed: false } },
     item_icons: { ready: 47, total: 49, failed: false },
-    local_board: { status: "read", age: 4, gold: 54, round: "3-2", health: 67,
+    local_board: { status: "read", age: 4, gold: 54, round: "3-2", health: 67, shop_prices: [4, null, 3, 1, 2],
       shop: ["金克丝", "扎克", "金克丝", "莉莉娅", "布隆"], item_bar: ["反曲之弓", "反曲之弓", "无用大棒"], equipment: ["鬼索的狂暴之刃"] },
     possible_recipes: [{ item: "鬼索的狂暴之刃", recipe: ["反曲之弓", "无用大棒"] }],
     recipes_until_ms: Date.now() + 2400,
+    shop_until_ms: Date.now() + 2300,
+    shop_upgrades: [{ name: "金克丝", count: 2, stars: 3, cost: 7, remaining: 47, floor: 50 }],
     worn_equipment: [{ name: "金克丝", equipment: ["朔极之矛"] }],
     lineups: { mode: "browse", status: "ok", entries: [{ lineup_id: "123", name: "射手阵容", units: ["甲"], carries: [] }] },
     explain_tokens: { "lineup.123": "a".repeat(24), craft: "b".repeat(24), scout: "c".repeat(24),
@@ -138,13 +140,20 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
       await page.goto(`${pageUrl}?locale=${locale}`);
       await page.locator(".jcc-local-reading").getByText(messages["tactics.localReading"].replace("{age}", "4")).waitFor();
       assert.equal(await page.title(), `${messages["desktop.windowTitle"]} [${port}]`);
-      assert.match(await page.locator(".jcc-local-reading").innerText(), /金克丝 · 扎克 · 金克丝/);
+      const shop = page.locator(".jcc-shop-reading");
+      const cards = await shop.locator("span").allTextContents();
+      assert.equal(cards[0], "金克丝" + messages["tactics.shopPrice"].replace("{price}", "4"));
+      assert.equal(cards[1], "扎克");
+      assert.equal(cards[2], "金克丝" + messages["tactics.shopPrice"].replace("{price}", "3"));
+      const upgrade = await shop.locator(".jcc-shop-upgrade").innerText();
+      assert.match(upgrade, /金克丝.*2.*3.*7.*47.*50/);
       await page.locator(".jcc-local-reading").getByText(messages["tactics.itemBar"].replace("{names}", "反曲之弓 · 反曲之弓 · 无用大棒")).waitFor();
       const recipes = page.locator(".jcc-recipe-options");
       assert.match(await recipes.innerText(), /反曲之弓 \+ 无用大棒 → 鬼索的狂暴之刃/);
       assert.match(await page.locator(".jcc-worn-items").innerText(), /金克丝\s+朔极之矛/);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
       await recipes.waitFor({ state: "hidden" });
+      await shop.waitFor({ state: "hidden" });
       assert.equal(await page.locator(".jcc-worn-items").count(), 1);
       states.tactics.state.local_board = { status: "lobby" };
       states.tactics.state.worn_equipment = [];

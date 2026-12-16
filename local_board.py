@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from .board_equipment import SCREEN_INVENTORY_TTL, possible_recipes, verified_inventory
 from .board_icons import ICON_KEY, icon_set_id, icon_sources, load_icons, read_signatures, signature_record
 from .board_ocr import BoardOCR
+from .board_shop import checked_offers, shop_upgrades
 from .capture import CaptureUnavailable, Frame, capture_game
 from .catalogue_entries import NameKey
 from .live_dialogue import cancel_background_tasks
@@ -43,8 +44,8 @@ def supplement(snapshot: dict, values: dict, view: str) -> dict:
     for key in ("round", "gold", "health"):
         if key in values:
             merged.setdefault(key, values[key])
-    if view == "own_board" and "shop" not in merged and len(values.get("shop", [])) >= 2:
-        merged["shop"] = tuple({"name": name} for name in values["shop"])
+    if view == "own_board" and len(values.get("shop", [])) >= 2:
+        merged["shop"] = checked_offers(values, merged.get("shop"))
     return merged
 
 
@@ -132,11 +133,12 @@ class LocalBoardReader:
             if self.status == "reading" and self.task and not self.task.done():
                 return {"status": "reading"}
             return {"status": "unavailable" if self.status == "unavailable" else "waiting"}
-        if for_chat and (
+        stale_inventory = (
             now - reading.observed_at > SCREEN_INVENTORY_TTL
             or (self.session.pending_look and now < self.session.pending_look.expires_at)
             or (observation and observation.observed_at > reading.observed_at)
-        ):
+        )
+        if for_chat and stale_inventory:
             return {"status": "waiting"}
         if reading.values.get("lobby"):
             return {"status": "lobby"}
@@ -145,7 +147,13 @@ class LocalBoardReader:
             return {"status": "waiting"}
         if self.session.match.is_earlier_round(reading.values.get("round")):
             return {"status": "waiting"}
-        return {"status": "read", "age": max(0, int(now - reading.observed_at)), **reading.values}
+        result = {"status": "read", "age": max(0, int(now - reading.observed_at)), **reading.values}
+        if "shop" in result and (stale_inventory or (
+            observation and observation.screen and observation.screen["view"] != "own_board"
+        )):
+            result.pop("shop")
+            result.pop("shop_prices", None)
+        return result
 
     def lobby_frame(self, observed_at: float) -> bool:
         reading = self.reading
@@ -163,17 +171,37 @@ class LocalBoardReader:
         values = {key: state[key] for key in ("round", "gold", "item_bar") if key in state}
         return {"age": state["age"], **values} if values else {}
 
-    def chat_recipes(self, now: float) -> list[dict]:
-        """Only join a fresh item bar to a perspective confirmed on that capture."""
+    def _own_values(self, now: float) -> dict:
+        """Only combine same-round readings with a perspective confirmed on this capture."""
         observation = self.session.screen_observation
         current_round = self.session.match.current_round
         if (not observation or not observation.screen or observation.screen["view"] != "own_board"
                 or observation.match_round != current_round):
-            return []
+            return {}
         values = self.matching(observation.fingerprint, now)
-        if not values.get("item_bar") or (current_round and self.reading.values.get("round") not in (None, current_round)):
+        if not values or (current_round and self.reading.values.get("round") not in (None, current_round)):
+            return {}
+        return values
+
+    def chat_recipes(self, now: float) -> list[dict]:
+        slots = self._own_values(now).get("item_bar")
+        return possible_recipes(slots, self.catalogue.cached_rows("equipurl")) if slots else []
+
+    def shop_options(self, now: float, facts: dict) -> list[dict]:
+        if not facts.get("shop") or self.session.match.number_conflicts():
             return []
-        return possible_recipes(values["item_bar"], self.catalogue.cached_rows("equipurl"))
+        observation = self.session.screen_observation
+        reading = self.reading
+        if (not reading or not observation or not observation.screen or observation.screen["view"] != "own_board"
+                or observation.match_round != self.session.match.current_round
+                or reading.observed_at != observation.observed_at or len(reading.fingerprint) != 336
+                or reading.fingerprint != observation.fingerprint):
+            return []
+        values = self.view(now, for_chat=True)
+        if (not values or not values.get("shop_prices")
+                or values.get("round") not in (None, self.session.match.current_round)):
+            return []
+        return shop_upgrades(facts, values, self.catalogue.cached_rows("herourl"), self.session.match.name_key)
 
     def pending_item_bar(self, observation, now: float) -> list[str]:
         """An in-flight read can answer the same question, never establish inventory."""
