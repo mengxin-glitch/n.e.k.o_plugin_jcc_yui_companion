@@ -49,8 +49,23 @@ type LineupResult = {
   season?: string
   version?: string
   stale: boolean
+  bundled?: boolean
+}
+export type RosterGroup = {
+  complete: boolean
+  age_seconds: number
+  until_ms: number
+  members: {
+    name: string
+    form?: string
+    stars?: number
+    portrait_url?: string
+    equipment_complete?: boolean
+    items: { name: string; url?: string | null }[]
+  }[]
 }
 export type TacticsState = {
+  roster?: { board?: RosterGroup; bench?: RosterGroup }
   local_board?: {
     status: "waiting" | "reading" | "unavailable" | "read" | "lobby"
     age?: number
@@ -268,6 +283,7 @@ export type SearchResult = {
   version?: string
   version_checked_at?: string
   stale?: boolean
+  bundled?: boolean
   entries: SearchEntry[]
   unavailable_categories?: string[]
 }
@@ -276,6 +292,10 @@ export type CatalogueStatus = {
   version: string
   checked_at: string
   stale: boolean
+  bundled?: boolean
+  tables?: number
+  images?: number
+  pack?: { tables: number; images: number }
   local?: { saved: number; total: number; failed: boolean }
   issues: { resource: string; status: string }[]
 } | null

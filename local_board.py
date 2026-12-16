@@ -349,6 +349,11 @@ class LocalBoardReader:
                 restored = read_signatures(self._saved_icons, season, sources)
                 self.icons = {**restored, **self.icons}
                 self._saved_icons = None
+            pack = self.catalogue.pack
+            if pack and pack.matches(season):
+                for name, (url, data) in pack.icons.items():
+                    if sources.get(name) == url:
+                        self.icons.setdefault(name, data)
             self.next_icon_retry = now + 60
             missing = {k: row for k, row in equipment.items()
                        if isinstance(row.get("name"), str) and row["name"] in sources and row["name"] not in self.icons}

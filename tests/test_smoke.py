@@ -190,6 +190,7 @@ def test_all_surface_translation_keys_and_dynamic_key_families_exist():
         "tactics.equipmentAvailability.{}": ("ready", "craft", "reference"),
         "tactics.lineupStatus.{}": ("not_found", "needs_board", "unavailable", "updated"),
         "tactics.location.{}": ("board", "bench"),
+        "tactics.roster.{}": ("board", "bench"),
         "tactics.metricLabel.{}": metrics,
         "tactics.outcome.{}": OUTCOMES,
         "tactics.searchCategoryOption.{}": SEARCH_CATEGORIES,
@@ -260,7 +261,7 @@ def test_plugin_startup_registers_the_dedicated_static_panel(monkeypatch) -> Non
     class FakePlugin:
         logger = None
         session = SimpleNamespace(load_settings=AsyncMock(), role="Yui", game_chat=SimpleNamespace(refresh=AsyncMock(return_value=None)))
-        references = SimpleNamespace(warm=AsyncMock(), catalogue=SimpleNamespace(missing_tables_due=lambda: False))
+        references = SimpleNamespace(warm=AsyncMock(), catalogue=SimpleNamespace(open_pack=AsyncMock(), missing_tables_due=lambda: False))
         tactics = SimpleNamespace(refresh_equipment=AsyncMock())
         match_coach = object()
         game_input = SimpleNamespace(start=Mock())

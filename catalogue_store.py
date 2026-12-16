@@ -37,7 +37,7 @@ def _entry(payload, checked: str, now: float, clock: float) -> CacheEntry:
     return CacheEntry(payload, clock + REFRESH_SECONDS - age, checked, 0)
 
 
-def _read_index(raw: dict) -> Season:
+def read_index(raw: dict) -> Season:
     season = Season(**raw)
     if (not isinstance(season.name, str) or not season.name or not isinstance(season.begins, str)
             or not re.fullmatch(r"\d+", season.mode) or not re.fullmatch(r"S\d+", season.season_id)
@@ -58,7 +58,7 @@ def _decode(record: dict) -> dict[str, CacheEntry]:
     if len(encoded) > MAX_BYTES or hashlib.sha256(encoded).hexdigest() != record["sha256"]:
         raise ValueError("Incomplete snapshot")
     document = json.loads(data)
-    season = _read_index(document["season"])
+    season = read_index(document["season"])
     now, clock = time.time(), time.monotonic()
     cache = {"season": _entry(season, document["checked"], now, clock)}
     for resource in season.urls:

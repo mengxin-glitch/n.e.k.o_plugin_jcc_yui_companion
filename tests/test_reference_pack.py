@@ -1,0 +1,192 @@
+"""Exercise the read-only pack through chat, tactical views and the warm-up timer."""
+
+import asyncio
+import hashlib
+import json
+import time
+from dataclasses import asdict, replace
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+from plugin.plugins.jcc_yui_companion import catalogue, local_board, reference_pack
+from plugin.plugins.jcc_yui_companion.board_icons import icon_set_id, signature_record
+from plugin.plugins.jcc_yui_companion.catalogue import CacheEntry, Season
+from plugin.plugins.jcc_yui_companion.coach import MatchCoach
+from plugin.plugins.jcc_yui_companion.companion import CompanionSession, ScreenObservation
+from plugin.plugins.jcc_yui_companion.local_board import LocalBoardReader
+from plugin.plugins.jcc_yui_companion.match_roster import local_lineups
+from plugin.plugins.jcc_yui_companion.reference_queries import ReferenceQueries
+from plugin.plugins.jcc_yui_companion.tactics import TacticsPanel
+from plugin.plugins.jcc_yui_companion.tool_registration import register_tools
+
+BASE = "https://game.gtimg.cn/images/lol/act/jkzlk/"
+STAMP = "2026-12-16T12:49+08:00"
+
+
+def write_pack(root, document):
+    resources = root / "resources"
+    resources.mkdir(exist_ok=True)
+    blob = json.dumps(document, ensure_ascii=False).encode("utf8")
+    (resources / "season.json").write_bytes(blob)
+    (resources / "season.sha256").write_text(hashlib.sha256(blob).hexdigest(), encoding="ascii")
+
+
+@pytest.fixture
+def document(tmp_path):
+    urls = {key: f"{catalogue.DATA_ROOT}/19/19.19.2-S20/{key}.js" for key in catalogue.DATA_TABLES}
+    urls["lineup"] = catalogue.LINEUP_ROOT + "m19/1/2/lineup_detail_total.json"
+    season = Season("测试", "19", "S20", "19.19.2", "", urls)
+    tables = {key: {"1": {"name": "测试"}} for key in urls}
+    tables["lineup"] = {}
+    tables["herourl"] = {
+        str(i): {"name": name, "price": 4, "heroType": 0, "showHeroTag": 1, "picture": BASE + f"{i}.png"}
+        for i, name in enumerate(("金克丝", "阿卡丽(K/DA)", "阿卡丽(真实伤害)"), 101)
+    }
+    tables["equipurl"] = {
+        "1": {"name": "反曲之弓", "type": "基础装备", "picture": BASE + "bow.png"},
+        "2": {"name": "无用大棒", "type": "基础装备"},
+        "3": {"name": "鬼索的狂暴之刃", "type": "成型装备", "synthesis1": 1, "synthesis2": 2,
+              "picture": BASE + "blade.png"},
+    }
+    files = {}
+    atlas = tmp_path / "static/atlas"
+    atlas.mkdir(parents=True)
+    for image in ("101.png", "102.png", "103.png", "bow.png", "blade.png"):
+        data = image.encode()
+        digest = hashlib.sha256(data).hexdigest()
+        filename = digest[:20] + ".png"
+        (atlas / filename).write_bytes(data)
+        files[BASE + image] = {"file": filename, "sha256": digest}
+    doc = {
+        "format": 1, "season": asdict(season), "checked": STAMP, "tables": tables, "files": files,
+        "icons": {"season": icon_set_id(season), "items": {"反曲之弓": signature_record(BASE + "bow.png", b"a" * 108)}},
+    }
+    write_pack(tmp_path, doc)
+    return doc
+
+
+@pytest.fixture
+def setup(document, tmp_path, monkeypatch):
+    session = CompanionSession(Mock())
+    refs = ReferenceQueries(session)
+    client = refs.catalogue
+    load = reference_pack.load_pack
+    monkeypatch.setattr(reference_pack, "load_pack", lambda: load(tmp_path))
+    asyncio.run(client.open_pack(session.host.logger))
+    assert client.pack
+    session.local_board = LocalBoardReader(session, client)
+    coach = MatchCoach(session, refs, session.host.logger)
+    register_tools(session.host, session, refs, coach)
+    tools = {call.kwargs["name"]: call.kwargs["handler"] for call in session.host.register_llm_tool.call_args_list}
+    monkeypatch.setattr(catalogue, "download", Mock(side_effect=OSError("offline")))
+    return session, client, TacticsPanel(session, refs), tools
+
+
+def test_cold_offline_lookup_is_immediate_and_cannot_pass_as_live_data(setup):
+    _, client, panel, tools = setup
+    result = asyncio.run(tools["jcc_knowledge"](category="equipment", names=["羊刀"]))
+    assert result["bundled"] and result["stale"] and "19.19.2" in result["answer_guide"]
+    assert result["matches"][0]["entries"][0]["recipe"] == ["反曲之弓", "无用大棒"]
+    assert asyncio.run(panel.search_catalogue("羊刀", "equipment"))["status"] == "ok"
+    assert panel.state()["search"]["bundled"] and panel.state()["catalogue"]["images"] == 5
+    catalogue.download.assert_not_called()
+    assert not client.cached_rows("equipurl") and not client.cached_season()
+    assert asyncio.run(client.tables(("equipurl",)))[0] is None
+    assert client.resource_status("equipurl")["status"] == "unavailable"
+
+
+def test_pack_never_overwrites_the_same_patch_or_crosses_seasons(setup):
+    _, client, _, _ = setup
+    pack = client.pack
+    now = time.monotonic()
+    client._cache["season"] = CacheEntry(pack.season, now + 60, STAMP, 1)
+    assert client.lookup_pack(("equipurl",))
+    key = client._table_key(pack.season, "equipurl")
+    client._cache[key] = CacheEntry({"9": {"name": "新版装备"}}, now + 60, STAMP, 2)
+    assert not client.lookup_pack(("equipurl",))
+    assert asyncio.run(client.lookup("equipment", ["新版装备"]))["matches"][0]["entries"][0]["name"] == "新版装备"
+    client._cache["season"] = CacheEntry(replace(pack.season, season_id="S21"), now + 60, STAMP, 3)
+    assert not client.lookup_pack(("herourl",)) and not client.pack_compatible()
+    assert not client.cached_rows("equipurl")
+
+
+def test_only_verified_slots_reuse_pack_signatures(setup, monkeypatch):
+    session, client, _, _ = setup
+    pack = client.pack
+    now = time.monotonic()
+    client._cache["season"] = CacheEntry(pack.season, now + 60, STAMP, 1)
+    key = client._table_key(pack.season, "equipurl")
+    rows = pack.tables["equipurl"]
+    client._cache[key] = CacheEntry(rows, now + 60, STAMP, 2)
+    load = AsyncMock(return_value={})
+    monkeypatch.setattr(local_board, "load_icons", load)
+    reader = session.local_board
+    asyncio.run(reader.refresh_icons(preload=True))
+    assert reader.icons == {"反曲之弓": b"a" * 108}
+    assert set(load.await_args.args[0]) == {"3"}
+    changed = {**rows, "1": {**rows["1"], "picture": BASE + "replacement.png"}}
+    client._cache[key] = CacheEntry(changed, now + 60, STAMP, 3)
+    asyncio.run(reader.refresh_icons(preload=True))
+    assert not reader.icons and set(load.await_args.args[0]) == {"1", "3"}
+
+
+@pytest.mark.parametrize("problem", ["checksum", "foreign_origin", "missing_index", "malformed"])
+def test_damaged_pack_falls_back_to_online_mode(tmp_path, document, monkeypatch, problem):
+    if problem == "checksum":
+        (tmp_path / "resources/season.json").write_bytes(b"{}")
+    elif problem == "missing_index":
+        (tmp_path / "resources/season.sha256").unlink()
+    else:
+        if problem == "foreign_origin":
+            document["season"]["urls"]["herourl"] = "https://example.invalid/hero.js"
+        else:
+            document["tables"]["herourl"] = []
+        write_pack(tmp_path, document)
+    load = reference_pack.load_pack
+    monkeypatch.setattr(reference_pack, "load_pack", lambda: load(tmp_path))
+    client = catalogue.OfficialCatalogue()
+    asyncio.run(client.open_pack(Mock()))
+    assert client.pack is None and not client.season_status()
+
+
+def test_one_bad_image_cannot_replace_other_portraits_or_change_the_source_guide(tmp_path, document, setup):
+    _, client, _, _ = setup
+    art = document["files"][BASE + "101.png"]
+    (tmp_path / "static/atlas" / art["file"]).write_bytes(b"bad")
+    client.pack = reference_pack.load_pack()
+    assert len(client.pack.images) == 4 and BASE + "101.png" not in client.pack.images
+    source = [{"board": [{"portrait_url": BASE + "102.png", "item_icons": [{"name": "弓", "url": BASE + "bow.png"}]}]}]
+    view = local_lineups(source, client)[0]["board"][0]
+    assert view["portrait_url"].startswith("/plugin/") and view["item_icons"][0]["url"].startswith("/plugin/")
+    assert source[0]["board"][0]["portrait_url"] == BASE + "102.png"
+
+
+def test_roster_retains_duplicates_forms_and_known_empty_slots_without_inventing_members(setup):
+    session, client, panel, tools = setup
+    snapshot = {
+        "round": "3-2", "board": [
+            {"name": "金克丝", "stars": 2, "equipment": ["羊刀", "羊刀"]},
+            {"name": "阿卡丽"}, {"name": "阿卡丽", "form": "K/DA", "stars": 1},
+        ], "bench": [{"name": "金克丝", "stars": 1, "equipment": [], "equipment_complete": True}],
+    }
+    asyncio.run(tools["jcc_coach"](source="player", focus="position", snapshot=snapshot))
+    state = panel.state()["roster"]
+    assert not state["board"]["complete"]
+    carry, ambiguous, explicit = state["board"]["members"]
+    assert carry["stars"] == 2 and carry["portrait_url"] == client.pack.images[BASE + "101.png"]
+    assert [item["url"] for item in carry["items"]] == [client.pack.images[BASE + "blade.png"]] * 2
+    assert "portrait_url" not in ambiguous and "stars" not in ambiguous
+    assert explicit["portrait_url"] == client.pack.images[BASE + "102.png"]
+    assert state["bench"]["members"][0]["equipment_complete"]
+    session.screen_observation = ScreenObservation("scout", time.monotonic(), screen={
+        "view": "opponent_board", "opponent_units": [{"name": "敌方棋子"}],
+    })
+    chat = asyncio.run(tools["jcc_companion"](action="status"))
+    assert "敌方棋子" not in str(chat["roster"]) and "portrait_url" not in str(chat["roster"])
+    assert chat["roster"]["bench"]["members"][0]["stars"] == 1
+    session.match_needs_confirmation = True
+    assert not panel.state()["roster"]
+    assert "roster" not in asyncio.run(tools["jcc_companion"](action="status"))
+    session.match_needs_confirmation = False
+    asyncio.run(tools["jcc_coach"](source="player", focus="position", snapshot={"round": "3-3"}))
+    assert not panel.state()["roster"]

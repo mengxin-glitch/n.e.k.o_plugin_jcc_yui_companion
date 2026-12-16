@@ -6,6 +6,7 @@ import { needIcons, Pane, Tile, Chip, ScoreBar, TabBar } from "./tactics-kit"
 import { EquipmentCard, SearchCard, CatalogueCard, VideoSection } from "./tactics-library"
 import { SeasonPicks, TargetLineupCard, LineupSection } from "./tactics-lineups"
 import { MatchupSection, AdvisorSection } from "./tactics-advisor"
+import { MatchRoster } from "./tactics-roster"
 
 function useReadingVisible(deadline: number) {
   const [expired, setExpired] = useState(0)
@@ -91,7 +92,9 @@ function LocalReading({ reading, state, t }: { reading: NonNullable<TacticsState
   )
 }
 
-function HeroHeader({ state, role, t, extra }: { state?: TacticsState | null; role: string; t: Translate; extra?: any }) {
+function HeroHeader({ state, role, t, extra, origin }: {
+  state?: TacticsState | null; role: string; t: Translate; extra?: any; origin?: string
+}) {
   const facts = state?.facts ?? {}
   const winStreak = Number(facts.win_streak ?? 0)
   const lossStreak = Number(facts.loss_streak ?? 0)
@@ -102,17 +105,18 @@ function HeroHeader({ state, role, t, extra }: { state?: TacticsState | null; ro
   const checking = state?.match_needs_confirmation === true
   const ended = !checking && state?.match_outcome
   const showMetrics = !checking && metrics.some(key => facts[key] != null)
+  const hasRoster = !!(state?.roster?.board || state?.roster?.bench)
   let heading = target ? t("tactics.heroTarget", { name: target.lineup.name }) : t("tactics.heroNoTarget")
   if (ended) heading = t(ended === "match_win" ? "tactics.outcome.match_win" : "tactics.matchEnded")
   else if (checking) heading = t("tactics.confirmMatch")
-  else if (!showMetrics && !target && !state?.local_board) heading = t("tactics.preMatch")
+  else if (!showMetrics && !target && !state?.local_board && !hasRoster) heading = t("tactics.preMatch")
   return (
     <div className="jcc-match-hero" data-stage={ended ? "ended" : showMetrics ? "live" : "ready"} style={{ borderRadius: "8px", padding: "16px", background: "#253039", color: "#fff" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
         <div>
           <div style={{ fontSize: "12px", opacity: 0.85 }}>{t("tactics.heroCompanion", { role })}</div>
           <div className="jcc-match-title" style={{ fontSize: "18px", fontWeight: 700 }}>{heading}</div>
-          {!checking && !ended && !showMetrics && !target && !state?.local_board && <p className="jcc-opening-line">{t("tactics.noFacts")}</p>}
+          {!checking && !ended && !showMetrics && !target && !state?.local_board && !hasRoster && <p className="jcc-opening-line">{t("tactics.noFacts")}</p>}
         </div>
         <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", alignItems: "center" }}>
           {streak && !checking && !ended && (
@@ -124,7 +128,8 @@ function HeroHeader({ state, role, t, extra }: { state?: TacticsState | null; ro
         </div>
       </div>
       {!checking && !ended && state?.local_board && <LocalReading reading={state.local_board} state={state} t={t} />}
-      {!checking && !ended && !!state?.worn_equipment?.length && (
+      {!checking && !ended && state?.roster && hasRoster && <MatchRoster roster={state.roster} t={t} origin={origin} />}
+      {!checking && !ended && !state?.roster && !!state?.worn_equipment?.length && (
         <div className="jcc-worn-items" style={{ marginTop: "10px", fontSize: "13px", lineHeight: 1.65, overflowWrap: "anywhere" }}>
           <strong style={{ color: "#88dfcd" }}>{t("tactics.wornItems")}</strong>
           {state.worn_equipment.map((unit, index) => (
@@ -392,6 +397,7 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState> & {
         {!enabled && <Alert tone="warning" message={t("panel.startPlugin")} />}
         {enabled && (!props.workspace || (current === "match" && !checkingMatch)) && (
           <HeroHeader
+            origin={props.host?.origin}
             state={state}
             role={role}
             t={t}

@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import time
 from dataclasses import dataclass
+from time import time as wall_time
 from typing import TYPE_CHECKING
 
 from .advisor import advice_facts, topic_facts
@@ -14,6 +15,7 @@ from .bilibili import BilibiliSearch
 from .board_equipment import SCREEN_INVENTORY_TTL
 from .catalogue_entries import NameKey, canonical_name, name_key_for, normalize
 from .equipment import cached_equipment, clean_request, equipment_facts
+from .match_roster import local_lineups, recorded_roster, roster_cards
 from .personas import PERSONAS
 from .prompts import EXPLANATION_GUIDE
 from .reactions import OUTCOME_LABELS, REACTION_GUIDE
@@ -31,7 +33,7 @@ QUESTION_LIMIT = 80
 LINEUP_FACTS = ("board", "bench", "units", "pairs", "items", "components", "targets", "carry_items")
 EQUIPMENT_RESULT_FIELDS = ("status", "version", "stale", "actions", "comparisons", "builds", "unmatched_items")
 SEARCH_CATEGORIES = ("auto", "hero", "trait", "equipment", "augment")
-SEARCH_RESULT_FIELDS = ("status", "message", "season", "version", "version_checked_at", "source_url", "stale")
+SEARCH_RESULT_FIELDS = ("status", "message", "season", "version", "version_checked_at", "source_url", "stale", "bundled")
 SEARCH_ENTRY_LIMIT = 6
 # Results of these topics depend on the current match; library entries do not.
 MATCH_TOPICS = ("craft", "loadout", "strength", "augments", "matchup", "emblems", "needs", "carousel")
@@ -210,7 +212,7 @@ class TacticsPanel:
                 return
             with self.session.lock:
                 if not self._version_changed(season.version):
-                    self._previews = entries[:3]
+                    self._previews = local_lineups(entries[:3], catalogue)
                     self._preview_version = season.version
                     self._preview_revisions = revisions
         except (TimeoutError, OSError, ValueError):
@@ -388,7 +390,7 @@ class TacticsPanel:
         session = self.session
         with session.lock:
             now = time.monotonic()
-            facts, _ = session.match.view(now)
+            facts, provenance = session.match.view(now)
             checking_match = session.match_needs_confirmation
             board = lineup_facts(facts)
             generation = session.match_generation
@@ -403,16 +405,18 @@ class TacticsPanel:
             ended = bool(session.match_outcome) and not checking_match
             reader = session.local_board
             reading = reader.view(now) if reader else None
+            show_roster = not (checking_match or ended or reading and reading.get("status") == "lobby")
+            roster = recorded_roster(facts, provenance) if show_roster else {}
             recipes = reader.chat_recipes(now) if reader and not checking_match and not ended else []
             upgrades = reader.shop_options(now, facts) if reader and not checking_match and not ended else []
             deadline = 0
             if recipes or (reading and reading.get("shop")):
                 remaining = reader.reading.observed_at + SCREEN_INVENTORY_TTL - time.monotonic()
-                deadline = int((time.time() + remaining) * 1000)
+                deadline = int((wall_time() + remaining) * 1000)
             worn = [
                 {key: member[key] for key in ("name", "form", "equipment") if key in member}
                 for member in facts.get("board", ()) if member.get("equipment")
-            ] if not checking_match and not ended else []
+            ] if show_roster else []
             return {
                 "role": session.role,
                 "local_board": reading,
@@ -421,6 +425,7 @@ class TacticsPanel:
                 "shop_upgrades": upgrades,
                 "shop_until_ms": deadline if reading and reading.get("shop") else 0,
                 "worn_equipment": worn,
+                "roster": roster_cards(roster, self.references.catalogue, wall_time()),
                 "item_icons": reader.icon_status() if reader else None,
                 "auto_explain": session.auto_explain,
                 "explain_tokens": tokens,
@@ -496,7 +501,8 @@ class TacticsPanel:
             "mode": mode,
             "query": query,
             "status": status,
-            "entries": entries,
+            "entries": local_lineups(entries, self.references.catalogue),
+            "bundled": result.get("bundled", False),
             "season": result.get("season"),
             "version": result.get("version"),
             "stale": result.get("stale", False),

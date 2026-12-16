@@ -176,7 +176,7 @@ export function SearchCard({ action, result, role, t, onResult, onError }: {
                 season: result.season, version: result.version ?? "", checked: result.version_checked_at ?? "",
               })}</Text>
             )}
-            {result.stale && <Alert tone="warning" message={t("tactics.searchCache")} />}
+            {result.stale && <Alert tone="warning" message={t(result.bundled ? "tactics.bundledLookup" : "tactics.searchCache")} />}
             {!!result.unavailable_categories?.length && (
               <Text>{t("tactics.searchMissing", { categories: result.unavailable_categories.join(" · ") })}</Text>
             )}
@@ -215,8 +215,10 @@ export function CatalogueCard({ action, status, icons, refresh, t, onResult, onE
         {status
           ? <Text>{t("tactics.catalogueStatus", { season: status.season, version: status.version, checked: status.checked_at })}</Text>
           : <Text>{t("tactics.catalogueChecking")}</Text>}
-        {status?.stale && <Alert tone="warning" message={t("tactics.catalogueStale")} />}
-        {status && (
+        {status?.bundled && <Alert tone="info" message={t("tactics.bundledStatus", { tables: status.tables, images: status.images })} />}
+        {status?.pack && <Text>{t("tactics.offlineReady", { tables: status.pack.tables, images: status.pack.images })}</Text>}
+        {status?.stale && !status.bundled && <Alert tone="warning" message={t("tactics.catalogueStale")} />}
+        {status && !status.bundled && (
           <Inline gap={10} wrap align="center">
             <StatusBadge tone={status.local && status.local.saved === status.local.total ? "success" : "default"}>
               {status.local

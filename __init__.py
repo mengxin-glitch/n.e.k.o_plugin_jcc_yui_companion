@@ -62,6 +62,7 @@ class YuiJccCompanion(NekoPluginBase):
     async def startup(self, **_):
         if not await self.session.load_settings():
             return Err(SdkError("角色名称无效。请在金铲铲插件设置中填写猫娘计划里已有的角色名，再重启插件。"))
+        await self.references.catalogue.open_pack(self.logger)
         store = getattr(self, "store", None)
         if getattr(store, "enabled", False) is True:
             await self.references.catalogue.open_library(store, self.logger)

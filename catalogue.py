@@ -178,7 +178,36 @@ class OfficialCatalogue:
         self._retry_after: dict[str, float] = {}
         self._revisions = count(1)
         self.library = None
+        self.pack = None
         self._check_restored_index = False
+
+    async def open_pack(self, logger):
+        from .reference_pack import load_pack
+
+        try:
+            self.pack = await asyncio.to_thread(load_pack)
+        except Exception as error:
+            logger.info(f"安装包图鉴读取失败，继续使用本地和官网资料（{type(error).__name__}）")
+
+    def pack_compatible(self) -> bool:
+        index = self._cache.get("season")
+        return bool(self.pack and not self._closed and (not index or self.pack.matches(index.payload)))
+
+    def lookup_pack(self, resources):
+        """Keep a pinned edition available for browsing, never for live match decisions."""
+        pack = self.pack
+        index = self._cache.get("season")
+        if not self.pack_compatible():
+            return None
+        if not index:
+            return pack.reference(resources)
+        season = index.payload
+        for key in resources:
+            if season.urls.get(key) != pack.season.urls.get(key):
+                return None
+        if any(self._table_key(season, key) not in self._cache for key in resources):
+            return pack.reference(resources)
+        return None
 
     async def open_library(self, store, logger) -> None:
         """Restore the host's private catalogue before the first panel or tool query."""
@@ -253,7 +282,7 @@ class OfficialCatalogue:
     def season_status(self) -> dict | None:
         entry = self._cache.get("season")
         if not entry:
-            return None
+            return self.pack.status() if self.pack else None
         season = entry.payload
         now = time.monotonic()
         issues = []
@@ -273,6 +302,8 @@ class OfficialCatalogue:
         }
         if self.library:
             status["local"] = self.library.status(season)
+        if self.pack_compatible():
+            status["pack"] = {"tables": len(self.pack.tables), "images": len(self.pack.images)}
         return status
 
     def expire_all(self) -> bool:

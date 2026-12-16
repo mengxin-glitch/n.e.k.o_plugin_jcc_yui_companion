@@ -2,13 +2,17 @@
 
 这是一个面向 Windows 上的金铲铲之战 PC 版和猫娘计划 N.E.K.O. v0.9.1 的陪伴插件。看棋盘需要在猫娘计划中配置可用的视觉模型。Yui 的回复和语音沿用你在猫娘计划里的角色与语音设置。
 
-**0.10.14 候选版 · 2026-12-16**。进入「边看边聊」后，在专属面板「本局」核对商店牌名、读到的价格、回合、金币和装备。Yui 会结合本轮已知对子或追牌进度，列出升星还要买几张、共花多少、买完剩多少。买完会低于留钱目标时，面板会提醒你。「资料库」展示本地图鉴和装备图标的准备进度。重启后先加载已保存的官网资料，再核对赛季。
+**0.10.15 本地完整版 · 2026-12-16**。在「本局」可以核对我方上场弈子和备战席，查看已记录的星级、形态及装备。已确认空装和装备待确认分别显示。同名弈子逐只列出。名单来自本轮已确认的己方画面和玩家口述，头像用于核对记录。
+
+进入「边看边聊」后，在专属面板「本局」核对商店牌名、读到的价格、回合、金币和装备。Yui 会结合本轮已知对子或追牌进度，列出升星还要买几张、共花多少、买完剩多少。买完会低于留钱目标时，面板会提醒你。「资料库」展示本地图鉴和装备图标的准备进度。重启后先加载已保存的官网资料，再核对赛季。
 
 可以问「左边有哪些散件」「这两件能合什么」。确认是自己的棋盘后，Yui 会用同一张图里的散件查当季配方。拖走装备后再问，新画面还在识别时会提示等待。共用散件的配方只能选其中一种。你也可以直接说「我手里只有一把弓和一根大棒」来更正。新版的整局体验和连续语音仍待复测。[本轮验证记录与复测步骤](REVIEW.md#本轮验证记录)
 
 **English.** Yui JCC Companion is a Windows plugin for N.E.K.O. and Golden Spatula PC (金铲铲之战). Use **Chat only** for build, trait and augment questions, or **Watch and chat** to have your companion check the foreground game window. The **Yui Tactics Panel** groups match facts, lineup recommendations, equipment, matchups, videos and the searchable catalogue. Its matchup analysis uses the opponents you report and the same season data used by the chat adviser. Scores are rule-based estimates, not win-rate statistics. Use **Open tactics in browser** from the companion panel to view the same match in a browser. N.E.K.O. processes screenshots with your configured vision model. Third-party cloud providers receive the images when you use their service. Both panels follow the language selected in N.E.K.O.
 
-**0.10.14 candidate.** Check the match panel for shop cards, readable prices and possible upgrades. When Yui can match your holdings, the current shop and your gold, each upgrade shows its total cost and remaining balance. Cards with unclear prices show their names only. Shop scans and recipe suggestions expire six seconds after capture. The library shows download progress. Yui stores public game data and item icon signatures locally. Match records, screenshots and chat stay out of this store. Fresh entries are ready for local lookups after a restart. The item reader works best on near-16:9 PC boards and can miss unclear icons. A full match and live voice follow-ups still need player testing.
+**0.10.15 local full build.** The match panel shows the recorded board and bench with separate entries for each unit, including known stars, forms and items. A bundled edition lets you browse the reference library before the first online sync. Portraits illustrate recorded units. Live analysis uses data verified for your patch.
+
+Check the match panel for shop cards, readable prices and possible upgrades. When Yui can match your holdings, the current shop and your gold, each upgrade shows its total cost and remaining balance. Cards with unclear prices show their names only. Shop scans and recipe suggestions expire six seconds after capture. The library shows download progress. Yui stores public game data and item icon signatures locally. Match records, screenshots and chat stay out of this store. Fresh entries are ready for local lookups after a restart. The item reader works best on near-16:9 PC boards and can miss unclear icons. A full match and live voice follow-ups still need player testing.
 
 In the companion panel, set **Chat mode** to **Auto** to follow the Golden Spatula game process. Switching windows keeps Game chat active. The panel also offers manual Game and Everyday modes, and you can add other games by executable path in plugin settings. Mode changes quietly guide the character's replies. N.E.K.O. manages its own proactive conversations separately.
 
@@ -44,6 +48,7 @@ In the companion panel, set **Chat mode** to **Auto** to follow the Golden Spatu
 
 ## 近期更新
 
+- 0.10.15 本地完整版随附固定版本的图鉴、阵容和图片。首次联网前可先在「资料库」查装备、弈子、羁绊和强化，或在「阵容」浏览攻略。界面标明随包来源，联网核对后优先使用对应版本的官网资料。问「我场上和备战席各有谁，谁穿了什么」时，Yui 可以查阅本轮已记录的名单。
 - 0.10.14 商店识别按当季弈子名核对。重复牌按格计数，同一格出现冲突时跳过。对牌名右侧金币图案旁的数字做两次局部识别，两次结果一致且置信度足够才列出买价。换牌后可问「现在这排能升谁，买完还能剩多少」。每条升星机会单独计算。
 - 0.10.13 图鉴刷新由独立定时任务负责。启动时先恢复本地资料，再在线核对版本。缺少的资料表和装备图标会自动重试。「本局」只用同一张己方棋盘里看到的散件列出配方，采集满 6 秒就撤下。弈子出装沿用本轮己方记录。散件移出装备栏后，穿戴者需要通过画面或玩家口述确认。
 - 0.10.12 自动分析会在发送前复查语音状态。接通语音却收不到回执时，面板显示暂停原因。自动观察最多等 3 秒核对同一张图，教练和聊天都只引用最近 6 秒的装备栏候选。启动时校验角色名格式，鼠标保护遇到连续异常会在清理后等待 30 秒重试。
@@ -120,6 +125,8 @@ In the companion panel, set **Chat mode** to **Auto** to follow the Golden Spatu
 「角色名称」默认是 `YUI`，请填写猫娘计划里实际使用的名字。英文字符计 1 个单位，汉字计 2 个，最多 60 个单位。名称格式无效时，启动提示会引导你修改配置。名称格式正确但角色选错时，请核对当前角色和插件配置。
 
 用源码调试时，可在插件管理器的「开发模式」加载包含 `plugin.toml` 的 `jcc_yui_companion` 文件夹。
+
+**随包资料**。本地完整版的 `resources/season.json` 和 `static/atlas` 由构建工具从金铲铲官网图鉴和公开攻略生成。2026 年 12 月 16 日的 19.19.2 版收录 8 份资料、94 张弈子头像、150 张装备图片和 49 份常规装备识别特征。启动时检查资料摘要，图片单独校验。离线版供查阅，实时装备认定需要官网版本和图标地址相符。后续版本会继续自动核对官网，跨赛季的旧图片停止匹配。本轮发布文件保存在本地，源码仓库只包含构建工具。
 
 **本地图鉴**。首次联网时，插件从官网获取赛季索引，优先下载装备和弈子，随后分批补齐羁绊、阵容、强化、解锁条件等资料。装备图标下载后提取 6×6 的颜色特征。猫娘计划给本插件分配的 SQLite 存储只保存官网公开资料、核对时间、图标特征及校验信息。截图、对局记录和聊天内容均排除在该资料库之外。宿主关闭存储时使用内存缓存。
 
@@ -322,6 +329,7 @@ When the game is in front, the plugin keeps the drag origin in memory only until
 - `game_process.py` 核对 Windows 当前桌面会话的游戏进程，`game_chat.py` 管理模式和静默提示。
 - 对局工具由 `coach.py` 处理。`match_input.py` 校验对局数据，`coach_screen.py` 和 `screen_context.py` 核验截图归属、时效和装备，`match_state.py` 保存本局信息，`turn_advice.py` 用已知局势给下一步建议。
 - `advisor.py` 分派战术问题。`advisor_input.py` 定义每类问题所需的参数、局面和资料表，`advisor_context.py` 构建当季弈子和装备资料，`advisor_equipment.py` 计算合成、配装和装备评分。
+- `reference_pack.py` 校验随包资料，`match_roster.py` 把本局信息提供给聊天工具和面板。`scripts/build_library.py` 从官网重新生成资料。构建本地完整版时，在已安装宿主 SDK 和 Pillow、可导入 `jcc_yui_companion` 的 Python 环境中，运行 `python scripts/build_library.py <干净源码暂存目录> --cache <独立图片缓存目录>`，再对暂存目录执行发布预检。
 - `catalogue.py` 读取和校验官网数据，`catalogue_store.py` 保存与恢复本地图鉴，`catalogue_entries.py` 匹配名称和图鉴条目，`knowledge.py` 负责搜索，`lineups.py` 读取阵容攻略并根据手牌和装备匹配。`reference_queries.py` 供聊天和对局工具查询。
 - `equipment_rules.py` 核对装备适配和合成条件，`equipment.py` 给手头的装备排分配和合成顺序。
 

@@ -203,7 +203,7 @@ class OfficialKnowledge(OfficialCatalogue):
     async def lookup(self, category: str, names: list[str], stars: int | None = None,
                      *, board: dict | None = None, tier: int | None = None) -> dict:
         if category == "season" or (category == "auto" and not names):
-            _, _, result = await self.tables(())
+            _, _, result = self.lookup_pack(()) or await self.tables(())
             return result
         categories = tuple(CATEGORY_RESOURCES) if category == "auto" else (category,)
         resources = [resource for group in categories for resource in CATEGORY_RESOURCES[group]]
@@ -211,7 +211,8 @@ class OfficialKnowledge(OfficialCatalogue):
             resources.append("traiturl")
         if "lineup" in categories:
             resources.extend(("raceurl", "joburl"))
-        season, data, result = await self.tables(resources)
+        reference = self.lookup_pack(resources) if board is None else None
+        season, data, result = reference or await self.tables(resources)
         if season is None:
             return result
         return await asyncio.to_thread(

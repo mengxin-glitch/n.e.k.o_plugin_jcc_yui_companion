@@ -43,7 +43,7 @@ function context(id, locale, messages) {
   } : {
     role: "YUI", facts: {}, analysis,
     catalogue: { season: "Test", version: "19.19.2", checked_at: "2026-12-16", stale: false, issues: [],
-      local: { saved: 8, total: 8, failed: false } },
+      local: { saved: 8, total: 8, failed: false }, pack: { tables: 8, images: 244 } },
     item_icons: { ready: 47, total: 49, failed: false },
     local_board: { status: "read", age: 4, gold: 54, round: "3-2", health: 67, shop_prices: [4, null, 3, 1, 2],
       shop: ["金克丝", "扎克", "金克丝", "莉莉娅", "布隆"], item_bar: ["反曲之弓", "反曲之弓", "无用大棒"], equipment: ["鬼索的狂暴之刃"] },
@@ -155,6 +155,28 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
       await recipes.waitFor({ state: "hidden" });
       await shop.waitFor({ state: "hidden" });
       assert.equal(await page.locator(".jcc-worn-items").count(), 1);
+      const icon = `${pluginPath}ui/favicon.svg`;
+      states.tactics.state.roster = {
+        board: { complete: false, age_seconds: 2, until_ms: Date.now() + 30000, members: [
+          { name: "金克丝", stars: 2, portrait_url: icon, items: [{ name: "羊刀", url: icon }, { name: "羊刀", url: icon }] },
+          { name: "阿卡丽", form: "真实伤害", stars: 1, items: [] },
+        ] },
+        bench: { complete: false, age_seconds: 51, until_ms: Date.now() + 2300, members: [
+          { name: "金克丝", stars: 1, items: [], equipment_complete: true },
+        ] },
+      };
+      await page.reload();
+      const board = page.locator('.jcc-unit-group[data-location="board"]');
+      const bench = page.locator('.jcc-unit-group[data-location="bench"]');
+      await board.getByText("★★", { exact: true }).waitFor();
+      assert.equal(await board.getByText("羊刀", { exact: true }).count(), 2);
+      assert.equal(await board.locator("img").count(), 3);
+      await board.getByText(messages["tactics.roster.unknown"], { exact: true }).waitFor();
+      await bench.getByText(messages["tactics.roster.empty"], { exact: true }).waitFor();
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+      await bench.waitFor({ state: "hidden" });
+      assert.equal(await board.locator(".jcc-unit-card").count(), 2);
+      states.tactics.state.roster = {};
       states.tactics.state.local_board = { status: "lobby" };
       states.tactics.state.worn_equipment = [];
       await page.reload();
@@ -218,6 +240,7 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
       assert.equal(await toggle.isChecked(), true);
       await page.locator(".jcc-nav-button").filter({ hasText: messages["tactics.section.library"] }).click();
       await page.getByText(messages["tactics.localTables"].replace("{saved}", "8").replace("{total}", "8")).waitFor();
+      await page.getByText(messages["tactics.offlineReady"].replace("{tables}", "8").replace("{images}", "244")).waitFor();
       await page.getByText(messages["tactics.iconCoverage"].replace("{ready}", "47").replace("{total}", "49")).waitFor();
       await page.getByText(messages["tactics.iconRetry"]).waitFor();
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));

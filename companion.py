@@ -34,6 +34,7 @@ from .look_feedback import (
     LookStatus,
 )
 from .match_input import clean_round
+from .match_roster import recorded_roster
 from .match_state import MatchContext
 from .personas import DEFAULT_PERSONA, PERSONAS, Persona
 from .prompts import (
@@ -44,6 +45,7 @@ from .prompts import (
     QUIET_REPLY_GUIDE,
     REVIEW_GUIDE,
     ROLE_GUIDE,
+    ROSTER_GUIDE,
     SHOP_READING_GUIDE,
 )
 from .reactions import MATCH_OUTCOMES, OUTCOMES, REACTION_GUIDE, MatchReaction
@@ -863,6 +865,11 @@ class CompanionSession:
                         result["answer_guide"] = result.get("answer_guide", "") + SHOP_READING_GUIDE
                         if options := self.local_board.shop_options(now, match_facts):
                             result["shop_upgrades"] = options
+                if (not from_panel and not self.match_needs_confirmation and not self.match_outcome
+                        and result.get("local_board", {}).get("status") != "lobby"):
+                    if roster := recorded_roster(match_facts, match_provenance):
+                        result["roster"] = roster
+                        result["answer_guide"] = result.get("answer_guide", "") + ROSTER_GUIDE
                 if from_panel:
                     result["voice"] = self.voice.view(result["live"], now)
                     if self.screen_observation:

@@ -139,6 +139,12 @@ EQUIPMENT_GUIDE = (
 )
 
 
+ROSTER_GUIDE = (
+    "roster 是本轮最近记下的我方名单。board 为上场，bench 为备战席，age_seconds 为记录距今秒数。"
+    "同名多张逐只区分，完整上场名单需要 complete=true。星级和装备只说本只明确列出的内容，"
+    "缺少装备记录不等于空装。对方棋子和商店牌都不能算我方持有。"
+)
+
 SHOP_READING_GUIDE = (
     "local_board.shop 是从左到右看清的牌，同名不同格分别计数，漏读的格子不能补猜。"
     "shop_prices 与这些牌一一对应，空值表示没看清价格。shop_upgrades 只列单独算的升星花费，"

@@ -385,7 +385,7 @@ export function LineupSection({ state, find, actions, role, t, onResult, onError
       {lineups?.status === "ok" ? (
         <>
           {lineups.season && <Text>{t("tactics.guideVersion", { season: lineups.season, version: lineups.version })}</Text>}
-          {lineups.stale && <Alert tone="warning" message={t("tactics.cache")} />}
+          {lineups.stale && <Alert tone="warning" message={t(lineups.bundled ? "tactics.bundledLookup" : "tactics.cache")} />}
           {lineups.entries.map((lineup) => (
             <LineupCard
               key={lineup.lineup_id}
