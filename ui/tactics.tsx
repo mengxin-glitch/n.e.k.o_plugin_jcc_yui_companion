@@ -6,7 +6,7 @@ import { needIcons, Pane, Tile, Chip, ScoreBar, TabBar } from "./tactics-kit"
 import { EquipmentCard, SearchCard, CatalogueCard, VideoSection } from "./tactics-library"
 import { SeasonPicks, TargetLineupCard, LineupSection } from "./tactics-lineups"
 import { MatchupSection, AdvisorSection } from "./tactics-advisor"
-import { MatchRoster, UnitGroup } from "./tactics-roster"
+import { GuideReading, MatchRoster } from "./tactics-roster"
 
 function useReadingVisible(deadline: number) {
   const [expired, setExpired] = useState(0)
@@ -91,6 +91,7 @@ function LocalReading({ reading, state, t, origin }: {
                 {reading.worn_groups.map((group, index) => (
                   <span key={index} style={{ background: "#13232b", padding: "3px 8px", borderRadius: "5px" }}>
                     {group.equipment.join(" · ")}
+                    {group.crowded && <span style={{ color: "#ffdb91" }}> · {t("tactics.crowded")}</span>}
                   </span>
                 ))}
               </div>
@@ -99,7 +100,7 @@ function LocalReading({ reading, state, t, origin }: {
           <RecipeOptions state={state} t={t} />
         </>
       ) : reading.status === "reference" ? (
-        state.guide ? <UnitGroup group={state.guide} location="guide" t={t} origin={origin} />
+        state.guide ? <GuideReading guide={state.guide} t={t} origin={origin} />
           : <span>{t("tactics.referencePage")}</span>
       ) : reading.status === "lobby" ? (
         <span>{t("panel.lobby")}</span>
@@ -611,7 +612,7 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState> & {
         {current === "library" && (
           <>
             {searchCatalogue && (
-              <SearchCard action={searchCatalogue} result={state?.search} role={role} t={t} onResult={clearError} onError={showError} />
+              <SearchCard action={searchCatalogue} result={state?.search} origin={props.host?.origin} role={role} t={t} onResult={clearError} onError={showError} />
             )}
             <CatalogueCard
               action={refreshCatalogue}

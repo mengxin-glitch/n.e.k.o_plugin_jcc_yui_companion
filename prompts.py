@@ -140,13 +140,16 @@ EQUIPMENT_GUIDE = (
 
 
 REFERENCE_GUIDE = (
-    "当前是攻略或回顾页面。guide_units 是本机从阵容详情顶部读出的推荐弈子、目标星级和参考配装。"
-    "只回答看清的攻略内容，缺项留空，禁止记作玩家持牌、实战升星或已穿装备。看的是列表时请玩家打开具体阵容。"
+    "当前是攻略或回顾页面。guide_units 是详情页推荐，carry 是主C标记，stars 和 equipment 是目标星级和参考装备。"
+    "row 从前往后第1到4排，col 从画面左侧起第1到7格，只说已核对的位置。"
+    "guide_steps 的 step 是过渡顺序，level 才是等级，召唤物也可能占一个头像，缺等级就按顺序说。"
+    "guide_options 各行独立，按 row 和主C区分。matching_units 仅表示和玩家本回合口述持牌重合，"
+    "可据此对比哪些牌能沿用。缺记录时先问手里有哪些牌。只回答看清的攻略内容，禁止记作实战持牌、升星或已穿装备。"
 )
 
 WEARER_GUIDE = (
     "worn_groups 是同一血条下读到的装备图标，位置按左上角起算的百分数表示。单凭图标不能确定敌我或归属。"
-    "unverified_wearers 中的穿戴者待核对，装备依据 facts 中的记录和玩家刚才的更正。"
+    "crowded 表示相邻血条太近，穿戴者待确认。unverified_wearers 中的穿戴者待核对，装备依据 facts 中的记录和玩家刚才的更正。"
 )
 
 ROSTER_GUIDE = (

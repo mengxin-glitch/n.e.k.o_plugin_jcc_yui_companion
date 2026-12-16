@@ -37,7 +37,7 @@ def _image_indexes(catalogue, *, guide=False):
     items = {}
     heroes = catalogue.cached_rows("herourl") or pack.tables["herourl"]
     entries = heroes if guide else catalogue_roster(heroes)
-    for row in entries.values():
+    for row_id, row in entries.items():
         name, form = champion_name_and_form(row.get("name"))
         # Include missing URLs in the ambiguity check. A missing portrait
         # for one form must never make another form stand in for it.
@@ -45,6 +45,8 @@ def _image_indexes(catalogue, *, guide=False):
         # Guide candidates come exclusively from tiles present in this pack.
         if guide and row.get("picture") not in pack.signatures:
             continue
+        if guide:
+            portraits[name_key(name), normalize(form), row_id].add(url)
         portraits[name_key(name), ""].add(url)
         if form:
             portraits[name_key(name), normalize(form)].add(url)
@@ -55,10 +57,10 @@ def _image_indexes(catalogue, *, guide=False):
     return {key: next(iter(urls)) for key, urls in portraits.items() if len(urls) == 1}, items, name_key
 
 
-def roster_cards(roster: dict, catalogue, wall_now: float) -> dict:
+def roster_cards(roster: dict, catalogue, wall_now: float, *, guide_deadline: int | None = None) -> dict:
     if not roster:
         return {}
-    portraits, items, name_key = _image_indexes(catalogue, guide="guide" in roster)
+    portraits, items, name_key = _image_indexes(catalogue, guide=guide_deadline is not None)
     result = {}
     for location, group in roster.items():
         members = []
@@ -75,7 +77,10 @@ def roster_cards(roster: dict, catalogue, wall_now: float) -> dict:
                     unit["confirmed_fields"] = fields
             if form:
                 unit["form"] = form
-            if portrait := portraits.get((name_key(name), normalize(form))):
+            key = (name_key(name), normalize(form))
+            if variant := unit.pop("portrait_id", None):
+                key = (*key, variant)
+            if portrait := portraits.get(key):
                 unit["portrait_url"] = portrait
             worn = list(member.get("equipment", ()))
             known = {name_key(item) for item in worn}
@@ -85,11 +90,25 @@ def roster_cards(roster: dict, catalogue, wall_now: float) -> dict:
         # Integer ages round down. Hide early when the client cannot poll
         # rather than extending a 55-second record by one more second.
         remaining = max(0, FACT_TTL.get(location, SCREEN_INVENTORY_TTL) - group["age_seconds"] - 1)
-        result[location] = {**group, "members": members, "until_ms": int((wall_now + remaining) * 1000)}
+        until = guide_deadline if guide_deadline is not None else int((wall_now + remaining) * 1000)
+        result[location] = {**group, "members": members, "until_ms": until}
         if "screen_age" in group:
             gear_life = max(0, SCREEN_INVENTORY_TTL - group["screen_age"] - 1)
             result[location]["gear_until_ms"] = int((wall_now + gear_life) * 1000)
     return result
+
+
+def guide_cards(reading: dict, catalogue, deadline: int) -> dict:
+    groups = {"guide": {"members": reading.get("guide_units", []), "age_seconds": reading["age"], "complete": False}}
+    for option in reading.get("guide_options", ()):
+        groups[option["row"]] = {**groups["guide"], **option}
+    cards = roster_cards(groups, catalogue, 0, guide_deadline=deadline)
+    guide = cards.pop("guide")
+    if cards:
+        guide["options"] = list(cards.values())
+    if steps := reading.get("guide_steps"):
+        guide["steps"] = steps
+    return guide
 
 
 def local_lineups(entries: list[dict], catalogue) -> list[dict]:

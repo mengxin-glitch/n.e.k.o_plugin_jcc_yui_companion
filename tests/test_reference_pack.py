@@ -89,6 +89,7 @@ def test_cold_offline_lookup_is_immediate_and_cannot_pass_as_live_data(setup):
     assert result["matches"][0]["entries"][0]["recipe"] == ["反曲之弓", "无用大棒"]
     assert asyncio.run(panel.search_catalogue("羊刀", "equipment"))["status"] == "ok"
     assert panel.state()["search"]["bundled"] and panel.state()["catalogue"]["images"] == 5
+    assert panel.state()["search"]["entries"][0]["image_url"] == client.pack.images[BASE + "blade.png"]
     catalogue.download.assert_not_called()
     assert not client.cached_rows("equipurl") and not client.cached_season()
     assert asyncio.run(client.tables(("equipurl",)))[0] is None
@@ -201,10 +202,25 @@ def test_full_package_covers_all_guide_portraits_and_gear():
     pack = reference_pack.load_pack()
     if not pack:
         pytest.skip("Reference pack is generated in the full Windows build")
+    from plugin.plugins.jcc_yui_companion.catalogue_art import illustrated_entries
     from plugin.plugins.jcc_yui_companion.knowledge import reference_records
 
-    assert set(pack.signatures) == set(pack.images)
+    recognition = {row.get("picture") for key in ("herourl", "equipurl") for row in pack.tables[key].values()
+                   if str(row.get("type")) != "-1"}
+    assert set(pack.signatures) == recognition & set(pack.images)
+    for key, field in (("raceurl", "picture"), ("joburl", "picture"), ("hexurl", "icon"), ("herourl", "skillIcon")):
+        for row in pack.tables[key].values():
+            if key != "herourl" or str(row.get("showHeroTag")) == "1":
+                assert row[field] in pack.images
     assert all(len(tile) == 8 * 8 * 3 for tile in pack.signatures.values())
+    client = Mock(pack=pack)
+    client.pack_compatible.return_value = True
+    for category in ("hero", "trait", "equipment", "augment"):
+        results = [record.result() for record in reference_records(category, pack.tables, pack.season, None)]
+        cards = illustrated_entries(results, pack.reference(())[2], client)
+        assert cards and all(card.get("image_url") for card in cards)
+        if category == "hero":
+            assert all(card.get("ability_url") for card in cards)
     records = reference_records("lineup", pack.tables, pack.season, None)
     assert records
     for record in records:
@@ -214,3 +230,33 @@ def test_full_package_covers_all_guide_portraits_and_gear():
         for unit in row["board"]:
             assert unit["portrait_url"] in pack.images
             assert all(icon["url"] in pack.images for icon in unit.get("item_icons", []))
+
+
+def test_artwork_must_match_the_result_edition_name_and_actual_source(setup):
+    from plugin.plugins.jcc_yui_companion.catalogue_art import illustrated_entries
+
+    _, client, _, _ = setup
+    pack = client.pack
+    result = {"version": pack.season.version, "season": pack.season.name, "bundled": True}
+    entry = {"name": "金克丝", "source_url": pack.season.urls["herourl"], "ability": ""}
+    assert illustrated_entries([entry], result, client)[0]["image_url"] == pack.images[BASE + "101.png"]
+    for changed in ({"version": "next"}, {"season": "other"}, {"bundled": False}):
+        assert illustrated_entries([entry], {**result, **changed}, client) == [entry]
+    pack.tables["herourl"]["104"] = {**pack.tables["herourl"]["101"], "picture": BASE + "missing.png"}
+    assert illustrated_entries([entry], result, client) == [entry]
+    assert "image_url" not in entry
+
+
+def test_guide_form_keeps_the_matched_picture_and_rejects_another_name(setup):
+    from plugin.plugins.jcc_yui_companion.match_roster import guide_cards
+
+    _, client, _, _ = setup
+    pack = client.pack
+    pack.tables["herourl"]["102"]["name"] = "金克丝"
+    client.pack = replace(pack, signatures={url: b"tile" for url in pack.images})
+    guide = guide_cards({"age": 2, "guide_units": [
+        {"name": "金克丝", "portrait_id": "102"}, {"name": "金克丝", "portrait_id": "103"}, {"name": "金克丝"},
+    ]}, client, 2100)
+    first, other, ambiguous = guide["members"]
+    assert first["portrait_url"] == pack.images[BASE + "102.png"]
+    assert "portrait_url" not in other and "portrait_url" not in ambiguous

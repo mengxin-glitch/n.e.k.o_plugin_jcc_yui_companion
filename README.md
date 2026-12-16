@@ -2,9 +2,11 @@
 
 这是一个面向 Windows 上的金铲铲之战 PC 版和猫娘计划 N.E.K.O. v0.9.1 的陪伴插件。看棋盘需要在猫娘计划中配置可用的视觉模型。Yui 的回复和语音沿用你在猫娘计划里的角色与语音设置。
 
-**0.10.16 本地完整版 · 2026-12-17**。进入「边看边聊」后，打开游戏内一套阵容的详情，可以问「这套攻略谁要追三，给谁哪些装备」。本机用同版本的图鉴匹配顶部头像、两星和三星标记以及各自的推荐装备。读到的攻略单独标明，打开其他页面后等待新画面。推荐页的目标星级和出装仅供参考。
+**0.10.17 本地完整版 · 2026-12-17**。开启「边看边聊」，把游戏内的「阵容推荐」列表停在顶部，在专属面板「本局」点选已读到的行。可以问「第二行主 C 带什么」「哪套能用上我刚说的牌」。匹配依据是本回合口述的场上或备战席名单。打开一套阵容详情，再问「六级先上谁」「主 C 站第几排」。棋格从前到后分四排，每排从画面左边数七格。过渡等级经过两次局部识别，读不清时只列先后顺序。
 
-己方备战时，插件在本机查找血条下的装备组。视觉模型确认的弈子、血条位置和图标相符时，才给对应弈子记装备。位置或装备有一项缺失时，尝试用同回合 15 秒内的两张画面复核。重名、重叠或证据冲突时先保留待确认。画面里的装备记录最多保留 6 秒。玩家可以说「场上那只金克丝两星，已经穿了羊刀」，纠正的字段独立计时，在本回合内最多保留 55 秒，前 35 秒优先采信玩家。弈子三维模型、实战星级和敌我归属仍需视觉模型或玩家确认。
+本地识别按接近 16∶9 的端游默认布局匹配。滚动、遮挡和缩放会影响结果。攻略页的站位、星级和装备只用于讨论推荐方案。切回实战后等待新的己方画面。资料库的搜索结果附带本地弈子头像、技能图、装备和道具图、羁绊或强化图标。
+
+己方备战时，插件在本机查找血条下的装备组。视觉模型确认的弈子、血条位置和图标相符时，才给对应弈子记装备。位置或装备有一项缺失时，尝试用同回合 15 秒内的两张画面复核。重名、重叠或证据冲突时先保留待确认。相邻血条太近时，即使只有一人带装备，也只显示装备候选。画面里的装备记录最多保留 6 秒。玩家可以说「场上那只金克丝两星，已经穿了羊刀」，纠正的字段独立计时，在本回合内最多保留 55 秒，前 35 秒优先采信玩家。弈子三维模型、实战星级和敌我归属仍需视觉模型或玩家确认。
 
 在「本局」可以核对我方上场弈子和备战席，查看已记录的星级、形态及装备。已确认空装和装备待确认分别显示。同名弈子逐只列出。名单来自本轮已确认的己方画面和玩家口述，头像用于核对记录。
 
@@ -14,7 +16,7 @@
 
 **English.** Yui JCC Companion is a Windows plugin for N.E.K.O. and Golden Spatula PC (金铲铲之战). Use **Chat only** for build, trait and augment questions, or **Watch and chat** to have your companion check the foreground game window. The **Yui Tactics Panel** groups match facts, lineup recommendations, equipment, matchups, videos and the searchable catalogue. Its matchup analysis uses the opponents you report and the same season data used by the chat adviser. Scores are rule-based estimates, not win-rate statistics. Use **Open tactics in browser** from the companion panel to view the same match in a browser. N.E.K.O. processes screenshots with your configured vision model. Third-party cloud providers receive the images when you use their service. Both panels follow the language selected in N.E.K.O.
 
-**0.10.16 local full build.** The reader matches portraits, two- and three-star markers and suggested items on a PC lineup detail page. The Match tab labels these as guide targets. On your preparation board it checks item icons below health bars against the unit and position reported by your vision model. Ambiguous assignments stay unconfirmed. Screen-based equipment expires after six seconds. Spoken corrections to stars and equipment have separate clocks within the current round. Live unit identity still depends on the configured model or your report.
+**0.10.17 local full build.** In Watch and chat, open the top of the PC recommendation list and select a detected row in Match to compare suggested items and units you reported this round. Open a single guide for verified positions on the 4 × 7 grid, target stars and leveling steps. Blurry level labels fall back to step numbers. Scrolling, overlaps and nonstandard layouts can hide matches. Library results now include local portraits, ability art, items, traits and augments. On your preparation board it checks item icons below health bars against the unit and position reported by your vision model. Ambiguous assignments stay unconfirmed. Screen-based equipment expires after six seconds. Spoken corrections to stars and equipment have separate clocks within the current round. Live unit identity still depends on the configured model or your report.
 
 The match panel shows the recorded board and bench with separate entries for each unit, including known stars, forms and items. A bundled edition lets you browse the reference library before the first online sync. Portraits illustrate recorded units. Live analysis uses data verified for your patch.
 

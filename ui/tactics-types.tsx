@@ -61,6 +61,9 @@ export type RosterGroup = {
     form?: string
     stars?: number
     portrait_url?: string
+    row?: number
+    col?: number
+    carry?: boolean
     confirmed_fields?: string[]
     equipment_complete?: boolean
     items: { name: string; url?: string | null }[]
@@ -68,7 +71,10 @@ export type RosterGroup = {
 }
 export type TacticsState = {
   roster?: { board?: RosterGroup; bench?: RosterGroup }
-  guide?: RosterGroup | null
+  guide?: (RosterGroup & {
+    steps?: { step: number; level?: number; units: string[] }[]
+    options?: (RosterGroup & { row: number; matching_units?: string[] })[]
+  }) | null
   worn_until_ms?: number
   local_board?: {
     status: "waiting" | "reading" | "unavailable" | "read" | "lobby" | "reference"
@@ -78,7 +84,7 @@ export type TacticsState = {
     round?: string
     shop?: string[]
     shop_prices?: (number | null)[]
-    worn_groups?: { x: number; y: number; equipment: string[] }[]
+    worn_groups?: { x: number; y: number; equipment: string[]; crowded?: boolean }[]
     item_bar?: string[]
     equipment?: string[]
   } | null
@@ -265,6 +271,8 @@ export type AdvisorResult = {
 export type Translate = PluginSurfaceProps<TacticsState>["t"]
 export type SearchCategory = typeof searchCategories[number]
 export type SearchEntry = {
+  image_url?: string
+  ability_url?: string
   type: string
   name: string
   cost?: number | string

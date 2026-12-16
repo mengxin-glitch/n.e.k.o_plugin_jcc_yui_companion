@@ -7,6 +7,7 @@ import time
 from dataclasses import dataclass
 
 from .board_equipment import SCREEN_INVENTORY_TTL, possible_recipes, verified_inventory
+from .board_guides import GUIDE_FIELDS
 from .board_icons import ICON_KEY, icon_set_id, icon_sources, load_icons, read_signatures, signature_record
 from .board_ocr import BoardOCR
 from .board_shop import checked_offers, shop_upgrades
@@ -152,8 +153,18 @@ class LocalBoardReader:
         if reading.values.get("reference"):
             if stale_inventory:
                 return {"status": "waiting"}
-            return {"status": "reference", "age": int(now - reading.observed_at),
-                    "guide_units": reading.values.get("guide_units", [])}
+            guide = {key: reading.values[key] for key in GUIDE_FIELDS if key in reading.values}
+            if options := guide.get("guide_options"):
+                facts, provenance = self.session.match.view(now)
+                known = {self.session.match.name_key(unit["name"]) for area in ("board", "bench")
+                         if provenance.get(area, {}).get("source") == "player" for unit in facts.get(area, ())}
+                if known:
+                    guide["guide_options"] = [
+                        {**option, "matching_units": list(dict.fromkeys(
+                            unit["name"] for unit in option["members"] if self.session.match.name_key(unit["name"]) in known
+                        ))} for option in options
+                    ]
+            return {"status": "reference", "age": int(now - reading.observed_at), **guide}
         if self.session.match.is_earlier_round(reading.values.get("round")):
             return {"status": "waiting"}
         result = {"status": "read", "age": max(0, int(now - reading.observed_at)), **reading.values}

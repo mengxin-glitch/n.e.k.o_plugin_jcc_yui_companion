@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from .board_guides import GUIDE_FIELDS
 from .event_cues import atmosphere_hint
 from .local_board import supplement
 from .prompts import AUTOMATIC_EVENT_RESPONSE, REFERENCE_GUIDE, SCREEN_ANSWER_GUIDE, UNVERIFIED_FRAME_GUIDE
@@ -68,7 +69,8 @@ def prepare_screen(session: CompanionSession, logger, screen: dict, snapshot: di
                 session.local_board.reading = None
         return {"status": "reference", "screen": observation.screen,
                 "chat_names": chat_names_for(session.local_board.catalogue.cached_season() if session.local_board else None),
-                "guide_units": (reference or {}).get("guide_units", []), "answer_guide": reply_guide + REFERENCE_GUIDE}
+                **{key: value for key, value in (reference or {}).items() if key in GUIDE_FIELDS},
+                "answer_guide": reply_guide + REFERENCE_GUIDE}
 
     if observation.screen is not None:
         if observation.match_round != match.current_round:

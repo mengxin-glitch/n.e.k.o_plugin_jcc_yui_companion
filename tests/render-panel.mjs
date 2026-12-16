@@ -181,15 +181,33 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
       await board.getByText("★★", { exact: true }).waitFor();
       states.tactics.state.roster = {};
       states.tactics.state.local_board = { status: "reference", age: 2 };
-      states.tactics.state.guide = { complete: false, age_seconds: 2, until_ms: Date.now() + 2200, members: [
-        { name: "萨勒芬妮", stars: 2, portrait_url: icon, items: [{ name: "纳什之牙", url: icon }, { name: "纳什之牙", url: icon }] },
+      states.tactics.state.guide = { complete: false, age_seconds: 2, until_ms: Date.now() + 2500,
+        steps: [{ step: 1, level: 6, units: ["莉莉娅", "内瑟斯"] }, { step: 2, units: ["盖伦", "蔚"] }], members: [
+        { name: "萨勒芬妮", stars: 2, portrait_url: icon, row: 4, col: 2, carry: true, items: [{ name: "纳什之牙", url: icon }, { name: "纳什之牙", url: icon }] },
       ] };
       await page.reload();
       const guide = page.locator('.jcc-unit-group[data-location="guide"]');
       await guide.getByText(messages["tactics.roster.guide"].replace("{count}", "1")).waitFor();
       assert.equal(await guide.getByText("纳什之牙", { exact: true }).count(), 2);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+      const grid = page.locator(".jcc-guide-reading .jcc-board-row");
+      assert.equal(await grid.count(), 4);
+      assert.equal(await grid.nth(3).locator("div").nth(1).getByAltText("萨勒芬妮").count(), 1);
+      await page.locator(".jcc-guide-steps").getByText(messages["tactics.guideLevel"].replace("{level}", "6")).waitFor();
+      await page.locator(".jcc-guide-steps").getByText(messages["tactics.guideStep"].replace("{step}", "2")).waitFor();
       await guide.waitFor({ state: "hidden" });
+      assert.equal(await grid.count(), 0);
+      const until = Date.now() + 3000;
+      const option = (row, name) => ({ row, complete: false, age_seconds: 1, until_ms: until,
+        members: [{ name, carry: true, stars: 3, portrait_url: icon, items: [] }], matching_units: [name] });
+      states.tactics.state.guide = { complete: false, age_seconds: 1, until_ms: until, members: [],
+        options: [option(1, "烈娜塔"), option(3, "赛娜")] };
+      await page.reload();
+      await guide.getByText("烈娜塔", { exact: true }).waitFor();
+      await page.locator(".jcc-guide-reading button").nth(1).click();
+      await guide.getByText("赛娜", { exact: true }).waitFor();
+      assert.doesNotMatch(await guide.innerText(), /烈娜塔/);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
       states.tactics.state.guide = null;
       states.tactics.state.local_board = { status: "read", age: 1, worn_groups: [{ x: 50, y: 30, equipment: ["朔极之矛"] }] };
       states.tactics.state.worn_until_ms = Date.now() + 2100;
@@ -259,7 +277,13 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
       await explainVisible();
       assert.deepEqual(submitted, ["lineup.123", "craft", "augments", "scout", "matchup"]);
       assert.equal(await toggle.isChecked(), true);
+      states.tactics.state.search = { category: "hero", query: "安妮", entries: [
+        { name: "安妮", type: "弈子", image_url: icon, ability_url: icon, ability: "技能测试" },
+      ] };
+      await page.reload();
       await page.locator(".jcc-nav-button").filter({ hasText: messages["tactics.section.library"] }).click();
+      await page.getByText("安妮", { exact: true }).waitFor();
+      assert.equal(await page.locator('img[width="46"], img[width="28"]').count(), 2);
       await page.getByText(messages["tactics.localTables"].replace("{saved}", "8").replace("{total}", "8")).waitFor();
       await page.getByText(messages["tactics.offlineReady"].replace("{tables}", "8").replace("{images}", "247")).waitFor();
       await page.getByText(messages["tactics.iconCoverage"].replace("{ready}", "47").replace("{total}", "49")).waitFor();

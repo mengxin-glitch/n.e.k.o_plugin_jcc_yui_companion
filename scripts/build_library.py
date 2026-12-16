@@ -26,7 +26,6 @@ from jcc_yui_companion.catalogue import (
     read_season,
 )
 from jcc_yui_companion.lineups import lineup_detail, official_asset
-from jcc_yui_companion.pool import catalogue_roster
 from PIL import Image
 
 
@@ -44,19 +43,15 @@ def public_lineup(row: dict) -> dict:
 
 
 def guide_assets(rows: dict) -> tuple[dict, dict]:
-    """Include summons and variant portraits that appear only in published lineups."""
-    heroes = catalogue_roster(rows["herourl"])
-    items = {key: item for key, item in rows["equipurl"].items()
-             if str(item.get("type")) != "-1" and item.get("name")}
+    """Keep alternative forms and summons available for matching guide portraits."""
+    heroes = {key: row for key, row in rows["herourl"].items()
+              if row.get("name") and str(row.get("heroType")) == "0"}
+    items = {key: item for key, item in rows["equipurl"].items() if item.get("name")}
     for entry in rows["lineup"].values():
         for unit in entry["detail"].get("hero_location", ()):
             hero_id = str(unit.get("hero_id", "")).strip()
             if hero_id in rows["herourl"]:
                 heroes[hero_id] = rows["herourl"][hero_id]
-            for item_id in str(unit.get("equipment_id", "")).split(","):
-                key = item_id.strip()
-                if key in rows["equipurl"]:
-                    items[key] = rows["equipurl"][key]
     return heroes, items
 
 
@@ -109,9 +104,13 @@ def build(destination: Path, cache: Path):
         raise ValueError("No matching lineup guides")
     rows["lineup"] = {key: public_lineup(row) for key, row in rows["lineup"].items()}
     heroes, items = guide_assets(rows)
-    urls = sorted({url for row in [*heroes.values(), *items.values()] if (url := official_asset(row.get("picture")))})
+    artwork = [row.get("picture") for row in [*heroes.values(), *items.values()]]
+    artwork.extend(row.get("skillIcon") for row in heroes.values() if str(row.get("showHeroTag")) == "1")
+    artwork.extend(row.get("picture") for key in ("raceurl", "joburl") for row in rows[key].values())
+    artwork.extend(row.get("icon") for row in rows["hexurl"].values())
+    urls = sorted({url for value in artwork if (url := official_asset(value))})
     print("Verified tables", season.version, {k: len(v) for k, v in rows.items()}, flush=True)
-    print("Fetching portraits and item images", len(urls), flush=True)
+    print("Fetching catalogue artwork", len(urls), flush=True)
     with ThreadPoolExecutor(max_workers=5) as pool:
         images = dict(zip(urls, pool.map(lambda url: fetch_image(url, cache), urls)))
     signatures = {
@@ -135,7 +134,7 @@ def build(destination: Path, cache: Path):
     resources.mkdir(parents=True, exist_ok=True)
     (resources / "season.json").write_bytes(data)
     (resources / "season.sha256").write_text(hashlib.sha256(data).hexdigest(), encoding="ascii")
-    print("Pack ready", len(heroes), "portraits", len(items), "items", len(signatures), "signatures", flush=True)
+    print("Pack ready", len(files), "artwork URLs", len({entry["file"] for entry in files.values()}), "files", len(signatures), "signatures", flush=True)
 
 
 if __name__ == "__main__":

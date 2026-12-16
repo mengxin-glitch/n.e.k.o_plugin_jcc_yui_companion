@@ -144,3 +144,73 @@ def test_one_loadout_cannot_supply_two_wearers_and_invalid_coordinates_are_rejec
     markers = [MARKER, {**MARKER, "x": 110}, {**MARKER, "y": True}, None]
     assert clean_screen_context({"view": "own_board", "evidence": "本人", "wearers": markers})["wearers"] == [MARKER]
     assert "wearers" not in clean_screen_context({"view": "opponent_board", "evidence": "对手", "wearers": markers})
+
+
+def test_grid_binds_only_one_matching_hex_per_summary_portrait(atlas):
+    from plugin.plugins.jcc_yui_companion.board_guides import _positions, _steps
+
+    tiles, rows, signatures = atlas
+    portraits = Templates.select(rows, signatures)
+    image = Image.new("RGB", (2048, 1144), "#101526")
+    for name, x, y in [("甲", 641, 591), ("乙", 1124, 671), ("丙", 674, 819), ("剑", 715, 591), ("剑", 940, 591)]:
+        image.paste(tiles[name].resize((62, 62)), (x - 31, y - 31))
+    for index, name in enumerate("乙丙甲"):
+        image.paste(tiles[name].resize((34, 34)), (102 + 47 * index, 612))
+    cards = [{"name": name} for name in "甲乙丙剑弓"]
+    _positions(image, portraits, cards, 1)
+    assert [(card.get("row"), card.get("col")) for card in cards] == [
+        (1, 1), (2, 7), (4, 1), (None, None), (None, None),
+    ]
+    assert _steps(image, portraits, 1) == [{"step": 1, "units": ["乙", "丙", "甲"]}]
+
+
+def test_level_reader_requires_two_agreeing_crops_and_increasing_labels():
+    from plugin.plugins.jcc_yui_companion.board_guides import read_levels
+
+    image = Image.new("RGB", (1280, 720), "#101526")
+    steps = [{"step": i + 1, "units": ["甲"] * 10} for i in range(3)]
+    for response in ([('8', .98)] * 6, [("6", .81)] * 6, [("9", .99)] * 2, None):
+        read_levels(image, steps, Mock(return_value=(response, None)))
+        assert not any("level" in row for row in steps)
+    pairs = [("6", .96), ("6", .96), ("7", .98), ("8", .99), ("9", .96), ("9", .97)]
+    read_levels(image, steps, Mock(return_value=(pairs, None)))
+    assert [step.get("level") for step in steps] == [6, None, 9]
+
+
+def test_recommendation_rows_require_two_starred_strips_and_keep_physical_order(atlas):
+    tiles, rows, signatures = atlas
+    heroes = {k: rows[k] for k in "甲乙丙"}
+    image = Image.new("RGB", (1600, 883), "#141734")
+    reader = BoardOCR()
+    reader.engine = Mock(return_value=([], None))
+    for row, names in [(0, "甲乙丙"), (2, "丙乙甲")]:
+        top = round((259.9 + 215.37 * row) * 883 / 1130)
+        draw = ImageDraw.Draw(image)
+        for i, name in enumerate(names):
+            x = round((69.8 + 79.8 * i) * 883 / 1130)
+            image.paste(tiles[name].resize((52, 52)), (x - 26, top))
+            for delta in (-10, 0, 10):
+                draw.rectangle((x + delta - 3, top - 3, x + delta + 2, top + 3), fill="#ffcc35")
+        result = reader.read(encoded(image), heroes, {}, {}, atlas=signatures)
+        if row == 0:
+            assert result == {}
+    assert result["reference"] and set(result) == {"reference", "guide_options"}
+    assert [row["row"] for row in result["guide_options"]] == [1, 3]
+    assert [row["members"][0]["name"] for row in result["guide_options"]] == ["甲", "丙"]
+
+
+def test_an_unarmed_neighbour_can_make_a_wearer_ambiguous_on_both_captures(atlas):
+    tiles, rows, signatures = atlas
+    image = Image.new("RGB", (1280, 720), "#aad4bc")
+    draw = ImageDraw.Draw(image)
+    for x, y in ((430, 336), (454, 374)):
+        draw.rectangle((x, y, x + 48, y + 7), fill="#101426")
+        draw.rectangle((x + 1, y + 1, x + 47, y + 4), fill="#ed8e27")
+    image.paste(tiles["弓"].resize((17, 17)), (425, 347))
+    group, = worn_groups(image, Templates.select(rows, signatures))
+    assert group["crowded"] and group["equipment"] == ["弓"]
+    for marker in (True, False):
+        first, _, prior = check(group=group, marker=marker)
+        later, screen, _ = check(group=group, marker=marker, previous=prior, now=105)
+        assert "equipment" not in first["board"][0] and "equipment" not in later["board"][0]
+        assert screen["unverified_wearers"] == ["甲"]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+from collections import Counter
 from dataclasses import dataclass
 
 GRID = 8
@@ -24,24 +25,46 @@ def tile_signature(data: bytes) -> bytes:
 class Templates:
     names: tuple[str, ...]
     pixels: object
+    variants: tuple[str | None, ...]
 
     @classmethod
     def select(cls, rows: dict, signatures: dict[str, bytes]) -> Templates | None:
         import numpy as np
 
-        by_url = {}
-        for row in rows.values():
+        by_tile = {}
+        identifiers = {}
+        for key, row in rows.items():
             url = row.get("picture")
             name = row.get("name")
             if url in signatures and isinstance(name, str) and name and row.get("type") != "-1":
-                by_url.setdefault(url, set()).add(name)
-        pairs = [(next(iter(names)), signatures[url]) for url, names in by_url.items() if len(names) == 1]
+                tile = signatures[url]
+                by_tile.setdefault(tile, set()).add(name)
+                identifiers.setdefault(tile, key)
+        # A form may reuse the base artwork. Different names with an identical
+        # tile must still compete in the distance test and cause abstention.
+        pairs = [(name, tile) for tile, names in by_tile.items() for name in names]
         if len(pairs) < 2:
             return None
         data = np.frombuffer(b"".join(tile for _, tile in pairs), np.uint8).reshape(-1, GRID, GRID, 3)
-        return cls(tuple(name for name, _ in pairs), data.astype(np.int16))
+        names = tuple(name for name, _ in pairs)
+        counts = Counter(names)
+        variants = tuple(identifiers[tile] if counts[name] > 1 else None for name, tile in pairs)
+        return cls(names, data.astype(np.int16), variants)
 
     def match(self, image, left: float, top: float, side: float, *, portrait=False) -> str | None:
+        index = self._index(image, left, top, side, portrait=portrait)
+        return self.names[index] if index is not None else None
+
+    def card(self, image, left: float, top: float, side: float) -> dict | None:
+        index = self._index(image, left, top, side, portrait=True)
+        if index is None:
+            return None
+        unit = {"name": self.names[index]}
+        if variant := self.variants[index]:
+            unit["portrait_id"] = variant
+        return unit
+
+    def _index(self, image, left: float, top: float, side: float, *, portrait: bool) -> int | None:
         import numpy as np
         from PIL import Image
 
@@ -61,7 +84,7 @@ class Templates:
             limit = 27
         if scores[best] > limit or margin < 7:
             return None
-        return self.names[best]
+        return best
 
 
 def _stars(image, x: float, y: float, side: float) -> int | None:
@@ -99,25 +122,33 @@ def items_at(image, items: Templates, left: float, top: float, step: float, size
     return found
 
 
-def lineup_cards(image, portraits: Templates | None, items: Templates | None) -> list[dict]:
-    """Read only the starred summary strip on a single lineup's detail page."""
-    if not portraits or image.height < 500 or not 1.70 <= image.width / image.height <= 1.87:
-        return []
-    h = image.height
-    side, top = h * .0576, h * .2107
+def _carry_badge(image, x: float, top: float, side: float) -> bool:
+    import numpy as np
+
+    bounds = (x - .575 * side, top + .15 * side, x - .35 * side, top + .41 * side)
+    with image.crop(tuple(round(v) for v in bounds)) as patch:
+        r, g, b = np.asarray(patch).astype(np.int16).transpose(2, 0, 1)
+    yellow = (r > 170) & (g > 140) & (r - b > 90)
+    ink = (r < 100) & (g < 100) & (b < 100)
+    return bool(.45 <= yellow.mean() <= .85 and ink.mean() >= .07)
+
+
+def starred_row(image, portraits: Templates, items: Templates | None, centers: list[float],
+                top: float, side: float) -> list[dict]:
     cards = []
-    for slot in range(13):
-        # A wider gap follows the designated carry. Subsequent cards share a pitch.
-        x = h * (.0738 if slot == 0 else .1547 + .069 * (slot - 1))
-        name = portraits.match(image, x - side / 2, top, side, portrait=True)
-        if not name:
+    for slot, x in enumerate(centers):
+        card = portraits.card(image, x - side / 2, top, side)
+        if not card:
             continue
-        card = {"name": name}
+        if slot == 0 and _carry_badge(image, x, top, side):
+            card["carry"] = True
         if stars := _stars(image, x, top, side):
             card["stars"] = stars
-        if items and (gear := items_at(image, items, x - .515 * side, top + .84 * side, .35 * side, .333 * side)):
-            card["equipment"] = gear
-        cards.append(card)
-    if len(cards) < 3 or sum("stars" in card for card in cards) < 2:
+        cards.append((card, x))
+    if len(cards) < 3 or sum("stars" in card for card, _ in cards) < 2:
         return []
-    return cards
+    if items:
+        for card, x in cards:
+            if gear := items_at(image, items, x - .515 * side, top + .84 * side, .35 * side, .333 * side):
+                card["equipment"] = gear
+    return [card for card, _ in cards]

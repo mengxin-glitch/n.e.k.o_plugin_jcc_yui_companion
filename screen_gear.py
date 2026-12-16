@@ -25,7 +25,7 @@ def _unique_group(name: str, markers: list[dict], groups: list[dict], name_key: 
     if len(anchors) != 1:
         return None
     nearby = [group for group in groups if _near(anchors[0], group)]
-    if len(nearby) != 1 or sum(_near(marker, nearby[0]) for marker in markers) != 1:
+    if len(nearby) != 1 or nearby[0].get("crowded") or sum(_near(marker, nearby[0]) for marker in markers) != 1:
         return None
     return nearby[0]
 
@@ -88,7 +88,8 @@ def check_wearers(snapshot: dict, screen: dict, values: dict, heroes: dict, name
                     continue
             else:
                 matches = [row for row in groups if _claims(row, name_key) == gear]
-                if markers or len(matches) != 1 or loadouts[gear] != 1 or not snapshot.get("round"):
+                if (markers or len(matches) != 1 or matches[0].get("crowded")
+                        or loadouts[gear] != 1 or not snapshot.get("round")):
                     uncertain.append(unit["name"])
                     continue
                 candidate = matches[0]

@@ -5,7 +5,7 @@ import { Explain, fieldStyle, theme, Pane, Chip, ScoreBar } from "./tactics-kit"
 const boardRows = [0, 1, 2, 3]
 const boardColumns = [0, 1, 2, 3, 4, 5, 6]
 
-function BoardGrid({ units, t }: { units: BoardUnit[]; t: Translate }) {
+export function BoardGrid({ units, t, observed = false }: { units: BoardUnit[]; t: Translate; observed?: boolean }) {
   const [flipped, setFlipped] = useState(false)
   const rows = flipped ? [...boardRows].reverse() : boardRows
   const cell = (row: number, col: number) => units.find((unit) => unit.row === row && unit.col === col)
@@ -13,7 +13,7 @@ function BoardGrid({ units, t }: { units: BoardUnit[]; t: Translate }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-        <span style={{ fontSize: "12px", opacity: 0.75 }}>{t("tactics.boardHint")}</span>
+        <span style={{ fontSize: "12px", opacity: 0.75 }}>{t(observed ? "tactics.guideBoard" : "tactics.boardHint")}</span>
         <Button onClick={() => { setFlipped(!flipped) }}>{t("tactics.boardFlip")}</Button>
       </div>
       <div className="jcc-board" style={{
@@ -81,7 +81,7 @@ function BoardGrid({ units, t }: { units: BoardUnit[]; t: Translate }) {
           </div>
         ))}
       </div>
-      <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: "7px" }}>
+      {!observed && <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: "7px" }}>
         <Chip tone="gold">{t("tactics.boardCarry")}</Chip>
         {units.filter((unit) => unit.items.length).map((unit, index) => (
           <div key={`${unit.hero}-${index}`} style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
@@ -115,7 +115,7 @@ function BoardGrid({ units, t }: { units: BoardUnit[]; t: Translate }) {
             })}
           </div>
         ))}
-      </div>
+      </div>}
     </div>
   )
 }

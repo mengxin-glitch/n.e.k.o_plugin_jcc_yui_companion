@@ -42,7 +42,7 @@ COMPANION_TOOL_DESCRIPTION = (
     "需要看画面时按玩家指示选 look 或 watch。观察结果会另行送达，等实际收到画面再评论。"
     "问当前装备、商店、金币、回合先用 status 查 local_board。age 是秒数，item_bar 是左侧栏候选。"
     "问谁在场上、备战席、几星或谁穿了什么时用 status 查 roster，缺少记录再请玩家确认或重新看棋盘。"
-    "问眼前攻略里谁穿什么时用 status 查 local_board.guide_units。攻略推荐只用于讨论目标。"
+    "问攻略站位、主C或出装用 status 查 local_board.guide_units，几级上什么看 guide_steps，比较各行看 guide_options。"
     "问现在买哪张能升星时核对 shop_upgrades 里的张数、总价和余钱，结合 jcc_coach 的留钱建议。"
     "追问能合什么时再查一次 status，只按这次的 possible_recipes 说候选组合。"
     "只报告读到的字段，缺失就说没看清。装备归属、商店是否买走及棋盘归属都要核实，玩家口述优先。"

@@ -44,7 +44,10 @@ def worn_groups(image, items: Templates | None) -> list[dict]:
     if items is None or image.height < 480:
         return []
     groups = []
-    for left, bottom, width in _bars(image):
+    bars = _bars(image)
+    centers = [(round(100 * (left + width / 2) / image.width), round(100 * (bottom - width * .09) / image.height))
+               for left, bottom, width in bars]
+    for index, (left, bottom, width) in enumerate(bars):
         # The three item slots start slightly left of the bar; never search
         # outward into a neighbouring unit or use icons from the loose rail.
         x = left - .11 * width
@@ -53,6 +56,10 @@ def worn_groups(image, items: Templates | None) -> list[dict]:
             continue
         gear = items_at(image, items, x, y, width * .375, width * .345)
         if gear:
-            groups.append({"x": round(100 * (left + width / 2) / image.width),
-                           "y": round(100 * (bottom - width * .09) / image.height), "equipment": gear})
+            cx, cy = centers[index]
+            group = {"x": cx, "y": cy, "equipment": gear}
+            # Even a bar without items can share the marker's uncertainty area.
+            if any(i != index and abs(cx - ox) <= 4 and abs(cy - oy) <= 6 for i, (ox, oy) in enumerate(centers)):
+                group["crowded"] = True
+            groups.append(group)
     return sorted(groups, key=lambda group: (group["y"], group["x"]))[:16]

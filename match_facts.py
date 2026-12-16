@@ -23,6 +23,8 @@ class RosterFact(Fact):
     value: tuple[dict, ...]
     # The base clock still applies to every field that the player did not mention.
     confirmed: dict[int, dict[str, float]] = field(default_factory=dict)
+    # An omitted unit carried over from a correction has no new screen timestamp.
+    unseen: frozenset[int] = frozenset()
 
     def correct(self, index: int, member: dict, changes: dict, now: float) -> RosterFact:
         members = list(self.value)
@@ -55,15 +57,17 @@ class RosterFact(Fact):
     def fresh(self, now: float, lifetime: float) -> RosterFact | None:
         if self.source == "screen" and now - self.observed_at > SCREEN_INVENTORY_TTL:
             self = self.discard_screen_gear()
-        if not self.confirmed:
+        if not self.confirmed and not self.unseen:
             return self if now - self.observed_at <= lifetime else None
         base_valid = now - self.observed_at <= lifetime
-        members, confirmed = [], {}
+        members, confirmed, unseen = [], {}, set()
         for index, unit in enumerate(self.value):
             times = self.confirmed.get(index, {})
             active = {k: t for k, t in times.items() if now - t <= lifetime}
-            if not base_valid and not active:
+            if not active and (not base_valid or index in self.unseen):
                 continue
+            if index in self.unseen:
+                unseen.add(len(members))
             if active:
                 confirmed[len(members)] = active
             member = {key: unit[key] for key in ("name", "form") if key in unit}
@@ -72,9 +76,9 @@ class RosterFact(Fact):
                 if key in unit and now - times.get(clock, self.observed_at) <= lifetime:
                     member[key] = unit[key]
             members.append(member)
-        if not members and not base_valid:
+        if not members and (not base_valid or self.unseen):
             return None
-        return replace(self, value=tuple(members), confirmed=confirmed)
+        return replace(self, value=tuple(members), confirmed=confirmed, unseen=frozenset(unseen))
 
     def observation(self, now: float, lifetime: float) -> dict:
         stamps = [t for times in self.confirmed.values() for t in times.values()]
@@ -126,4 +130,5 @@ class RosterFact(Fact):
                 merged.pop("equipment_complete", None)
             result[target] = merged
             confirmed[target] = recent
-        return RosterFact(tuple(result), now, "screen", confirmed)
+        unseen = frozenset(range(len(members), len(result)))
+        return RosterFact(tuple(result), now, "screen", confirmed, unseen)

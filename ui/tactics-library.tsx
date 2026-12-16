@@ -110,18 +110,27 @@ export function EquipmentCard({ action, result, t, onResult, onError, explain }:
   )
 }
 
-function SearchEntryCard({ entry, t }: { entry: SearchEntry; t: Translate; key?: string }) {
+function SearchEntryCard({ entry, t, origin }: { entry: SearchEntry; t: Translate; key?: string; origin?: string }) {
+  const artwork = (url: string, side: number) => (
+    <img alt="" width={side} height={side} key={url} src={origin ? new URL(url, origin).href : url}
+      style={{ objectFit: "contain", background: "#142530", borderRadius: "6px", flexShrink: 0 }}
+      onError={event => { event.currentTarget.style.display = "none" }} />
+  )
   return (
     <Card>
       <Stack gap={6}>
         <Inline gap={8} wrap align="center">
+          {entry.image_url && artwork(entry.image_url, 46)}
           <Heading>{entry.name}</Heading>
           <StatusBadge tone="default">{entry.type}</StatusBadge>
           {entry.cost != null && <StatusBadge tone="default">{t("tactics.entryCost", { value: entry.cost })}</StatusBadge>}
           {entry.rarity && <StatusBadge tone="default">{t("tactics.entryRarity", { value: entry.rarity })}</StatusBadge>}
         </Inline>
         {!!entry.traits?.length && <Text>{t("tactics.entryTraits", { value: entry.traits.join(" · ") })}</Text>}
-        {entry.ability && <Text>{t("tactics.entryAbility", { value: entry.ability })}</Text>}
+        {entry.ability && <Inline gap={8} align="center" wrap>
+          {entry.ability_url && artwork(entry.ability_url, 28)}
+          <Text>{t("tactics.entryAbility", { value: entry.ability })}</Text>
+        </Inline>}
         {!!entry.recipe?.length && <Text>{t("tactics.entryRecipe", { value: entry.recipe.join(" + ") })}</Text>}
         {entry.stats && <Text>{entry.stats}</Text>}
         {entry.thresholds && <Text>{t("tactics.entryThresholds", { value: entry.thresholds })}</Text>}
@@ -136,7 +145,8 @@ function SearchEntryCard({ entry, t }: { entry: SearchEntry; t: Translate; key?:
   )
 }
 
-export function SearchCard({ action, result, role, t, onResult, onError }: {
+export function SearchCard({ action, result, role, t, origin, onResult, onError }: {
+  origin?: string
   action: EquipmentAction
   result?: SearchResult | null
   role: string
@@ -181,7 +191,7 @@ export function SearchCard({ action, result, role, t, onResult, onError }: {
               <Text>{t("tactics.searchMissing", { categories: result.unavailable_categories.join(" · ") })}</Text>
             )}
             {result.entries.length
-              ? result.entries.map((entry, index) => <SearchEntryCard key={`${entry.type}-${entry.name}-${index}`} entry={entry} t={t} />)
+              ? result.entries.map((entry, index) => <SearchEntryCard key={`${entry.type}-${entry.name}-${index}`} entry={entry} t={t} origin={origin} />)
               : result.status && result.status !== "ok" && (
                 <Text>{t(`tactics.searchStatus.${result.status}`, { query: result.query, defaultValue: result.message ?? "" })}</Text>
               )}

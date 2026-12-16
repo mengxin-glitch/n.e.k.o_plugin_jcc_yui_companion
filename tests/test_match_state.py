@@ -258,3 +258,23 @@ def test_equipment_from_a_screen_expires_before_unit_identity_and_spoken_correct
     assert match.view(7.1)[0]["board"] == [{"name": "甲", "stars": 2}, {"name": "乙", "equipment": ["青龙刀"]}]
     assert match.discard_screen_inventory(3, {})
     assert match.view(3)[0]["board"] == match.view(7.1)[0]["board"]
+
+
+def test_partial_screen_only_retains_an_unseen_unit_while_its_correction_is_active():
+    match = MatchContext()
+    match.update({"board": ({"name": "甲"},)}, "screen", 100)
+    match.update_stars(({"name": "甲", "stars": 2},), 110)
+    match.update_equipment(({"name": "甲", "equipment": ["羊刀"]},), carry_reported=False, now=115)
+    match.update({"board": ({"name": "乙"},)}, "screen", 140)
+    match.prune(166)
+    assert match.view(166)[0]["board"] == [{"name": "乙"}, {"name": "甲", "equipment": ["羊刀"]}]
+    assert match.view(171)[0]["board"] == [{"name": "乙"}]
+
+
+def test_seen_again_or_moved_is_independent_of_a_partial_screen_correction():
+    match = MatchContext()
+    match.update({"board": ({"name": "甲"},)}, "screen", 100)
+    match.update_equipment(({"name": "甲", "equipment": ["羊刀"]},), carry_reported=False, now=105)
+    match.update({"board": ({"name": "乙"},)}, "screen", 110)
+    match.update({"board": ({"name": "甲"}, {"name": "乙"})}, "screen", 130)
+    assert match.view(161)[0]["board"] == [{"name": "甲"}, {"name": "乙"}]

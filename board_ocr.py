@@ -7,7 +7,8 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
-from .board_portraits import Templates, lineup_cards
+from .board_guides import read_guide, read_levels
+from .board_portraits import Templates
 from .board_shop import read_shop
 from .board_wearers import worn_groups
 from .catalogue_entries import normalize
@@ -170,8 +171,14 @@ class BoardOCR:
         with image:
             items = Templates.select(equipment, atlas) if atlas else None
             portraits = Templates.select(heroes, atlas) if atlas else None
-            if cards := lineup_cards(image, portraits, items):
-                return {"reference": True, "guide_units": cards}
+            if guide := read_guide(image, portraits, items):
+                if guide.get("guide_steps") and image.height >= 660:
+                    try:
+                        self.prepare()
+                        read_levels(image, guide["guide_steps"], getattr(self.engine, "text_rec", None))
+                    except (ImportError, RuntimeError, OSError):
+                        pass  # Missing OCR must not erase a verified board layout.
+                return guide
             groups = worn_groups(image, items)
             if on_groups and groups:
                 on_groups(groups)

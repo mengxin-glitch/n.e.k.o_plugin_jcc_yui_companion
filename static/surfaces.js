@@ -1089,6 +1089,14 @@ const require = (name) => name === "@neko/plugin-ui" ? window.NekoUiKit : module
 
 
 
+
+
+
+
+
+
+
+
 ; exports.sections = sections
 
  const advisorTopics = ["craft", "loadout", "strength", "augments", "emblems", "stars"]
@@ -1363,18 +1371,27 @@ function assignmentLabel(choice, t) {
   )
 } exports.EquipmentCard = EquipmentCard;
 
-function SearchEntryCard({ entry, t }) {
+function SearchEntryCard({ entry, t, origin }) {
+  const artwork = (url, side) => (
+    h('img', { alt: "", width: side, height: side, key: url, src: origin ? new URL(url, origin).href : url,
+      style: { objectFit: "contain", background: "#142530", borderRadius: "6px", flexShrink: 0 },
+      onError: event => { event.currentTarget.style.display = "none" },} )
+  )
   return (
     h(_pluginui.Card, null
       , h(_pluginui.Stack, { gap: 6,}
         , h(_pluginui.Inline, { gap: 8, wrap: true, align: "center",}
+          , entry.image_url && artwork(entry.image_url, 46)
           , h(_pluginui.Heading, null, entry.name)
           , h(_pluginui.StatusBadge, { tone: "default",}, entry.type)
           , entry.cost != null && h(_pluginui.StatusBadge, { tone: "default",}, t("tactics.entryCost", { value: entry.cost }))
           , entry.rarity && h(_pluginui.StatusBadge, { tone: "default",}, t("tactics.entryRarity", { value: entry.rarity }))
         )
         , !!_optionalChain([entry, 'access', _22 => _22.traits, 'optionalAccess', _23 => _23.length]) && h(_pluginui.Text, null, t("tactics.entryTraits", { value: entry.traits.join(" · ") }))
-        , entry.ability && h(_pluginui.Text, null, t("tactics.entryAbility", { value: entry.ability }))
+        , entry.ability && h(_pluginui.Inline, { gap: 8, align: "center", wrap: true,}
+          , entry.ability_url && artwork(entry.ability_url, 28)
+          , h(_pluginui.Text, null, t("tactics.entryAbility", { value: entry.ability }))
+        )
         , !!_optionalChain([entry, 'access', _24 => _24.recipe, 'optionalAccess', _25 => _25.length]) && h(_pluginui.Text, null, t("tactics.entryRecipe", { value: entry.recipe.join(" + ") }))
         , entry.stats && h(_pluginui.Text, null, entry.stats)
         , entry.thresholds && h(_pluginui.Text, null, t("tactics.entryThresholds", { value: entry.thresholds }))
@@ -1389,7 +1406,8 @@ function SearchEntryCard({ entry, t }) {
   )
 }
 
- function SearchCard({ action, result, role, t, onResult, onError }
+ function SearchCard({ action, result, role, t, origin, onResult, onError }
+
 
 
 
@@ -1434,7 +1452,7 @@ function SearchEntryCard({ entry, t }) {
               h(_pluginui.Text, null, t("tactics.searchMissing", { categories: result.unavailable_categories.join(" · ") }))
             )
             , result.entries.length
-              ? result.entries.map((entry, index) => h(SearchEntryCard, { key: `${entry.type}-${entry.name}-${index}`, entry: entry, t: t,} ))
+              ? result.entries.map((entry, index) => h(SearchEntryCard, { key: `${entry.type}-${entry.name}-${index}`, entry: entry, t: t, origin: origin,} ))
               : result.status && result.status !== "ok" && (
                 h(_pluginui.Text, null, t(`tactics.searchStatus.${result.status}`, { query: result.query, defaultValue: _nullishCoalesce(result.message, () => ( "")) }))
               )
@@ -1571,7 +1589,7 @@ var _tacticskit = require('./tactics-kit');
 const boardRows = [0, 1, 2, 3]
 const boardColumns = [0, 1, 2, 3, 4, 5, 6]
 
-function BoardGrid({ units, t }) {
+ function BoardGrid({ units, t, observed = false }) {
   const [flipped, setFlipped] = _pluginui.useState.call(void 0, false)
   const rows = flipped ? [...boardRows].reverse() : boardRows
   const cell = (row, col) => units.find((unit) => unit.row === row && unit.col === col)
@@ -1579,7 +1597,7 @@ function BoardGrid({ units, t }) {
   return (
     h('div', { style: { display: "flex", flexDirection: "column", gap: "8px" },}
       , h('div', { style: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" },}
-        , h('span', { style: { fontSize: "12px", opacity: 0.75 },}, t("tactics.boardHint"))
+        , h('span', { style: { fontSize: "12px", opacity: 0.75 },}, t(observed ? "tactics.guideBoard" : "tactics.boardHint"))
         , h(_pluginui.Button, { onClick: () => { setFlipped(!flipped) },}, t("tactics.boardFlip"))
       )
       , h('div', { className: "jcc-board", style: {
@@ -1647,7 +1665,7 @@ function BoardGrid({ units, t }) {
           )
         ))
       )
-      , h('div', { style: { display: "flex", flexDirection: "column", alignItems: "flex-start", gap: "7px" },}
+      , !observed && h('div', { style: { display: "flex", flexDirection: "column", alignItems: "flex-start", gap: "7px" },}
         , h(_tacticskit.Chip, { tone: "gold",}, t("tactics.boardCarry"))
         , units.filter((unit) => unit.items.length).map((unit, index) => (
           h('div', { key: `${unit.hero}-${index}`, style: { display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" },}
@@ -1684,7 +1702,7 @@ function BoardGrid({ units, t }) {
       )
     )
   )
-}
+} exports.BoardGrid = BoardGrid;
 
  function SeasonPicks({ entries, pick, t, onResult, onError, explain }
 
@@ -2458,6 +2476,7 @@ const exports = {};
 const module = { exports };
 const require = (name) => name === "@neko/plugin-ui" ? window.NekoUiKit : modules[name];
 "use strict";Object.defineProperty(exports, "__esModule", {value: true}); function _nullishCoalesce(lhs, rhsFn) { if (lhs != null) { return lhs; } else { return rhsFn(); } } function _optionalChain(ops) { let lastAccessLHS = undefined; let value = ops[0]; let i = 1; while (i < ops.length) { const op = ops[i]; const fn = ops[i + 1]; i += 2; if ((op === 'optionalAccess' || op === 'optionalCall') && value == null) { return undefined; } if (op === 'access' || op === 'optionalAccess') { lastAccessLHS = value; value = fn(value); } else if (op === 'call' || op === 'optionalCall') { value = fn((...args) => value.call(lastAccessLHS, ...args)); lastAccessLHS = undefined; } } return value; }var _pluginui = require('@neko/plugin-ui');
+var _tacticslineups = require('./tactics-lineups');
 
 
  function UnitGroup({ group, location, t, origin }
@@ -2506,6 +2525,7 @@ const require = (name) => name === "@neko/plugin-ui" ? window.NekoUiKit : module
               , h('div', { style: { minWidth: 0 },}
                 , h('div', { style: { display: "flex", alignItems: "baseline", gap: "5px", flexWrap: "wrap", fontSize: "14px" },}
                   , h('strong', null, [unit.form, unit.name].filter(Boolean).join(" "))
+                  , unit.carry && h('span', { style: { color: "#ffcf73", fontSize: "12px" },}, t("tactics.boardCarryUnit"))
                   , unit.stars && h('span', { style: { color: "#ffcf73", letterSpacing: "1px", fontSize: "12px" },}, "★".repeat(unit.stars))
                 )
                 , h('div', { style: { display: "flex", gap: "4px 7px", marginTop: "4px", flexWrap: "wrap", fontSize: "12px", color: "#c8d6dc" },}
@@ -2531,6 +2551,74 @@ const require = (name) => name === "@neko/plugin-ui" ? window.NekoUiKit : module
     )
   )
 } exports.UnitGroup = UnitGroup;
+
+ function GuideReading({ guide, t, origin }
+
+) {
+  const [row, setRow] = _pluginui.useState.call(void 0, 0)
+  const [expired, setExpired] = _pluginui.useState.call(void 0, 0)
+  const deadline = guide.until_ms
+  _pluginui.useEffect.call(void 0, () => {
+    const timer = setTimeout(() => setExpired(deadline), Math.max(0, deadline - Date.now()))
+    return () => clearTimeout(timer)
+  }, [deadline])
+  if (deadline <= Date.now() || expired === deadline) return null
+  const options = _nullishCoalesce(guide.options, () => ( []))
+  const current = _nullishCoalesce(_nullishCoalesce(options.find(option => option.row === row), () => ( options[0])), () => ( guide))
+  const source = (url) => origin ? new URL(url, origin).href : url
+  const board = []
+  for (const unit of current.members) {
+    if (!unit.row || !unit.col) continue
+    board.push({
+      hero: [unit.form, unit.name].filter(Boolean).join(" "), carry: Boolean(unit.carry),
+      row: unit.row - 1, col: unit.col - 1,
+      portrait_url: unit.portrait_url ? source(unit.portrait_url) : undefined,
+      items: unit.items.map(item => item.name),
+      item_icons: unit.items.flatMap(item => item.url ? [{ name: item.name, url: source(item.url) }] : []),
+    })
+  }
+  return (
+    h('div', { className: "jcc-guide-reading",}
+      , options.length > 0 && h('div', { style: { display: "grid", gap: "6px" },}
+        , h('strong', { style: { color: "#ffda88" },}, t("tactics.guideOptions"))
+        , options.map(option => {
+          const carry = option.members.find(member => member.carry)
+          const selected = current === option
+          return (
+            h('button', { key: option.row, type: "button", 'aria-pressed': selected, onClick: () => setRow(option.row),
+              style: { display: "flex", gap: "6px 10px", flexWrap: "wrap", alignItems: "center", cursor: "pointer",
+                padding: "8px 10px", borderRadius: "8px", textAlign: "left", color: "#ecf4f6", font: "inherit",
+                border: selected ? "1px solid #70dbc1" : "1px solid #405461", background: selected ? "#1e4244" : "#14242e" },}
+              , h('strong', null, t("tactics.guideRow", { row: option.row }))
+              , carry && h('span', { style: { color: "#ffda88" },}, t("tactics.boardCarryUnit"), " · "  , carry.name)
+              , h('span', { style: { display: "flex", flexWrap: "wrap", gap: "3px" },}
+                , option.members.map((member, index) => member.portrait_url ? (
+                  h('img', { key: index, src: source(member.portrait_url), alt: member.name, title: member.name, width: 27, height: 27,
+                    style: { borderRadius: "4px", border: member.carry ? "1px solid #ffda88" : "1px solid transparent" },} )
+                ) : h('span', { key: index,}, member.name))
+              )
+              , !!_optionalChain([option, 'access', _6 => _6.matching_units, 'optionalAccess', _7 => _7.length]) && h('span', { style: { color: "#8ee3cf" },}
+                , t("tactics.guideMatches", { names: option.matching_units.join(" · ") })
+              )
+            )
+          )
+        })
+      )
+      , board.length > 0 && h(_tacticslineups.BoardGrid, { units: board, t: t, observed: true,} )
+      , !!_optionalChain([guide, 'access', _8 => _8.steps, 'optionalAccess', _9 => _9.length]) && h('div', { className: "jcc-guide-steps", style: { display: "grid", gap: "5px", marginTop: "10px" },}
+        , h('strong', { style: { color: "#ffda88" },}, t("tactics.guideSteps"))
+        , guide.steps.map(step => (
+          h('div', { key: step.step, style: { display: "flex", alignItems: "baseline", gap: "9px", background: "#14252f", padding: "6px 9px", borderRadius: "6px" },}
+            , h('strong', { style: { whiteSpace: "nowrap", color: "#90e2d0" },}, step.level
+              ? t("tactics.guideLevel", { level: step.level }) : t("tactics.guideStep", { step: step.step }))
+            , h('span', null, step.units.join(" · "))
+          )
+        ))
+      )
+      , h(UnitGroup, { group: current, location: "guide", origin: origin, t: t,} )
+    )
+  )
+} exports.GuideReading = GuideReading;
 
  function MatchRoster({ roster, t, origin }) {
   return (
@@ -2641,6 +2729,7 @@ function LocalReading({ reading, state, t, origin }
                 , reading.worn_groups.map((group, index) => (
                   h('span', { key: index, style: { background: "#13232b", padding: "3px 8px", borderRadius: "5px" },}
                     , group.equipment.join(" · ")
+                    , group.crowded && h('span', { style: { color: "#ffdb91" },}, " · "  , t("tactics.crowded"))
                   )
                 ))
               )
@@ -2649,7 +2738,7 @@ function LocalReading({ reading, state, t, origin }
           , h(RecipeOptions, { state: state, t: t,} )
         )
       ) : reading.status === "reference" ? (
-        state.guide ? h(_tacticsroster.UnitGroup, { group: state.guide, location: "guide", t: t, origin: origin,} )
+        state.guide ? h(_tacticsroster.GuideReading, { guide: state.guide, t: t, origin: origin,} )
           : h('span', null, t("tactics.referencePage"))
       ) : reading.status === "lobby" ? (
         h('span', null, t("panel.lobby"))
@@ -3161,13 +3250,13 @@ function MatchRecap({ rows, t, role }) {
         , current === "library" && (
           h(Fragment, null
             , searchCatalogue && (
-              h(_tacticslibrary.SearchCard, { action: searchCatalogue, result: _optionalChain([state, 'optionalAccess', _101 => _101.search]), role: role, t: t, onResult: clearError, onError: showError,} )
+              h(_tacticslibrary.SearchCard, { action: searchCatalogue, result: _optionalChain([state, 'optionalAccess', _101 => _101.search]), origin: _optionalChain([props, 'access', _102 => _102.host, 'optionalAccess', _103 => _103.origin]), role: role, t: t, onResult: clearError, onError: showError,} )
             )
             , h(_tacticslibrary.CatalogueCard, {
               action: refreshCatalogue,
-              status: _optionalChain([state, 'optionalAccess', _102 => _102.catalogue]),
-              icons: _optionalChain([state, 'optionalAccess', _103 => _103.item_icons]),
-              refresh: _optionalChain([state, 'optionalAccess', _104 => _104.catalogue_refresh]),
+              status: _optionalChain([state, 'optionalAccess', _104 => _104.catalogue]),
+              icons: _optionalChain([state, 'optionalAccess', _105 => _105.item_icons]),
+              refresh: _optionalChain([state, 'optionalAccess', _106 => _106.catalogue_refresh]),
               t: t,
               onResult: clearError,
               onError: showError,}

@@ -9,15 +9,15 @@
   },
   "sources": {
     "ui/panel.tsx": "72c63d3fe2be360348c6a537458d3393f08ba2ba7bb3c9c879b249784901725c",
-    "ui/tactics-types.tsx": "98037f1c1bdc50dfc5d8323a026f3a38d0c8efe131dcd6a9ce55c4c77395eda1",
+    "ui/tactics-types.tsx": "82a93945a36b51ee4f6cae70d10db7933feb999d8f5daa2eaa35b947739f30ea",
     "ui/tactics-kit.tsx": "90c6a3e3004b6136cc1116d024a8280abe63a542378a08a7eec4905a9db6da4c",
-    "ui/tactics-library.tsx": "46ac98e81a3ad3fcc25cb0c816801a1b73667430e99824a85d68c7a67dbde44f",
-    "ui/tactics-lineups.tsx": "ae120f926b322d045a470b81b9814f3ef87ec8faf8b83bb82aa83d691669cb0d",
+    "ui/tactics-library.tsx": "5f555c09bb147e93b992a1e98aa956abb1b90eadd52c45fe52fc8d3599bb54b7",
+    "ui/tactics-lineups.tsx": "b603855773356352dcdbb3084013e6972341305d6313461055b529266f2c5f8f",
     "ui/tactics-advisor.tsx": "d4ce80ba1206ec1139ea67f3abcacaf543fdc266ba1b92ca63c25a7374f40a8c",
-    "ui/tactics-roster.tsx": "898263df512b534b28dcbe0c790ef2ff1b10a2d24cee8ee3707d22ed7d4c0643",
-    "ui/tactics.tsx": "97fd555725ede61a2dcb2e5eb8d1a2c1a75dcfe8b8b620048001d3fccf51edca",
+    "ui/tactics-roster.tsx": "f904d5ba284c187d1de8653b00d6fdbae653205f979c2f24b664e05cb7e90c4e",
+    "ui/tactics.tsx": "1f599160082da5de56a51fb582a5bbbfe418114bd580c40b41bd7fcdf8bf846b",
     "ui/desktop.tsx": "ff8496c3c21e751927de5d1973a6053f06020343797c7dfd31628f0621d2ebe9",
-    "i18n/en.json": "7ca71a0ae9cfb13f0a323c86e63b06a8503b75d4c35714d459e410b85ba77338",
-    "i18n/zh-CN.json": "09376908a026f6f6ba75b9c8cbd5e521e899fde75618f67bb1b7e82e7695d1bf"
+    "i18n/en.json": "882d9c37c2ff0ac4a9c1adbddba98506479115bfbca18962213d1c95758072d7",
+    "i18n/zh-CN.json": "53aa21328e3486dcdc2f64ce042f5b8a4508e0ab42404639e34ee113b1e5424d"
   }
 }

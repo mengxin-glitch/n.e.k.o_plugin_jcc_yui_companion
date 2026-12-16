@@ -46,7 +46,7 @@ class ReferencePack:
         return self.season, {key: self.tables[key] for key in resources if key in self.tables}, result
 
 
-def _images(root: Path, files: dict) -> tuple[dict[str, str], dict[str, bytes]]:
+def _images(root: Path, files: dict, recognition_urls: set) -> tuple[dict[str, str], dict[str, bytes]]:
     approved, signatures = {}, {}
     for url, metadata in files.items():
         if not official_asset(url) or not isinstance(metadata, dict):
@@ -64,7 +64,7 @@ def _images(root: Path, files: dict) -> tuple[dict[str, str], dict[str, bytes]]:
             continue
         if digest == metadata.get("sha256") and name.startswith(digest[:20]):
             approved[url] = f"/plugin/jcc_yui_companion/ui/atlas/{name}"
-            if tile := tile_signature(data):
+            if url in recognition_urls and (tile := tile_signature(data)):
                 signatures[url] = tile
     return approved, signatures
 
@@ -96,5 +96,7 @@ def load_pack(root: Path = ROOT) -> ReferencePack | None:
     sources = icon_sources(tables["equipurl"])
     signatures = read_signatures(raw.get("icons"), season, sources)
     icons = {name: (sources[name], data) for name, data in signatures.items()}
-    images, tiles = _images(root, raw["files"])
+    recognition_urls = {row.get("picture") for key in ("herourl", "equipurl") for row in tables[key].values()
+                        if str(row.get("type")) != "-1"}
+    images, tiles = _images(root, raw["files"], recognition_urls)
     return ReferencePack(season, raw["checked"], tables, images, icons, tiles)

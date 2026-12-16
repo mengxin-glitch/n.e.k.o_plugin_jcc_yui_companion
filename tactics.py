@@ -13,9 +13,10 @@ from .advisor import advice_facts, topic_facts
 from .advisor import clean_request as clean_advisor_request
 from .bilibili import BilibiliSearch
 from .board_equipment import SCREEN_INVENTORY_TTL
+from .catalogue_art import illustrated_entries
 from .catalogue_entries import NameKey, canonical_name, name_key_for, normalize
 from .equipment import cached_equipment, clean_request, equipment_facts
-from .match_roster import local_lineups, recorded_roster, roster_cards
+from .match_roster import guide_cards, local_lineups, recorded_roster, roster_cards
 from .personas import PERSONAS
 from .prompts import EXPLANATION_GUIDE
 from .reactions import OUTCOME_LABELS, REACTION_GUIDE
@@ -410,14 +411,13 @@ class TacticsPanel:
             recipes = reader.chat_recipes(now) if reader and not checking_match and not ended else []
             upgrades = reader.shop_options(now, facts) if reader and not checking_match and not ended else []
             deadline = 0
-            if recipes or (reading and (reading.get("shop") or reading.get("worn_groups") or reading.get("guide_units"))):
+            has_guide = reading and (reading.get("guide_units") or reading.get("guide_options"))
+            if recipes or has_guide or (reading and (reading.get("shop") or reading.get("worn_groups"))):
                 remaining = reader.reading.observed_at + SCREEN_INVENTORY_TTL - time.monotonic()
                 deadline = int((wall_time() + remaining) * 1000)
             guide = None
-            if reading and reading.get("guide_units") and not checking_match and not ended:
-                group = {"members": reading["guide_units"], "age_seconds": reading["age"], "complete": False}
-                guide = roster_cards({"guide": group}, self.references.catalogue, wall_time())["guide"]
-                guide["until_ms"] = deadline
+            if has_guide and not checking_match and not ended:
+                guide = guide_cards(reading, self.references.catalogue, deadline)
             worn = [
                 {key: member[key] for key in ("name", "form", "equipment") if key in member}
                 for member in facts.get("board", ()) if member.get("equipment")
@@ -592,7 +592,7 @@ class TacticsPanel:
             "query": query,
             "category": category,
             **{key: result[key] for key in SEARCH_RESULT_FIELDS if key in result},
-            "entries": entries,
+            "entries": illustrated_entries(entries, result, self.references.catalogue),
         }
         if result.get("unavailable_categories"):
             search["unavailable_categories"] = result["unavailable_categories"]

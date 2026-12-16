@@ -858,7 +858,7 @@ class CompanionSession:
                     result["vision_tokens"] = self._panel_tokens.copy()
                 if self.local_board and (reading := self.local_board.view(now, for_chat=not from_panel)):
                     result["local_board"] = reading
-                    if not from_panel and any(reading.get(field) for field in ("guide_units", "worn_groups", "item_bar")):
+                    if not from_panel and any(reading.get(field) for field in ("guide_units", "guide_options", "worn_groups", "item_bar")):
                         result["chat_names"] = chat_names_for(self.local_board.catalogue.cached_season())
                     if not from_panel and reading.get("item_bar"):
                         result["answer_guide"] = ITEM_BAR_GUIDE

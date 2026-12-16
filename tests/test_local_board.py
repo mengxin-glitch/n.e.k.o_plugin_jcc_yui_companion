@@ -1005,3 +1005,32 @@ def test_same_picture_after_player_correction_does_not_repeat_the_original_gear(
     assert repeat["facts"]["board"][0]["equipment"] == ["青龙刀"]
     assert "羊刀" not in str(repeat["screen"]) and "worn_groups" not in repeat
     assert repeat["screen"]["board_basis"] == "player_confirmed"
+
+
+def test_recommendations_and_level_steps_are_scoped_to_the_verified_guide_frame(board):
+    session, reader = board.session, board.reader
+    now = time.monotonic()
+    session.match.update({"round": "3-2", "board": ({"name": "安妮"},), "bench": ({"name": "金克丝"},)}, "player", now - 2)
+    before = session.match.view(now)[0]
+    session.screen_observation = ScreenObservation("options", now, requested=True, fingerprint=FRAME.fingerprint)
+    options = [{"row": 1, "members": [{"name": "金克丝", "equipment": ["羊刀"], "carry": True}]},
+               {"row": 3, "members": [{"name": "李青"}, {"name": "安妮"}]}]
+    reader.reading = BoardReading({"reference": True, "guide_options": options}, now, FRAME.fingerprint, reader._context(), "")
+    result = asyncio.run(board.coach.coach(
+        focus="position", source="screen", observation_id="options", screen_context={"view": "own_board", "evidence": "误报"},
+        snapshot={"round": "4-2", "gold": 0, "health": 0, "board": [{"name": "李青"}]},
+    ))
+    assert result["status"] == "reference" and result["guide_options"][0]["matching_units"] == ["金克丝"]
+    assert result["guide_options"][1]["matching_units"] == ["安妮"] and "matching_units" not in options[0]
+    panel = board.panel.state()
+    assert [row["row"] for row in panel["guide"]["options"]] == [1, 3]
+    assert panel["guide"]["options"][0]["members"][0]["items"][0]["name"] == "羊刀"
+    assert session.match.view(now)[0] == before and not panel["roster"]
+    assert reader.view(now + 7) == {"status": "waiting"}
+    steps = [{"step": 1, "level": 6, "units": ["安妮"]}]
+    reader.reading = BoardReading({"reference": True, "guide_units": [{"name": "安妮", "row": 4, "col": 1}],
+                                   "guide_steps": steps}, now, FRAME.fingerprint, reader._context(), "")
+    assert board.panel.state()["guide"]["steps"] == steps
+    assert reader.view(now, for_chat=True)["guide_units"][0]["row"] == 4
+    session.watch_revision += 1
+    assert reader.view(now) == {"status": "waiting"}
