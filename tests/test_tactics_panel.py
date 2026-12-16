@@ -118,6 +118,22 @@ def test_guides_with_coordinates_get_a_board_and_unreadable_ones_do_not():
     assert board_positions([({"location": "1,1"}, {"hero": "甲"}), ({"location": "1,1"}, {"hero": "乙"})]) == []
 
 
+def test_large_guide_includes_the_thirteenth_position_and_its_items():
+    heroes = {str(100 + n): {"name": f"弈子{n}"} for n in range(13)}
+    positions = [
+        {"hero_id": str(100 + n), "location": f"{1 + n // 7},{1 + n % 7}"}
+        for n in range(13)
+    ]
+    positions[-1].update(location="4,7", equipment_id="1,2,3")
+    rows = {"7": {"detail": {"line_name": "多形态阵容", "hero_location": positions}}}
+    items = {str(n): {"name": f"装备{n}"} for n in (1, 2, 3)}
+    guide = lineup_records(rows, heroes, items, SEASON)[0].result()
+    assert len(guide["units"]) == len(guide["board"]) == 13
+    last = guide["board"][-1]
+    assert (last["row"], last["col"], last["hero"]) == (3, 6, "弈子12")
+    assert last["items"] == ["装备1", "装备2", "装备3"]
+
+
 def test_lineup_records_carry_board_positions_and_items():
     heroes = {"101": {"name": "金克丝"}, "102": {"name": "布隆"}}
     gear = {"1": {"name": "羊刀"}, "2": {"name": "狂徒"}}

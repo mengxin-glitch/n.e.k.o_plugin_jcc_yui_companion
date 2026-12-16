@@ -43,8 +43,24 @@ def public_lineup(row: dict) -> dict:
     }
 
 
+def guide_assets(rows: dict) -> tuple[dict, dict]:
+    """Include summons and variant portraits that appear only in published lineups."""
+    heroes = catalogue_roster(rows["herourl"])
+    items = {key: item for key, item in rows["equipurl"].items()
+             if str(item.get("type")) != "-1" and item.get("name")}
+    for entry in rows["lineup"].values():
+        for unit in entry["detail"].get("hero_location", ()):
+            hero_id = str(unit.get("hero_id", "")).strip()
+            if hero_id in rows["herourl"]:
+                heroes[hero_id] = rows["herourl"][hero_id]
+            for item_id in str(unit.get("equipment_id", "")).split(","):
+                key = item_id.strip()
+                if key in rows["equipurl"]:
+                    items[key] = rows["equipurl"][key]
+    return heroes, items
+
+
 def fetch_image(url: str, cache: Path) -> tuple[str, bytes]:
-    suffix = url.rsplit(".", 1)[-1]
     if not re.fullmatch(r"https://game\.gtimg\.cn/images/lol/act/jkzlk/[\w/-]+\.(png|jpg|webp)", url):
         raise ValueError("Unexpected reference image source")
     cached = cache / hashlib.sha256(url.encode()).hexdigest()
@@ -92,9 +108,8 @@ def build(destination: Path, cache: Path):
     if not rows["lineup"]:
         raise ValueError("No matching lineup guides")
     rows["lineup"] = {key: public_lineup(row) for key, row in rows["lineup"].items()}
-    heroes = catalogue_roster(rows["herourl"])
-    items = [item for item in rows["equipurl"].values() if str(item.get("type")) != "-1" and item.get("name")]
-    urls = sorted({url for row in [*heroes.values(), *items] if (url := official_asset(row.get("picture")))})
+    heroes, items = guide_assets(rows)
+    urls = sorted({url for row in [*heroes.values(), *items.values()] if (url := official_asset(row.get("picture")))})
     print("Verified tables", season.version, {k: len(v) for k, v in rows.items()}, flush=True)
     print("Fetching portraits and item images", len(urls), flush=True)
     with ThreadPoolExecutor(max_workers=5) as pool:

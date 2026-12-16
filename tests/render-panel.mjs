@@ -43,7 +43,7 @@ function context(id, locale, messages) {
   } : {
     role: "YUI", facts: {}, analysis,
     catalogue: { season: "Test", version: "19.19.2", checked_at: "2026-12-16", stale: false, issues: [],
-      local: { saved: 8, total: 8, failed: false }, pack: { tables: 8, images: 244 } },
+      local: { saved: 8, total: 8, failed: false }, pack: { tables: 8, images: 247 } },
     item_icons: { ready: 47, total: 49, failed: false },
     local_board: { status: "read", age: 4, gold: 54, round: "3-2", health: 67, shop_prices: [4, null, 3, 1, 2],
       shop: ["金克丝", "扎克", "金克丝", "莉莉娅", "布隆"], item_bar: ["反曲之弓", "反曲之弓", "无用大棒"], equipment: ["鬼索的狂暴之刃"] },
@@ -240,7 +240,7 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
       assert.equal(await toggle.isChecked(), true);
       await page.locator(".jcc-nav-button").filter({ hasText: messages["tactics.section.library"] }).click();
       await page.getByText(messages["tactics.localTables"].replace("{saved}", "8").replace("{total}", "8")).waitFor();
-      await page.getByText(messages["tactics.offlineReady"].replace("{tables}", "8").replace("{images}", "244")).waitFor();
+      await page.getByText(messages["tactics.offlineReady"].replace("{tables}", "8").replace("{images}", "247")).waitFor();
       await page.getByText(messages["tactics.iconCoverage"].replace("{ready}", "47").replace("{total}", "49")).waitFor();
       await page.getByText(messages["tactics.iconRetry"]).waitFor();
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));

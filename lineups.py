@@ -32,6 +32,7 @@ class LineupRecord(Record):
 
 BOARD_ROWS = 4
 BOARD_COLUMNS = 7
+BOARD_CAPACITY = BOARD_ROWS * BOARD_COLUMNS
 POSITION_FIELDS = ("location", "position", "hero_position", "pos")
 OFFICIAL_ASSET_ROOT = "https://game.gtimg.cn/images/lol/act/jkzlk/"
 
@@ -134,7 +135,7 @@ def lineup_records(
                 continue
             form = forms.get(hero_id, suffix)
             label = f"{form} {hero_name}" if form else hero_name
-            if len(lineup_units) < 12:
+            if len(lineup_units) < BOARD_CAPACITY:
                 lineup_units[hero_id] = label
             equipment_rows = [
                 equipment[item_id]
@@ -142,7 +143,7 @@ def lineup_records(
                 if (item_id := part.strip()) in equipment
             ][:3]
             unit_items = [clean(item["name"]) for item in equipment_rows if item.get("name")]
-            if len(placed) < 12:
+            if len(placed) < BOARD_CAPACITY:
                 board_unit = {
                     "hero": label, "carry": unit.get("is_carry_hero") is True, "items": unit_items,
                 }

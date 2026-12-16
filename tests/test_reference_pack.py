@@ -190,3 +190,20 @@ def test_roster_retains_duplicates_forms_and_known_empty_slots_without_inventing
     session.match_needs_confirmation = False
     asyncio.run(tools["jcc_coach"](source="player", focus="position", snapshot={"round": "3-3"}))
     assert not panel.state()["roster"]
+
+
+def test_full_package_covers_all_guide_portraits_and_gear():
+    pack = reference_pack.load_pack()
+    if not pack:
+        pytest.skip("Reference pack is generated in the full Windows build")
+    from plugin.plugins.jcc_yui_companion.knowledge import reference_records
+
+    records = reference_records("lineup", pack.tables, pack.season, None)
+    assert records
+    for record in records:
+        row = record.result()
+        positions = pack.tables["lineup"][row["lineup_id"]]["detail"]["hero_location"]
+        assert len(row["board"]) == len(positions)
+        for unit in row["board"]:
+            assert unit["portrait_url"] in pack.images
+            assert all(icon["url"] in pack.images for icon in unit.get("item_icons", []))
