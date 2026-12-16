@@ -2,13 +2,13 @@
 
 这是一个面向 Windows 上的金铲铲之战 PC 版和猫娘计划 N.E.K.O. v0.9.1 的陪伴插件。看棋盘需要在猫娘计划中配置可用的视觉模型。Yui 的回复和语音沿用你在猫娘计划里的角色与语音设置。
 
-**0.10.12 候选版 · 2026-12-16**。进入「边看边聊」后，在专属面板的「本局」查看回合、金币和左侧装备栏候选。识别针对接近 16:9 的端游棋盘，优先匹配基础装备和常规成装。相同的散件按格子显示，模糊的格子可能漏读。
+**0.10.13 候选版 · 2026-12-16**。在专属面板「资料库」查看本地图鉴和装备图标的准备进度。重启后会先加载已保存的官网资料，再核对赛季。进入「边看边聊」后，「本局」会显示回合、金币、左侧装备栏候选、可合配方和我方上场弈子的出装记录。识别针对接近 16:9 的端游棋盘，优先匹配基础装备和常规成装。相同的散件按格子显示，模糊的格子可能漏读。
 
 可以问「左边有哪些散件」「这两件能合什么」。确认是自己的棋盘后，Yui 会用同一张图里的散件查当季配方。拖走装备后再问，新画面还在识别时会提示等待。共用散件的配方只能选其中一种。你也可以直接说「我手里只有一把弓和一根大棒」来更正。新版的整局体验和连续语音仍待复测。[本轮验证记录与复测步骤](REVIEW.md#本轮验证记录)
 
 **English.** Yui JCC Companion is a Windows plugin for N.E.K.O. and Golden Spatula PC (金铲铲之战). Use **Chat only** for build, trait and augment questions, or **Watch and chat** to have your companion check the foreground game window. The **Yui Tactics Panel** groups match facts, lineup recommendations, equipment, matchups, videos and the searchable catalogue. Its matchup analysis uses the opponents you report and the same season data used by the chat adviser. Scores are rule-based estimates, not win-rate statistics. Use **Open tactics in browser** from the companion panel to view the same match in a browser. N.E.K.O. processes screenshots with your configured vision model. Third-party cloud providers receive the images when you use their service. Both panels follow the language selected in N.E.K.O.
 
-**0.10.12 candidate.** The match panel lists likely item matches from the left bar on near-16:9 PC boards. Duplicate components appear in separate slots. Unclear icons can be missed. Once the view is confirmed as your own board, Yui checks possible recipes using components seen together in one frame. Ask again after moving an item, or correct the inventory by voice. If a frame is black, Yui retries the same window through Windows Graphics Capture. Windows may briefly display a capture border. A full match and live voice follow-ups still need player testing.
+**0.10.13 candidate.** Open the library to check download progress. Yui saves public game data and small item icon signatures in the plugin's local store. Match records, screenshots and chat stay out of this store. After a restart, fresh entries are ready for local lookups while Yui checks the season. Older entries are labeled as cached. The match panel shows possible recipes for up to six seconds after a confirmed capture of your own board. It also shows recorded loadouts. The item reader works best on near-16:9 PC boards and can miss unclear icons. Ask again after moving an item, or correct the inventory by voice. If a frame is black, Yui retries the same window through Windows Graphics Capture. Windows may briefly display a capture border. A full match and live voice follow-ups still need player testing.
 
 In the companion panel, set **Chat mode** to **Auto** to follow the Golden Spatula game process. Switching windows keeps Game chat active. The panel also offers manual Game and Everyday modes, and you can add other games by executable path in plugin settings. Mode changes quietly guide the character's replies. N.E.K.O. manages its own proactive conversations separately.
 
@@ -44,6 +44,7 @@ In the companion panel, set **Chat mode** to **Auto** to follow the Golden Spatu
 
 ## 近期更新
 
+- 0.10.13 图鉴刷新由独立定时任务负责。启动时先恢复本地资料，再在线核对版本。缺少的资料表和装备图标会自动重试。「本局」只用同一张己方棋盘里看到的散件列出配方，采集满 6 秒就撤下。弈子出装沿用本轮己方记录。散件移出装备栏后，穿戴者需要通过画面或玩家口述确认。
 - 0.10.12 自动分析会在发送前复查语音状态。接通语音却收不到回执时，面板显示暂停原因。自动观察最多等 3 秒核对同一张图，教练和聊天都只引用最近 6 秒的装备栏候选。启动时校验角色名格式，鼠标保护遇到连续异常会在清理后等待 30 秒重试。
 - 0.10.11 同一张己方棋盘上的散件可以查询当季配方。拖走装备或收到新画面后，先前截图里的空闲装备会失效，玩家口述的更正单独保留。
 - 0.10.10 定时任务结束前等本地识别完成。端游左侧装备栏逐格比对图标，同名散件按格计数，模糊格留空。
@@ -62,7 +63,7 @@ In the companion panel, set **Chat mode** to **Auto** to follow the Golden Spatu
 - 在己方视角得到确认后，教练只用最近 3 秒内、画面特征吻合且回合相容的读数补缺。玩家口述和当前问题中已有的数字优先。OCR 在本机运行，图标比对会下载官网公开参考图。单次看图、云端视觉和语音共享仍按各自的授权处理。
 - **Local recognition** runs during Watch and chat. The Match page shows recent candidate readings for round, gold, explicitly labeled player health, shop cards and visible items. The companion page offers a local sample test. The plugin fetches public item references from the official catalogue and compares them locally.
 - 0.10.0 优先复用猫娘计划在语音中已经送到模型的共享棋盘，支持直接提问和画面变化后提前分析。回到安静陪聊时，插件停止自动检查。
-- 0.9.80 插件启动后第一次检查游戏进程时，在后台预取常用资料。修复了 0.9.79 在宿主结束启动阶段时预取可能被取消的问题。长局中会自动补齐到期的资料。
+- 0.9.80 引入启动后后台预取的机制。0.10.13 起由图鉴定时任务独立完成下载和保存。
 - 0.9.78 对局问答优先给出下一步。单次提问等待官网资料的预算从 6 秒缩短到 2 秒，连续追问复用同一次下载。官网较慢时先按已确认的局面回答，稍后可以再问。云端识别、生成和播音另计。
 - 0.9.78 连续问两件装备时，后到的旧结果会让位给最新问题。收到宿主的说话、回复或播放信号时，自动看图和讲解会暂缓，减少抢话。
 - 0.9.77 开局邀请支持「就绪」和「安静陪聊」。猫娘计划会优先弹出可点击的陪玩邀请，兼容模式会在角色聊天发卡片并提示。选择「边看边聊」才会开始定时看图。
@@ -119,7 +120,9 @@ In the companion panel, set **Chat mode** to **Auto** to follow the Golden Spatu
 
 用源码调试时，可在插件管理器的「开发模式」加载包含 `plugin.toml` 的 `jcc_yui_companion` 文件夹。
 
-插件启动后会在后台从官网预取赛季索引、装备、弈子、羁绊、阵容、强化和解锁条件。资料缓存约 30 分钟。装备表到期后自动核对，金铲铲游戏模式下还会核对其余到期的常用资料。陪伴面板会显示装备表的版本、核对时间和缓存状态。官网资料刷新成功后，战术板会按原来的查询重新计算仍适用的配装。当前版本暂时查不到时，面板会提示等待或标明同版本缓存。
+**本地图鉴**。首次联网时，插件从官网获取赛季索引，优先下载装备和弈子，随后分批补齐羁绊、阵容、强化、解锁条件等资料。装备图标下载后提取 6×6 的颜色特征。猫娘计划给本插件分配的 SQLite 存储只保存官网公开资料、核对时间、图标特征及校验信息。截图、对局记录和聊天内容均排除在该资料库之外。宿主关闭存储时使用内存缓存。
+
+重启后先按原始核对时间恢复。30 分钟内的有效资料可直接查询，后台会核对官网索引。断网时过期资料标为缓存，仅供查阅。启动时跳过超过 7 天的资料、来源异常或校验失败的记录。赛季或版本变更后按新索引重建。网络恢复后自动补齐缺项，图标按名称、来源和版本复用。可在「资料库」手动刷新。玩家配置的云端视觉、聊天和语音服务仍需联网。
 
 ## Yui 战术面板
 
@@ -318,7 +321,7 @@ When the game is in front, the plugin keeps the drag origin in memory only until
 - `game_process.py` 核对 Windows 当前桌面会话的游戏进程，`game_chat.py` 管理模式和静默提示。
 - 对局工具由 `coach.py` 处理。`match_input.py` 校验对局数据，`coach_screen.py` 和 `screen_context.py` 核验截图归属、时效和装备，`match_state.py` 保存本局信息，`turn_advice.py` 用已知局势给下一步建议。
 - `advisor.py` 分派战术问题。`advisor_input.py` 定义每类问题所需的参数、局面和资料表，`advisor_context.py` 构建当季弈子和装备资料，`advisor_equipment.py` 计算合成、配装和装备评分。
-- `catalogue.py` 读取和校验官网数据，`catalogue_entries.py` 匹配名称和图鉴条目，`knowledge.py` 负责搜索，`lineups.py` 读取阵容攻略并根据手牌和装备匹配。`reference_queries.py` 供聊天和对局工具查询。
+- `catalogue.py` 读取和校验官网数据，`catalogue_store.py` 保存与恢复本地图鉴，`catalogue_entries.py` 匹配名称和图鉴条目，`knowledge.py` 负责搜索，`lineups.py` 读取阵容攻略并根据手牌和装备匹配。`reference_queries.py` 供聊天和对局工具查询。
 - `equipment_rules.py` 核对装备适配和合成条件，`equipment.py` 给手头的装备排分配和合成顺序。
 
 ## 不装猫娘计划也能跑测试

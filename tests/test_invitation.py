@@ -294,7 +294,7 @@ def test_invitation_to_game_exit_keeps_own_facts_and_delivers_each_event_once(mo
         windows.current = BOARD
         clock.now += 2
         await YuiJccCompanion.detect_game_chat(plugin)
-        await plugin._warmup
+        references.warm.assert_not_awaited()
         assert session.game_chat.playing_jcc()
         ours = await read_board("own_board", "金克丝", 2)
         assert ours["facts"]["board"] == [{"name": "金克丝", "stars": 2}]

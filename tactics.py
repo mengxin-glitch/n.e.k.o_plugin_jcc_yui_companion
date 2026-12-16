@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 from .advisor import advice_facts, topic_facts
 from .advisor import clean_request as clean_advisor_request
 from .bilibili import BilibiliSearch
+from .board_equipment import SCREEN_INVENTORY_TTL
 from .catalogue_entries import NameKey, canonical_name, name_key_for, normalize
 from .equipment import cached_equipment, clean_request, equipment_facts
 from .personas import PERSONAS
@@ -386,7 +387,8 @@ class TacticsPanel:
     def state(self) -> dict:
         session = self.session
         with session.lock:
-            facts, _ = session.match.view(time.monotonic())
+            now = time.monotonic()
+            facts, _ = session.match.view(now)
             checking_match = session.match_needs_confirmation
             board = lineup_facts(facts)
             generation = session.match_generation
@@ -399,9 +401,23 @@ class TacticsPanel:
             recent_rounds = session.match.review.entries()
             latest = recent_rounds[-1] if recent_rounds and not checking_match else {}
             ended = bool(session.match_outcome) and not checking_match
+            reader = session.local_board
+            recipes = reader.chat_recipes(now) if reader and not checking_match and not ended else []
+            recipes_until = 0
+            if recipes:
+                remaining = reader.reading.observed_at + SCREEN_INVENTORY_TTL - time.monotonic()
+                recipes_until = int((time.time() + remaining) * 1000)
+            worn = [
+                {key: member[key] for key in ("name", "form", "equipment") if key in member}
+                for member in facts.get("board", ()) if member.get("equipment")
+            ] if not checking_match and not ended else []
             return {
                 "role": session.role,
-                "local_board": session.local_board.view(time.monotonic()) if session.local_board else None,
+                "local_board": reader.view(now) if reader else None,
+                "possible_recipes": recipes,
+                "recipes_until_ms": recipes_until,
+                "worn_equipment": worn,
+                "item_icons": reader.icon_status() if reader else None,
                 "auto_explain": session.auto_explain,
                 "explain_tokens": tokens,
                 "explanation": receipt,
@@ -630,6 +646,7 @@ class TacticsPanel:
         try:
             async with asyncio.timeout(12):
                 season, tables, result = await catalogue.tables(REFRESH_RESOURCES)
+                await catalogue.save_library()
             if season is not None:
                 missing = [resource for resource in REFRESH_RESOURCES if resource in season.urls and resource not in tables]
                 refresh = {

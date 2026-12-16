@@ -316,9 +316,10 @@ def test_late_unknown_perspective_does_not_freeze_local_scans_forever(board, mon
 
 def test_icon_refresh_retries_missing_templates_and_stops_after_watching(board, monkeypatch):
     reader = board.reader
-    rows = {"1": {"type": "基础装备", "picture": "a", "name": "反曲之弓"},
-            "2": {"type": "基础装备", "picture": "b", "name": "无用大棒"}}
-    monkeypatch.setattr(reader.catalogue, "cached_season", lambda: SimpleNamespace(version="current"))
+    base = "https://game.gtimg.cn/images/lol/act/jkzlk/"
+    rows = {"1": {"type": "基础装备", "picture": base + "a.png", "name": "反曲之弓"},
+            "2": {"type": "基础装备", "picture": base + "b.png", "name": "无用大棒"}}
+    monkeypatch.setattr(reader.catalogue, "cached_season", lambda: Season("测试", "19", "S20", "current", "", {}))
     monkeypatch.setattr(reader.catalogue, "cached_rows", lambda _: rows)
 
     async def download(remaining, active):
@@ -413,7 +414,7 @@ def test_verified_aliases_count_individual_slots_and_do_not_overwrite_player_cor
     now = time.monotonic()
     slots = ["女神之泪", "反曲之弓", "反曲之弓", "鬼索的狂暴之刃"]
     session.screen_observation = ScreenObservation("current", now, fingerprint=FRAME.fingerprint)
-    reader.reading = BoardReading({"item_bar": slots}, now, FRAME.fingerprint, reader._context(), season.version)
+    reader.reading = BoardReading({"item_bar": slots}, now, FRAME.fingerprint, reader._context(), board_icons.icon_set_id(season))
     args = {"observation_id": "current", "screen_context": {"view": "own_board", "evidence": "本人棋盘"}}
     answer = asyncio.run(board.coach.coach(
         **args, focus="position", snapshot={"components": ["弓", "水滴", "反曲弓"], "items": ["羊刀"]},
@@ -437,7 +438,7 @@ def test_dragging_equipment_off_the_bar_does_not_merge_two_screen_inventories(bo
     session.match.remember_events()
     session.screen_observation = ScreenObservation("after", now, requested=True, fingerprint=FRAME.fingerprint)
     values = {"round": "3-2", "item_bar": ["鬼索的狂暴之刃" if "items" in current else "反曲之弓"]}
-    reader.reading = BoardReading(values, now, FRAME.fingerprint, reader._context(), season.version)
+    reader.reading = BoardReading(values, now, FRAME.fingerprint, reader._context(), board_icons.icon_set_id(season))
     args = {"source": "screen", "observation_id": "after", "focus": "position",
             "screen_context": {"view": "own_board", "evidence": "本人棋盘"}}
     answer = asyncio.run(board.coach.coach(**args, snapshot=current))
@@ -503,7 +504,7 @@ def test_chat_only_offers_conditional_recipes_for_the_same_own_board(board, monk
     monkeypatch.setattr(reader.catalogue, "cached_rows", lambda _: rows)
     now = time.monotonic()
     slots = ["反曲之弓", "无用大棒"]
-    reader.reading = BoardReading({"item_bar": slots}, now, FRAME.fingerprint, reader._context(), season.version)
+    reader.reading = BoardReading({"item_bar": slots}, now, FRAME.fingerprint, reader._context(), board_icons.icon_set_id(season))
     if view:
         session.screen_observation = ScreenObservation(
             "board", now, fingerprint=FRAME.fingerprint, screen={"view": view}, local_read_blocked=view != "own_board",
@@ -518,7 +519,49 @@ def test_chat_only_offers_conditional_recipes_for_the_same_own_board(board, monk
     else:
         assert "possible_recipes" not in answer
     assert session.match.view(now)[0] == {}
-    assert "possible_recipes" not in board.panel.state()["local_board"]
+    state = board.panel.state()
+    assert "possible_recipes" not in state["local_board"]
+    assert state["possible_recipes"] == answer.get("possible_recipes", [])
+    if view == "own_board":
+        assert time.time() * 1000 < state["recipes_until_ms"] <= (time.time() + 6) * 1000
+        session.match.update({"round": "3-2"}, "player", now)
+        assert not board.panel.state()["possible_recipes"]
+        assert not reader.chat_recipes(now)
+        session.screen_observation.match_round = "3-2"
+        reader.reading.values["round"] = "3-3"
+        assert not reader.chat_recipes(now)
+        reader.reading.values["round"] = "3-2"
+        assert reader.chat_recipes(now)
+        assert not reader.chat_recipes(now + 6.1)
+        monkeypatch.setattr(reader.catalogue, "cached_season", lambda: Season("换季", "19", "S21", season.version, "", {}))
+        assert not board.panel.state()["possible_recipes"]
+    else:
+        assert not state["recipes_until_ms"]
+
+
+def test_panel_only_shows_recorded_board_wearers_and_retires_loose_items_on_change(board):
+    session = board.session
+    register_tools(session.host, session, board.coach.references, board.coach)
+    tools = {call.kwargs["name"]: call.kwargs["handler"] for call in session.host.register_llm_tool.call_args_list}
+
+    def update(snapshot):
+        return asyncio.run(tools["jcc_coach"](source="player", focus="position", snapshot=snapshot))
+
+    update({"round": "3-2", "board": [{"name": "金克丝"}], "components": ["弓", "大棒"],
+            "bench": [{"name": "扎克", "equipment": ["狂徒"]}]})
+    assert not board.panel.state()["worn_equipment"]
+    answer = update({"equipment_updates": [{"name": "金克丝", "equipment": ["羊刀"]}]})
+    assert "components" not in answer["facts"]
+    assert board.panel.state()["worn_equipment"] == [{"name": "金克丝", "equipment": ["羊刀"]}]
+    session.match_needs_confirmation = True
+    assert not board.panel.state()["worn_equipment"]
+    session.match_needs_confirmation = False
+    update({"equipment_changed": True})
+    assert not board.panel.state()["worn_equipment"]
+    update({"board": [{"name": "金克丝", "equipment": ["青龙刀"]}]})
+    assert board.panel.state()["worn_equipment"]
+    update({"round": "3-3"})
+    assert not board.panel.state()["worn_equipment"]
 
 
 def test_new_round_can_be_shown_without_rewriting_the_previous_round(board):

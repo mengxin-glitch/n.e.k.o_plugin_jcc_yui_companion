@@ -1,8 +1,9 @@
-"""Match visible equipment against small, in-memory signatures of official icons."""
+"""Match visible equipment against small RGB signatures of official icons."""
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import io
 import re
 import urllib.request
@@ -12,6 +13,7 @@ from .lineups import official_asset
 
 MAX_ICON_BYTES = 256 * 1024
 GRID = 6
+ICON_KEY = "jcc.public-item-signatures.v1"
 
 
 def icon_signature(data: bytes) -> bytes:
@@ -32,16 +34,23 @@ def _fetch(url: str) -> bytes:
     return icon_signature(data)
 
 
-async def load_icons(rows: dict, active) -> dict[str, bytes]:
-    urls = {}
+def icon_sources(rows: dict) -> dict[str, str]:
+    urls: dict[str, str] = {}
     for row in rows.values():
-        if row.get("type") not in ("基础装备", "成型装备") or not row.get("name"):
+        name = row.get("name")
+        if row.get("type") not in ("基础装备", "成型装备") or not isinstance(name, str) or not name:
             continue
         url = official_asset(row.get("picture"))
         if re.fullmatch(r"https://game\.gtimg\.cn/images/lol/act/jkzlk/[\w/-]+\.(?:png|jpg|webp)", url):
-            urls[row["name"]] = url
+            urls[name] = url
+            if len(urls) == 64:
+                break
+    return urls
+
+
+async def load_icons(rows: dict, active) -> dict[str, bytes]:
     icons = {}
-    pairs = list(urls.items())[:64]
+    pairs = list(icon_sources(rows).items())
     for offset in range(0, len(pairs), 3):
         if not active():
             break
@@ -50,6 +59,33 @@ async def load_icons(rows: dict, active) -> dict[str, bytes]:
         for (name, _), result in zip(batch, results):
             if isinstance(result, bytes):
                 icons[name] = result
+    return icons
+
+
+def icon_set_id(season) -> str:
+    return f"{season.mode}:{season.season_id}:{season.version}"
+
+
+def signature_record(url: str, data: bytes) -> dict[str, str]:
+    return {"url": url, "rgb": data.hex(), "sha256": hashlib.sha256(data).hexdigest()}
+
+
+def read_signatures(record: object, season, sources: dict[str, str]) -> dict[str, bytes]:
+    if not isinstance(record, dict) or record.get("season") != icon_set_id(season):
+        return {}
+    entries = record.get("items")
+    if not isinstance(entries, dict):
+        return {}
+    icons = {}
+    for name, url in sources.items():
+        item = entries.get(name)
+        if not isinstance(item, dict) or item.get("url") != url:
+            continue
+        code = item.get("rgb")
+        if isinstance(code, str) and len(code) == GRID * GRID * 3 * 2 and re.fullmatch(r"[a-f0-9]+", code):
+            data = bytes.fromhex(code)
+            if hashlib.sha256(data).hexdigest() == item.get("sha256"):
+                icons[name] = data
     return icons
 
 

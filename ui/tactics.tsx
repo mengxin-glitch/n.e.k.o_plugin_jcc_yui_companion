@@ -7,7 +7,28 @@ import { EquipmentCard, SearchCard, CatalogueCard, VideoSection } from "./tactic
 import { SeasonPicks, TargetLineupCard, LineupSection } from "./tactics-lineups"
 import { MatchupSection, AdvisorSection } from "./tactics-advisor"
 
-function LocalReading({ reading, t }: { reading: NonNullable<TacticsState["local_board"]>; t: Translate }) {
+function RecipeOptions({ state, t }: { state: TacticsState; t: Translate }) {
+  const deadline = state.recipes_until_ms ?? 0
+  const [expired, setExpired] = useState(0)
+  useEffect(() => {
+    if (deadline <= Date.now()) return
+    const timer = setTimeout(() => setExpired(deadline), deadline - Date.now())
+    return () => clearTimeout(timer)
+  }, [deadline])
+  const recipes = state.possible_recipes
+  if (!recipes?.length || deadline <= Date.now() || expired === deadline) return null
+  return (
+    <div className="jcc-recipe-options" style={{ marginTop: "8px", padding: "8px 10px", borderRadius: "6px", background: "#14262e" }}>
+      <strong style={{ color: "#88dfcd" }}>{t("tactics.recipeOptions")}</strong>
+      {recipes.map(({ item, recipe }) => (
+        <div key={item}>{recipe.join(" + ")} → <strong style={{ color: "#ffdb91" }}>{item}</strong></div>
+      ))}
+      {recipes.length > 1 && <small>{t("tactics.sharedParts")}</small>}
+    </div>
+  )
+}
+
+function LocalReading({ reading, state, t }: { reading: NonNullable<TacticsState["local_board"]>; state: TacticsState; t: Translate }) {
   const numbers = (["round", "gold", "health"] as const)
     .filter(key => reading[key] != null)
     .map(key => `${t(`tactics.metricLabel.${key}`)} ${reading[key]}`)
@@ -20,6 +41,7 @@ function LocalReading({ reading, t }: { reading: NonNullable<TacticsState["local
           {reading.shop?.length && <div>{t("tactics.localShop", { names: reading.shop.join(" · ") })}</div>}
           {reading.item_bar?.length && <div>{t("tactics.itemBar", { names: reading.item_bar.join(" · ") })}</div>}
           {reading.equipment?.length && <div>{t("tactics.localEquipment", { names: reading.equipment.join(" · ") })}</div>}
+          <RecipeOptions state={state} t={t} />
         </>
       ) : reading.status === "lobby" ? (
         <span>{t("panel.lobby")}</span>
@@ -62,7 +84,17 @@ function HeroHeader({ state, role, t, extra }: { state?: TacticsState | null; ro
           {extra}
         </div>
       </div>
-      {!checking && !ended && state?.local_board && <LocalReading reading={state.local_board} t={t} />}
+      {!checking && !ended && state?.local_board && <LocalReading reading={state.local_board} state={state} t={t} />}
+      {!checking && !ended && !!state?.worn_equipment?.length && (
+        <div className="jcc-worn-items" style={{ marginTop: "10px", fontSize: "13px", lineHeight: 1.65, overflowWrap: "anywhere" }}>
+          <strong style={{ color: "#88dfcd" }}>{t("tactics.wornItems")}</strong>
+          {state.worn_equipment.map((unit, index) => (
+            <div key={`${unit.name}-${index}`}>
+              <strong>{[unit.form, unit.name].filter(Boolean).join(" ")}</strong>　{unit.equipment.join(" · ")}
+            </div>
+          ))}
+        </div>
+      )}
       {showMetrics && (
         <div className="jcc-metrics" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(112px, 100%), 1fr))", gap: "8px", marginTop: "12px" }}>
           {metrics.map(key => {
@@ -521,6 +553,7 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState> & {
             <CatalogueCard
               action={refreshCatalogue}
               status={state?.catalogue}
+              icons={state?.item_icons}
               refresh={state?.catalogue_refresh}
               t={t}
               onResult={clearError}

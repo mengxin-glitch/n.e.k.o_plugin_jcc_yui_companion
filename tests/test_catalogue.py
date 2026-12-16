@@ -160,7 +160,7 @@ def test_automatic_equipment_refresh_reuses_cache_then_exposes_new_effect(monkey
         panel = SimpleNamespace(
             references=SimpleNamespace(catalogue=client, warm=AsyncMock()),
             session=SimpleNamespace(game_chat=SimpleNamespace(playing_jcc=lambda: False)),
-            tactics=SimpleNamespace(refresh_equipment=AsyncMock()),
+            tactics=SimpleNamespace(refresh_equipment=AsyncMock()), _warmup=asyncio.current_task(),
         )
         assert client.resource_status("equipurl") == {"status": "checking"}
         await YuiJccCompanion.refresh_equipment_catalogue(panel)

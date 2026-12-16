@@ -329,8 +329,7 @@ def test_closing_jcc_pauses_watching_and_keeps_the_match(monkeypatch, preference
     async def check():
         clock.game = "jcc"
         await YuiJccCompanion.detect_game_chat(plugin)
-        await plugin._warmup
-        plugin.references.warm.assert_awaited_once()
+        plugin.references.warm.assert_not_awaited()
         await session.companion(action="watch", from_panel=True)
         session.match.update({"round": "3-2", "gold": 30}, "player", clock.now)
         clock.game, clock.now = fallback_game, 2

@@ -260,7 +260,8 @@ def test_plugin_startup_registers_the_dedicated_static_panel(monkeypatch) -> Non
     class FakePlugin:
         logger = None
         session = SimpleNamespace(load_settings=AsyncMock(), role="Yui", game_chat=SimpleNamespace(refresh=AsyncMock(return_value=None)))
-        references = SimpleNamespace(warm=AsyncMock())
+        references = SimpleNamespace(warm=AsyncMock(), catalogue=SimpleNamespace(missing_tables_due=lambda: False))
+        tactics = SimpleNamespace(refresh_equipment=AsyncMock())
         match_coach = object()
         game_input = SimpleNamespace(start=Mock())
 
@@ -272,7 +273,9 @@ def test_plugin_startup_registers_the_dedicated_static_panel(monkeypatch) -> Non
 
     async def worker():
         await companion_module.YuiJccCompanion.detect_game_chat(fake_plugin)
-        await fake_plugin._warmup
+        fake_plugin.references.warm.assert_not_awaited()
+        await companion_module.YuiJccCompanion.refresh_equipment_catalogue(fake_plugin)
+        assert fake_plugin._warmup.done() and not fake_plugin._warmup.cancelled()
         await companion_module.YuiJccCompanion.detect_game_chat(fake_plugin)
         fake_plugin.references.warm.assert_awaited_once()
 

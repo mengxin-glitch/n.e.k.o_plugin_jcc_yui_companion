@@ -50,9 +50,19 @@ class ReferenceQueries:
         """Fetch the tables live questions use most, so the first answer does not wait on the site."""
         try:
             async with asyncio.timeout(30):
-                await self.catalogue.tables((*EQUIPMENT_TABLES, "traiturl", "hexurl", "missionurl"))
+                await self.catalogue.recheck_restored_index()
+                # Keep the first board usable when the larger guides arrive late.
+                for resources in (
+                    ("equipurl", "herourl"), ("raceurl", "joburl", "hexurl"), ("traiturl", "missionurl", "lineup"),
+                ):
+                    season, _, report = await self.catalogue.tables(resources)
+                    if not season or (report.get("stale") and not self.catalogue.cached_season()):
+                        break
         except Exception as error:
             self.session.host.logger.info(f"金铲铲资料预取未完成（{type(error).__name__}）")
+        await self.catalogue.save_library()
+        if self.session.local_board:
+            await self.session.local_board.refresh_icons(preload=True)
 
     async def knowledge(self, *, category: str = "auto", names: list[str] | None = None,
                         stars: int | None = None, tier: int | None = None, **_):
@@ -320,10 +330,14 @@ class ReferenceQueries:
         except TimeoutError:
             return {"status": "unavailable", "topic": request["topic"], "message": "这次查询官网超时，请稍后再试。"}
         reference.pop("answer_guide", None)
-        if season is None or any(table not in data for table in required_tables(request)):
+        missing = [table for table in required_tables(request) if table not in data]
+        if season is None or missing:
+            message = "暂时读不到本赛季需要的官网资料。"
+            if "herourl" in missing and request["topic"] == "matchup":
+                message = "弈子图鉴还没加载好，暂时判断不了对面谁是主力。可以先查装备，稍后再问对位。"
             return {
                 **reference, "status": "unavailable", "topic": request["topic"],
-                "message": reference.get("message") or "暂时读不到本赛季需要的官网资料。",
+                "message": reference.get("message") or message,
             }
         result = await asyncio.to_thread(run_advisor, season, data, facts, request)
         return {**reference, **result, "topic": request["topic"]}

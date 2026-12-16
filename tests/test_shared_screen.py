@@ -265,12 +265,15 @@ def test_shared_question_does_not_wait_for_slow_ocr_or_write_its_late_result(gam
 
 
 def test_voice_gets_item_candidates_while_full_ocr_is_running(game, monkeypatch):
-    from plugin.plugins.jcc_yui_companion import board_icons
+    from plugin.plugins.jcc_yui_companion import board_icons, catalogue
 
     session = game.session
     reader = session.local_board = local_board.LocalBoardReader(session, game.refs.catalogue)
-    reader.icons = {"反曲之弓": b"signature"}
-    reader.icon_version = ""
+    season = catalogue.Season("测试", "19", "S20", "19.19.2", "", {})
+    rows = {"1": {"name": "反曲之弓", "type": "基础装备", "picture": "https://game.gtimg.cn/images/lol/act/jkzlk/bow.png"}}
+    monkeypatch.setattr(reader.catalogue, "cached_season", lambda: season)
+    monkeypatch.setattr(reader.catalogue, "cached_rows", lambda key: rows if key == "equipurl" else {})
+    monkeypatch.setattr(local_board, "load_icons", AsyncMock(return_value={"反曲之弓": b"a" * 108}))
     started, release = threading.Event(), threading.Event()
 
     def slow(*_args, **_kwargs):
@@ -283,6 +286,7 @@ def test_voice_gets_item_candidates_while_full_ocr_is_running(game, monkeypatch)
     monkeypatch.setattr(board_icons, "item_bar_icons", lambda *_: ["反曲之弓", "反曲之弓"])
 
     async def check():
+        await reader.refresh_icons()
         try:
             answer = await asyncio.wait_for(game.tools["jcc_coach"](
                 source="shared", focus="equipment", screen_context=OWN,

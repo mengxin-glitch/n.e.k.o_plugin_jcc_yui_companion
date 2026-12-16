@@ -61,6 +61,9 @@ export type TacticsState = {
     item_bar?: string[]
     equipment?: string[]
   } | null
+  possible_recipes?: { item: string; recipe: string[] }[]
+  recipes_until_ms?: number
+  worn_equipment?: { name: string; form?: string; equipment: string[] }[]
   role?: string
   auto_explain?: boolean
   explain_tokens?: Record<string, string>
@@ -92,6 +95,7 @@ export type TacticsState = {
   }[]
   search?: SearchResult | null
   catalogue?: CatalogueStatus
+  item_icons?: { ready: number; total: number; failed: boolean } | null
   catalogue_refresh?: { status: "refreshing" | "current" | "stale" | "unavailable"; version?: string } | null
   target_lineup?: { lineup: Lineup; progress: { have: string[]; missing: string[] } | null } | null
   lineup_question?: { lineup_id: string; name: string; question: string; submitted: boolean } | null
@@ -269,6 +273,7 @@ export type CatalogueStatus = {
   version: string
   checked_at: string
   stale: boolean
+  local?: { saved: number; total: number; failed: boolean }
   issues: { resource: string; status: string }[]
 } | null
 export type EquipmentChoice = {

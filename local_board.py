@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass
 
 from .board_equipment import SCREEN_INVENTORY_TTL, possible_recipes, verified_inventory
-from .board_icons import load_icons
+from .board_icons import ICON_KEY, icon_set_id, icon_sources, load_icons, read_signatures, signature_record
 from .board_ocr import BoardOCR
 from .capture import CaptureUnavailable, Frame, capture_game
 from .catalogue_entries import NameKey
@@ -59,6 +59,9 @@ class LocalBoardReader:
         self._pending_request: tuple[tuple, Frame, float] | None = None
         self.next_scan = 0.0
         self.icon_version = None
+        self._sources = {}
+        self._saved_icons = None
+        self._icons_saving_failed = False
         self.next_icon_retry = 0.0
         self.icons = {}
         self.status = "waiting"
@@ -138,7 +141,7 @@ class LocalBoardReader:
         if reading.values.get("lobby"):
             return {"status": "lobby"}
         season = self.catalogue.cached_season()
-        if reading.season != (season.version if season else ""):
+        if reading.season != (icon_set_id(season) if season else ""):
             return {"status": "waiting"}
         if self.session.match.is_earlier_round(reading.values.get("round")):
             return {"status": "waiting"}
@@ -163,10 +166,12 @@ class LocalBoardReader:
     def chat_recipes(self, now: float) -> list[dict]:
         """Only join a fresh item bar to a perspective confirmed on that capture."""
         observation = self.session.screen_observation
-        if not observation or not observation.screen or observation.screen["view"] != "own_board":
+        current_round = self.session.match.current_round
+        if (not observation or not observation.screen or observation.screen["view"] != "own_board"
+                or observation.match_round != current_round):
             return []
         values = self.matching(observation.fingerprint, now)
-        if not values.get("item_bar"):
+        if not values.get("item_bar") or (current_round and self.reading.values.get("round") not in (None, current_round)):
             return []
         return possible_recipes(values["item_bar"], self.catalogue.cached_rows("equipurl"))
 
@@ -179,7 +184,7 @@ class LocalBoardReader:
                 or not 0 <= now - preview.observed_at <= MATCH_TTL):
             return []
         season = self.catalogue.cached_season()
-        return preview.values["item_bar"] if preview.season == (season.version if season else "") else []
+        return preview.values["item_bar"] if preview.season == (icon_set_id(season) if season else "") else []
 
     def verify_inventory(self, snapshot: dict, values: dict, observation, now: float, name_key: NameKey) -> bool:
         """Retain only corroborated screen reports. The player input path is independent."""
@@ -270,48 +275,95 @@ class LocalBoardReader:
         if task and task.get_loop() is asyncio.get_running_loop() and not task.done():
             await asyncio.shield(task)
 
-    async def refresh_icons(self):
-        """Run on the catalogue timer, which can outlive individual board scans."""
+    async def restore_icons(self):
+        library = self.catalogue.library
+        if not library:
+            return
+        try:
+            async with asyncio.timeout(1):
+                record = (await library.store.get(ICON_KEY)).unwrap()
+            self._saved_icons = record
+            season = self.catalogue.cached_season()
+            if season:
+                self._sources = icon_sources(self.catalogue.cached_rows("equipurl"))
+                self.icon_version = icon_set_id(season)
+                self.icons = read_signatures(record, season, self._sources)
+        except Exception as error:
+            self.session.host.logger.debug(f"装备特征读取失败，将重新核对（{type(error).__name__}）")
+
+    def icon_status(self):
+        season = self.catalogue.cached_season()
+        if not season or self.icon_version != icon_set_id(season):
+            return None
+        sources = icon_sources(self.catalogue.cached_rows("equipurl"))
+        ready = sum(name in self.icons and self._sources.get(name) == url for name, url in sources.items())
+        return {"ready": ready, "total": len(sources), "failed": self._icons_saving_failed}
+
+    async def refresh_icons(self, *, preload=False):
+        """Fetch public references independently of window capture and chat."""
         with self.session.lock:
             now = time.monotonic()
             season = self.catalogue.cached_season()
-            if not season or not self._active(self._context(), now):
+            if self.closed or not season or not (preload or self._active(self._context(), now)):
                 return
-            version = season.version
-            if self.icon_version == version and now < self.next_icon_retry:
-                return
+            version = icon_set_id(season)
             equipment = self.catalogue.cached_rows("equipurl")
             if not equipment:
                 return
-            if self.icon_version != version:
-                self.icons = {}
+            sources = icon_sources(equipment)
+            if self.icon_version == version and self._sources == sources and now < self.next_icon_retry:
+                return
+            self.icons = {name: data for name, data in self.icons.items()
+                          if self.icon_version == version and name in sources and self._sources.get(name) == sources[name]}
+            self._sources = sources
             self.icon_version = version
+            if self._saved_icons:
+                restored = read_signatures(self._saved_icons, season, sources)
+                self.icons = {**restored, **self.icons}
+                self._saved_icons = None
             self.next_icon_retry = now + 60
+            missing = {k: row for k, row in equipment.items()
+                       if isinstance(row.get("name"), str) and row["name"] in sources and row["name"] not in self.icons}
+            if not missing and not self._icons_saving_failed:
+                self.next_icon_retry = float("inf")
+                return
 
         def active_locked():
             current = self.catalogue.cached_season()
-            return (self._active(self._context(), time.monotonic()) and version == self.icon_version
-                    and current is not None and current.version == version)
+            return (not self.closed and (preload or self._active(self._context(), time.monotonic()))
+                    and self._sources is sources and current is not None and icon_set_id(current) == version
+                    and self.catalogue.cached_rows("equipurl") is equipment)
 
         def active():
             with self.session.lock:
                 return active_locked()
 
         try:
-            missing = {key: row for key, row in equipment.items() if row.get("name") not in self.icons}
-            icons = await load_icons(missing, active)
+            icons = await load_icons(missing, active) if missing else {}
         except Exception as error:
             self.session.host.logger.debug(f"金铲铲图标比对暂缓（{type(error).__name__}）")
             return
         with self.session.lock:
-            if active_locked():
-                self.icons = {**self.icons, **icons}
-                expected = {row["name"] for row in equipment.values()
-                            if row.get("type") in ("基础装备", "成型装备") and row.get("name") and row.get("picture")}
-                if expected.issubset(self.icons):
-                    self.next_icon_retry = float("inf")
-            elif not self.icons:
-                self.next_icon_retry = 0.0
+            if not active_locked():
+                if self._sources is sources:
+                    self.next_icon_retry = 0.0
+                return
+            self.icons = {**self.icons, **icons}
+            if sources.keys() <= self.icons.keys():
+                self.next_icon_retry = float("inf")
+            library = self.catalogue.library
+            if not library or not (icons or self._icons_saving_failed):
+                return
+            record = {"season": version, "items": {
+                name: signature_record(sources[name], data) for name, data in self.icons.items()
+            }}
+        try:
+            (await library.store.set(ICON_KEY, record)).unwrap()
+            self._icons_saving_failed = False
+        except Exception as error:
+            self._icons_saving_failed = True
+            self.next_icon_retry = time.monotonic() + 60
+            self.session.host.logger.debug(f"装备特征保存失败，将重试（{type(error).__name__}）")
 
     async def _run(self, context, frame, captured_at=None, requested=False):
         session = self.session
@@ -337,10 +389,11 @@ class LocalBoardReader:
                     return
                 self.status = "reading"
             season = self.catalogue.cached_season()
-            version = season.version if season else ""
+            version = icon_set_id(season) if season else ""
             heroes = self.catalogue.cached_rows("herourl")
             equipment = self.catalogue.cached_rows("equipurl")
-            icons = self.icons if self.icon_version == version else {}
+            icons = self.icons if (season and self.icon_version == icon_set_id(season)
+                                   and self._sources == icon_sources(equipment)) else {}
 
             def preview_slots(slots):
                 if foreground_board(path, pid) != frame.window:

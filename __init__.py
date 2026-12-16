@@ -62,6 +62,10 @@ class YuiJccCompanion(NekoPluginBase):
     async def startup(self, **_):
         if not await self.session.load_settings():
             return Err(SdkError("角色名称无效。请在金铲铲插件设置中填写猫娘计划里已有的角色名，再重启插件。"))
+        store = getattr(self, "store", None)
+        if getattr(store, "enabled", False) is True:
+            await self.references.catalogue.open_library(store, self.logger)
+            await self.session.local_board.restore_icons()
         register_panel = getattr(self, "register_static_ui", None)
         self.dedicated_panel_available = bool(register_panel and register_panel(cache_control="no-cache"))
         register_tools(self, self.session, self.references, self.match_coach)
@@ -102,10 +106,6 @@ class YuiJccCompanion(NekoPluginBase):
     @timer_interval(id="detect_game_chat", seconds=2)
     async def detect_game_chat(self, **_):
         transition = await self.session.game_chat.refresh(self.session.role)
-        # N.E.K.O. closes the startup loop. Start downloads on the worker loop instead.
-        warmup = getattr(self, "_warmup", None)
-        if warmup is None:
-            self._warmup = asyncio.create_task(self.references.warm())
         if transition is None:
             return
         if transition.left(JCC_GAME) and (notice := self.session.pause_for_game_exit()):
@@ -123,13 +123,18 @@ class YuiJccCompanion(NekoPluginBase):
 
     @timer_interval(id="refresh_equipment_catalogue", seconds=15)
     async def refresh_equipment_catalogue(self, **_):
-        await self.references.catalogue.tables(("equipurl",))
+        # N.E.K.O. runs each timer in a separate asyncio.run(). Finish the preload
+        # here so loop cleanup cannot cancel it or stall two-second game detection.
+        catalogue = self.references.catalogue
+        if getattr(self, "_warmup", None) is None or self.session.game_chat.playing_jcc() or catalogue.missing_tables_due():
+            self._warmup = asyncio.create_task(self.references.warm())
+            await self._warmup
+        else:
+            await catalogue.tables(("equipurl",))
+            await catalogue.save_library()
+            if reader := getattr(self.session, "local_board", None):
+                await reader.refresh_icons(preload=True)
         await self.tactics.refresh_equipment()
-        # During a long match, renew expired non-equipment tables between questions.
-        if self.session.game_chat.playing_jcc():
-            await self.references.warm()
-        if reader := getattr(self.session, "local_board", None):
-            await reader.refresh_icons()
 
     @ui.context(id="companion_state")
     async def companion_state(self):

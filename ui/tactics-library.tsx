@@ -192,9 +192,10 @@ export function SearchCard({ action, result, role, t, onResult, onError }: {
   )
 }
 
-export function CatalogueCard({ action, status, refresh, t, onResult, onError }: {
+export function CatalogueCard({ action, status, icons, refresh, t, onResult, onError }: {
   action?: EquipmentAction
   status?: CatalogueStatus
+  icons?: TacticsState["item_icons"]
   refresh?: TacticsState["catalogue_refresh"]
   t: Translate
   onResult: () => void
@@ -215,6 +216,22 @@ export function CatalogueCard({ action, status, refresh, t, onResult, onError }:
           ? <Text>{t("tactics.catalogueStatus", { season: status.season, version: status.version, checked: status.checked_at })}</Text>
           : <Text>{t("tactics.catalogueChecking")}</Text>}
         {status?.stale && <Alert tone="warning" message={t("tactics.catalogueStale")} />}
+        {status && (
+          <Inline gap={10} wrap align="center">
+            <StatusBadge tone={status.local && status.local.saved === status.local.total ? "success" : "default"}>
+              {status.local
+                ? t("tactics.localTables", { saved: status.local.saved, total: status.local.total })
+                : t("tactics.memoryOnly")}
+            </StatusBadge>
+            {icons && icons.total > 0 && (
+              <StatusBadge tone={icons.ready === icons.total ? "success" : "default"}>
+                {t("tactics.iconCoverage", { ready: icons.ready, total: icons.total })}
+              </StatusBadge>
+            )}
+          </Inline>
+        )}
+        {(status?.local?.failed || icons?.failed) && <Text>{t("tactics.localSaveFailed")}</Text>}
+        {icons && icons.ready < icons.total && <Text>{t("tactics.iconRetry")}</Text>}
         {!!status?.issues?.length && (
           <Text>{t("tactics.catalogueIssues", { resources: status.issues.map(({ resource }) => t(`catalogue.${resource}`, { defaultValue: resource })).join(" · ") })}</Text>
         )}

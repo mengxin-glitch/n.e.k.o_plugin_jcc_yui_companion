@@ -114,7 +114,8 @@ export default function Desktop({ client }: { client: DesktopClient }) {
   const needsFastRefresh = Boolean(
     pending?.look_pending || pending?.look_status === "sent" || pending?.launch_invitation || pending?.position_seconds
     || voice?.connection === "connected" || voice?.connection === "connecting" || (voice && voice.activity !== "idle")
-    || pending?.match_needs_confirmation || pending?.waiting_for_board || pending?.event_narration?.pending_count,
+    || pending?.match_needs_confirmation || pending?.waiting_for_board || pending?.event_narration?.pending_count
+    || (mode === "watching" && section === "match"),
   )
 
   useEffect(() => client.subscribe(setSnapshot), [client])

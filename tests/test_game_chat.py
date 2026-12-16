@@ -115,7 +115,7 @@ def test_timer_follows_process_with_invitations_off_and_recovers_after_a_reconne
     asyncio.run(check())
     assert submitted_guides(session) == [DAILY_CHAT_GUIDE, JCC_GUIDE, DAILY_CHAT_GUIDE]
     assert pushed(session, "jcc-game-chat-notice") == ["已切到游戏聊天（金铲铲之战）。", "游戏已关闭，回到日常聊天。"]
-    plugin.references.warm.assert_awaited_once()
+    plugin.references.warm.assert_not_awaited()
     plugin.push_message.assert_not_called()
     assert session.mode == "idle" and session.pending_look is None and not session.vision_acknowledged
     for call in session.host.push_message.call_args_list:
