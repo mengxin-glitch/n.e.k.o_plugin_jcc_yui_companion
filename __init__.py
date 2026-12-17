@@ -150,17 +150,12 @@ class YuiJccCompanion(NekoPluginBase):
 
     @ui.context(id="tactics_state")
     async def tactics_state(self):
-        companion = await self.session.companion(action="status")
         state = self.tactics.state()
         if not (state.get("has_lineup_facts") or state.get("target_lineup") or state.get("match_outcome")
                 or state.get("match_needs_confirmation") or state.get("preview_lineups")):
             task = getattr(self, "_preview_task", None)
             if task is None or task.done():
                 self._preview_task = asyncio.create_task(self.tactics.refresh_previews())
-        state["match_revision"] = companion.get("match_revision", 0)
-        state["recent_events"] = companion.get("recent_events", [])
-        state["match_fact_provenance"] = companion.get("match_fact_provenance", {})
-        state["event_narration"] = companion.get("event_narration", {})
         return state
 
     @ui.action(label=tr("tactics.explain", default="Explain this"), refresh_context=True)
@@ -413,6 +408,33 @@ class YuiJccCompanion(NekoPluginBase):
         if not self.tactics.ask_for_reaction():
             return Err(SdkError("这次没有把结果送到角色聊天，可以稍后再试。"))
         return Ok({"submitted": True})
+
+    @ui.action(label=tr("tactics.shopFeedback", default="Report shop result"), refresh_context=True)
+    @plugin_entry(
+        id="tactics_shop_feedback",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "token": {"type": "string", "minLength": 24, "maxLength": 24},
+                "status": {"type": "string", "enum": [
+                    "bought", "skipped", "balance", "still_losing", "stabilized", "pending",
+                ]},
+                "gold": {"type": "integer", "minimum": 0, "maximum": 999},
+            },
+            "required": ["token", "status"],
+            "additionalProperties": False,
+        },
+        metadata={"agent_auto": False},
+        persist=False,
+        timeout=5,
+    )
+    async def tactics_shop_feedback(self, token: str, status: str, gold: int | None = None, **_):
+        result = self.tactics.record_shop_feedback(token, status, gold)
+        if result["status"] == "updated":
+            return Err(SdkError("这排商店已经更新，请重新看一眼当前建议。"))
+        if result["status"] != "ok":
+            return Err(SdkError("请核对本局余钱和商店反馈。"))
+        return Ok(result)
 
     @plugin_entry(
         id="jcc_coach",

@@ -6,7 +6,7 @@ import { needIcons, Pane, Tile, Chip, ScoreBar, TabBar } from "./tactics-kit"
 import { EquipmentCard, SearchCard, CatalogueCard, VideoSection } from "./tactics-library"
 import { SeasonPicks, TargetLineupCard, LineupSection } from "./tactics-lineups"
 import { MatchupSection, AdvisorSection } from "./tactics-advisor"
-import { PurchasePlan, TargetMembers } from "./tactics-shop"
+import { PurchasePlan, TargetMembers, shopReportText } from "./tactics-shop"
 import { AugmentReading } from "./tactics-augments"
 import { GuideReading, MatchRoster } from "./tactics-roster"
 
@@ -24,7 +24,7 @@ function ShopReading({ state, t }: { state: TacticsState; t: Translate }) {
   const fresh = useReadingVisible(state.shop_until_ms ?? 0)
   const names = state.local_board?.shop
   const prices = state.local_board?.shop_prices
-  if (!fresh || !names?.length) return null
+  if (!fresh || !names?.length || state.shop_feedback || state.shop_plan) return null
   return (
     <div className="jcc-shop-reading" style={{ margin: "8px 0" }}>
       <strong style={{ color: "#88dfcd" }}>{t("tactics.shopCandidates")}</strong>
@@ -33,12 +33,13 @@ function ShopReading({ state, t }: { state: TacticsState; t: Translate }) {
           const price = prices?.[index]
           return (
             <span key={index} style={{ background: "#16232b", padding: "3px 8px", borderRadius: "5px" }}>
-              {name}{price != null && <strong style={{ color: "#ffdb91", marginLeft: "6px" }}>{t("tactics.shopPrice", { price })}</strong>}
+              {name}<strong style={{ color: "#ffdb91", marginLeft: "6px" }}>{price == null
+                ? t("tactics.planSkip.price") : t("tactics.shopPrice", { price })}</strong>
             </span>
           )
         })}
       </div>
-      {!state.shop_plan && state.shop_upgrades?.map((offer, index) => {
+      {state.shop_upgrades?.map((offer, index) => {
         const label = [offer.form, offer.name].filter(Boolean).join(" ")
         const balance = offer.remaining < 0
           ? t("tactics.shopShort", { gold: -offer.remaining })
@@ -77,13 +78,18 @@ function LocalReading({ reading, state, t, origin }: {
   const numbers = (["round", "gold", "health"] as const)
     .filter(key => reading[key] != null)
     .map(key => `${t(`tactics.metricLabel.${key}`)} ${reading[key]}`)
+  const hasPlan = state.shop_plan || state.shop_feedback
+  if (hasPlan && reading.status === "read" && !reading.item_bar?.length && !reading.equipment?.length
+    && !reading.worn_groups?.length && !state.possible_recipes?.length) return null
   return (
     <div className="jcc-local-reading" style={{ marginTop: "12px", borderTop: "1px solid #ffffff30", paddingTop: "10px", fontSize: "13px", lineHeight: 1.65, overflowWrap: "anywhere" }}>
       {reading.status === "read" ? (
         <>
           <span style={{ color: "#88dfcd" }}>{t("tactics.localReading", { age: reading.age ?? 0 })}</span>
-          {numbers.length > 0 && <div>{numbers.join(" · ")}</div>}
-          <ShopReading state={state} t={t} />
+          {!hasPlan && <>
+            {!!numbers.length && <div>{numbers.join(" · ")}</div>}
+            <ShopReading state={state} t={t} />
+          </>}
           {reading.item_bar?.length && <div>{t("tactics.itemBar", { names: reading.item_bar.join(" · ") })}</div>}
           {reading.equipment?.length && <div>{t("tactics.localEquipment", { names: reading.equipment.join(" · ") })}</div>}
           {visible && !!reading.worn_groups?.length && (
@@ -115,8 +121,9 @@ function LocalReading({ reading, state, t, origin }: {
   )
 }
 
-function HeroHeader({ state, role, t, extra, origin, explain }: {
+function HeroHeader({ state, role, t, extra, origin, explain, shopFeedbackAction }: {
   explain: ExplainProps
+  shopFeedbackAction?: EquipmentAction
   state?: TacticsState | null; role: string; t: Translate; extra?: any; origin?: string
 }) {
   const facts = state?.facts ?? {}
@@ -129,6 +136,9 @@ function HeroHeader({ state, role, t, extra, origin, explain }: {
   const checking = state?.match_needs_confirmation === true
   const ended = !checking && state?.match_outcome
   const showMetrics = !checking && metrics.some(key => facts[key] != null)
+  const readings = metrics.filter(key => facts[key] != null).map(key => state?.match_fact_provenance?.[key])
+  const common = readings[0] && readings.every(reading => reading?.source === readings[0]?.source
+    && reading?.age_seconds === readings[0]?.age_seconds) ? readings[0] : null
   const hasRoster = !!(state?.roster?.board || state?.roster?.bench)
   let heading = target ? t("tactics.heroTarget", { name: target.lineup.name }) : t("tactics.heroNoTarget")
   if (ended) heading = t(ended === "match_win" ? "tactics.outcome.match_win" : "tactics.matchEnded")
@@ -136,9 +146,9 @@ function HeroHeader({ state, role, t, extra, origin, explain }: {
   else if (!showMetrics && !target && !state?.local_board && !hasRoster) heading = t("tactics.preMatch")
   return (
     <div className="jcc-match-hero" data-stage={ended ? "ended" : showMetrics ? "live" : "ready"} style={{ borderRadius: "8px", padding: "16px", background: "#253039", color: "#fff" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+      <div className="jcc-match-heading" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
         <div>
-          <div style={{ fontSize: "12px", opacity: 0.85 }}>{t("tactics.heroCompanion", { role })}</div>
+          {!state?.shop_plan && !state?.shop_feedback && <div style={{ fontSize: "12px", opacity: 0.85 }}>{t("tactics.heroCompanion", { role })}</div>}
           <div className="jcc-match-title" style={{ fontSize: "18px", fontWeight: 700 }}>{heading}</div>
           {!checking && !ended && !showMetrics && !target && !state?.local_board && !hasRoster && <p className="jcc-opening-line">{t("tactics.noFacts")}</p>}
         </div>
@@ -151,10 +161,12 @@ function HeroHeader({ state, role, t, extra, origin, explain }: {
           {extra}
         </div>
       </div>
-      {!checking && !ended && state?.local_board && <LocalReading reading={state.local_board} state={state} t={t} origin={origin} />}
-      {!checking && !ended && state?.shop_plan && <PurchasePlan plan={state.shop_plan} explain={explain} t={t} origin={origin} />}
-      {!checking && !ended && state?.target_progress && <TargetMembers progress={state.target_progress} t={t} />}
-      {!checking && !ended && state?.roster && hasRoster && <MatchRoster roster={state.roster} t={t} origin={origin} />}
+      {!checking && !ended && state && (state.shop_plan || state.shop_feedback) && (
+        <PurchasePlan state={state} action={shopFeedbackAction} explain={explain} origin={origin} />
+      )}
+      {!checking && !ended && state?.local_board && (
+        <LocalReading reading={state.local_board} state={state} t={t} origin={origin} />
+      )}
       {!checking && !ended && !state?.roster && !!state?.worn_equipment?.length && (
         <div className="jcc-worn-items" style={{ marginTop: "10px", fontSize: "13px", lineHeight: 1.65, overflowWrap: "anywhere" }}>
           <strong style={{ color: "#88dfcd" }}>{t("tactics.wornItems")}</strong>
@@ -173,7 +185,7 @@ function HeroHeader({ state, role, t, extra, origin, explain }: {
               <div key={key} className="jcc-metric" data-metric={key} style={{ padding: "8px 10px" }}>
                 <div style={{ fontSize: "12px", opacity: 0.85 }}>{t(`tactics.metricLabel.${key}`)}</div>
                 <strong style={{ fontSize: "23px" }}>{facts[key] == null ? "—" : String(facts[key])}</strong>
-                {origin && facts[key] != null && (
+                {origin && !common && facts[key] != null && (
                   <small style={{ display: "block" }}>{t("tactics.metricAge", {
                     source: t(`panel.source.${origin.source}`, { defaultValue: origin.source }), age: origin.age_seconds,
                   })}</small>
@@ -181,7 +193,17 @@ function HeroHeader({ state, role, t, extra, origin, explain }: {
               </div>
             )
           })}
+          {common && <small className="jcc-metric-source">{t("tactics.metricAge", {
+            source: t(`panel.source.${common.source}`, { defaultValue: common.source }), age: common.age_seconds,
+          })}</small>}
         </div>
+      )}
+      {!checking && !ended && state && (hasRoster || state.target_progress?.has_records) && (
+        <details className="jcc-roster-detail" open={!state.shop_plan && !state.shop_feedback}>
+          <summary>{t("tactics.rosterDetail")}</summary>
+          {state.target_progress && <TargetMembers progress={state.target_progress} t={t} />}
+          {state.roster && hasRoster && <MatchRoster roster={state.roster} t={t} origin={origin} />}
+        </details>
       )}
     </div>
   )
@@ -289,9 +311,11 @@ function MatchRecap({ rows, t, role }: { rows: NonNullable<TacticsState["recap"]
         <details key={row.round} className="jcc-recap-row">
           <summary>
             <strong>{row.round}</strong>
-            {row.action || row.picked.join(" · ") || row.outcome || row.advice[row.advice.length - 1] || t("tactics.recapTitle")}
+            {row.action || (row.shop_feedback && shopReportText(row.shop_feedback, t)) || row.picked.join(" · ")
+              || row.outcome || row.advice[row.advice.length - 1] || t("tactics.recapTitle")}
           </summary>
           {row.action && <p>{t("tactics.recapAction", { action: row.action })}</p>}
+          {row.shop_feedback && <p>{shopReportText(row.shop_feedback, t)}</p>}
           {row.spent != null && <p>{t("tactics.recapSpent", { gold: row.spent })}</p>}
           {!!row.picked.length && <p>{t("tactics.recapAugments", { names: row.picked.join(" · ") })}</p>}
           {row.advice.map((text, index) => <p key={index}>{t("tactics.recapAdvice", { role, text })}</p>)}
@@ -322,6 +346,7 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState> & {
   const findVideos = actions.find(({ id }) => id === "tactics_videos")
   const analyze = actions.find(({ id }) => id === "tactics_analyze")
   const explainAction = actions.find(({ id }) => id === "tactics_explain")
+  const shopFeedbackAction = actions.find(({ id }) => id === "tactics_shop_feedback")
   const autoExplain = actions.find(({ id }) => id === "tactics_auto_explain")
   const [savingExplain, setSavingExplain] = useState(false)
   const enabled = Boolean(findLineups)
@@ -343,6 +368,7 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState> & {
     previewed: "panel.narrationOutcome.previewed", retry_wait: "panel.narrationOutcome.retry_wait",
   }
   const hasBoard = Boolean(visibleMetrics.length || state?.has_lineup_facts || target)
+  const inPlay = Boolean(props.workspace && section === "match" && !ended && !checkingMatch && hasBoard)
   const available: Record<Section, boolean> = {
     match: enabled,
     lineup: Boolean(findLineups),
@@ -424,6 +450,7 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState> & {
         {enabled && (!props.workspace || (current === "match" && !checkingMatch)) && (
           <HeroHeader
             explain={explain}
+            shopFeedbackAction={shopFeedbackAction}
             origin={props.host?.origin}
             state={state}
             role={role}
@@ -450,7 +477,9 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState> & {
           </div>
         )}
         {current === "match" && (
-          <>
+          <details className="jcc-match-extra" open={!inPlay}>
+            <summary hidden={!inPlay}>{t("tactics.matchExtra")}</summary>
+            <Stack gap={14}>
             {!checkingMatch && !ended && (
               <div className="jcc-shortcuts" style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
                 {findLineups && (
@@ -572,7 +601,8 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState> & {
                 </Stack>
               </Pane>
             )}
-          </>
+            </Stack>
+          </details>
         )}
         {current === "lineup" && findLineups && (
           <LineupSection

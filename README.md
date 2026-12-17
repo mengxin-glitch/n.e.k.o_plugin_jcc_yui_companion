@@ -2,7 +2,9 @@
 
 这是一个面向 Windows 上的金铲铲之战 PC 版和猫娘计划 N.E.K.O. v0.9.1 的陪伴插件。看棋盘需要在猫娘计划中配置可用的视觉模型。Yui 的回复和语音沿用你在猫娘计划里的角色与语音设置。
 
-**0.10.20 本地完整版 · 2026-12-17**。在「阵容」里选一套作为目标，回到「本局」就能对照上场、备战席、口述持牌和还没核对到的成员。可以直接问「这套还差谁」「我这轮买谁，拿完剩多少」「为什么先放过布隆」。确定星级后，Yui 会按记录折算还差几张。攻略里的特殊单位保留站位，可购买名单按当季弈子核对。
+**0.10.21 本地候选版 · 2026-12-17**。「本局」里，金色标出优先拿的牌，绿色标出还有余钱时再考虑的牌。每张牌旁边写出价格、升星或暂缓的理由。看到同名牌时按标出的买价核对。画面可能漏读，牌的顺序仅供对照。
+
+在游戏里买完后点「按这单买了」，填实际余钱或等新画面。只买了部分牌时，直接告诉 Yui 实际持牌和余钱。点「这排先跳过」会暂缓同一排提醒。打完可点「还在掉血」或「稳住了」，点「更正」能改操作、战况或当前余钱。反馈保存在本局复盘里，最近一次报告影响当前回合和紧接的一回合。展开「查看棋盘、备战席和装备」可核对记录。
 
 「这轮怎么买」按顺序扣同一笔金币，优先看场上升星，再看已确认的其他升星和目标缺牌。可以说「这轮留 30 金，备战席只剩一个空格」。没有报空格时，会提示照买前需要确认的数量。只把核对到的实际买价计入总价。看到的商店最多使用 6 秒，口述商店最多 20 秒。买完或换牌后说「我刷新了，现在还有 32 金」，再让 Yui 看一次。未核对到的棋子只在确实缺牌时考虑补一张。
 
@@ -24,7 +26,7 @@
 
 **English.** Yui JCC Companion is a Windows plugin for N.E.K.O. and Golden Spatula PC (金铲铲之战). Use **Chat only** for build, trait and augment questions, or **Watch and chat** to have your companion check the foreground game window. The **Yui Tactics Panel** groups match facts, lineup recommendations, equipment, matchups, videos and the searchable catalogue. Its matchup analysis uses the opponents you report and the same season data used by the chat adviser. Scores are rule-based estimates, not win-rate statistics. Use **Open tactics in browser** from the companion panel to view the same match in a browser. N.E.K.O. processes screenshots with your configured vision model. Third-party cloud providers receive the images when you use their service. Both panels follow the language selected in N.E.K.O.
 
-**0.10.20 local full build.** Pick a target lineup and ask “Who should I buy this turn?” or “Who am I missing?” The Match tab distinguishes fielded units, bench units, reported copies and unconfirmed members. Buy order uses one running balance with your gold reserve and reported bench space. A missing price requires confirmation. Shop plans expire after six seconds for a screen observation or twenty seconds for a spoken report. Report a purchase or reroll to clear the old offer.
+**0.10.21 local candidate.** On the Match tab, gold marks the first purchase and green marks a follow-up. Check the names and prices against your shop. After buying in game, report the purchase and actual balance, or skip the row. Update the result after combat. “Still losing HP” prioritizes immediate upgrades through the next round. Use “Correct” to change your report. Shop plans expire after six seconds for a screen observation or twenty seconds for a spoken report.
 
 **0.10.19 local full build.** In Watch and chat, the Match tab compares visible augment names with their icons and keeps left, middle and right slots in place. Missing cards stay unverified. Ask which choice fits the current board and why. Refreshing the offer retires the previous recommendation. Screen options expire after six seconds. The reader has been tested with synthetic choice panels. Live layouts and voice responses still need a full match test.
 
@@ -343,7 +345,7 @@ When the game is in front, the plugin keeps the drag origin in memory only until
 
 ## 源码入口
 
-- 猫娘计划加载 `__init__.py`。普通入口共 22 个。陪伴状态在 `companion.py`，6 个聊天工具在 `tool_registration.py` 注册。
+- 猫娘计划加载 `__init__.py`。普通入口共 23 个。陪伴状态在 `companion.py`，6 个聊天工具在 `tool_registration.py` 注册。
 - `prompts.py` 保存主要的模型回复指引，`tool_copy.py` 保存聊天工具的整体描述。参数说明随各工具的输入定义维护，例如 `match_input.py`、`screen_context.py`、`chase.py` 和 `augment_pool.py`。人设指引在 `personas.py`，实际回复和追问随对应规则维护。
 - 开局邀请在 `invitation.py`。看图时机和消息回传在 `observation.py`，抓取游戏窗口在 `capture.py`，拖动起点判断在 `board_drag.py`，桌宠鼠标放行在 `desktop_input.py`。
 - `game_process.py` 核对 Windows 当前桌面会话的游戏进程，`game_chat.py` 管理模式和静默提示。

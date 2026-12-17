@@ -57,10 +57,15 @@ def _image_indexes(catalogue, *, guide=False):
     return {key: next(iter(urls)) for key, urls in portraits.items() if len(urls) == 1}, items, name_key
 
 
-def roster_cards(roster: dict, catalogue, wall_now: float, *, guide_deadline: int | None = None) -> dict:
-    if not roster:
+def roster_cards(roster: dict, catalogue, wall_now: float, *, guide_deadline: int | None = None,
+                 shop_plan: dict | None = None) -> dict:
+    if not roster and not shop_plan:
         return {}
     portraits, items, name_key = _image_indexes(catalogue, guide=guide_deadline is not None)
+    if shop_plan:
+        for row in (*shop_plan["buys"], *shop_plan["deferred"]):
+            if picture := portraits.get((name_key(row["name"]), normalize(row["form"]))):
+                row["portrait_url"] = picture
     result = {}
     for location, group in roster.items():
         members = []
@@ -96,13 +101,6 @@ def roster_cards(roster: dict, catalogue, wall_now: float, *, guide_deadline: in
             gear_life = max(0, SCREEN_INVENTORY_TTL - group["screen_age"] - 1)
             result[location]["gear_until_ms"] = int((wall_now + gear_life) * 1000)
     return result
-
-
-def shop_portraits(plan: dict, catalogue) -> None:
-    portraits, _, name_key = _image_indexes(catalogue)
-    for row in (*plan["buys"], *plan["deferred"]):
-        if picture := portraits.get((name_key(row["name"]), normalize(row["form"]))):
-            row["portrait_url"] = picture
 
 
 def guide_cards(reading: dict, catalogue, deadline: int) -> dict:

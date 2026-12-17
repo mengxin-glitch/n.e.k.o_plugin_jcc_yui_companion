@@ -172,6 +172,9 @@ class LocalBoardReader:
                 return {"status": "waiting"}
             return {"status": "augments", "age": int(now - reading.observed_at), **reading.values}
         result = {"status": "read", "age": max(0, int(now - reading.observed_at)), **reading.values}
+        if self.session.match.shop_changed_since(reading.observed_at):
+            for field in ("gold", "shop", "shop_prices"):
+                result.pop(field, None)
         if stale_inventory or (observation and observation.screen and observation.screen["view"] != "own_board"):
             result.pop("worn_groups", None)
         if "shop" in result and (stale_inventory or (
@@ -231,7 +234,7 @@ class LocalBoardReader:
         slots = self._own_values(now).get("item_bar")
         return possible_recipes(slots, self.catalogue.cached_rows("equipurl")) if slots else []
 
-    def shop_options(self, now: float, facts: dict) -> list[dict]:
+    def shop_options(self, now: float, facts: dict, plan: dict | None = None, values: dict | None = None) -> list[dict]:
         if not facts.get("shop") or self.session.match.number_conflicts():
             return []
         observation = self.session.screen_observation
@@ -241,11 +244,21 @@ class LocalBoardReader:
                 or reading.observed_at != observation.observed_at or len(reading.fingerprint) != 336
                 or reading.fingerprint != observation.fingerprint):
             return []
-        values = self.view(now, for_chat=True)
+        values = values or self.view(now, for_chat=True)
         if (not values or not values.get("shop_prices")
                 or values.get("round") not in (None, self.session.match.current_round)):
             return []
-        return shop_upgrades(facts, values, self.catalogue.cached_rows("herourl"), self.session.match.name_key)
+        if plan is None:
+            return shop_upgrades(facts, values, self.catalogue.cached_rows("herourl"), self.session.match.name_key)
+        # The old status field quotes each upgrade separately, never a second purchase order.
+        if (plan["gold"] is None or values.get("gold") != plan["gold"]
+                or checked_offers(values, facts["shop"]) != tuple(facts["shop"])):
+            return []
+        return [
+            {**{key: row[key] for key in ("name", "form", "stars", "count", "cost")},
+             "remaining": plan["gold"] - row["cost"], "floor": plan["floor"]}
+            for row in (*plan["buys"], *plan["deferred"]) if row.get("stars", 0) >= 2 and "cost" in row
+        ]
 
     def pending_values(self, observation, now: float) -> dict:
         """An in-flight read can answer the same question, never establish inventory."""

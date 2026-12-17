@@ -17,12 +17,12 @@ from .board_equipment import SCREEN_INVENTORY_TTL
 from .catalogue_art import illustrated_entries
 from .catalogue_entries import NameKey, canonical_name, name_key_for
 from .equipment import cached_equipment, clean_request, equipment_facts
-from .match_roster import guide_cards, local_lineups, recorded_roster, roster_cards, shop_portraits
+from .match_roster import guide_cards, local_lineups, recorded_roster, roster_cards
 from .personas import PERSONAS
 from .prompts import EXPLANATION_GUIDE
 from .reactions import OUTCOME_LABELS, REACTION_GUIDE
 from .season_rules import chat_names_for
-from .shop_advice import shop_decision, shop_rules, shopping_context
+from .shop_advice import report_shop, shop_decision, shop_rules, shopping_context
 from .shop_plan import lineup_holdings
 from .tactical_dialogue import EXPLAIN_TOPICS, Decision, analysis_decision, lineup_decision
 
@@ -51,7 +51,10 @@ def lineup_facts(facts: dict) -> dict:
 
 
 def lineup_progress(lineup: dict, facts: dict, name_key: NameKey = canonical_name) -> dict | None:
-    progress = lineup_holdings(lineup, facts, name_key)
+    return _guide_progress(lineup, lineup_holdings(lineup, facts, name_key))
+
+
+def _guide_progress(lineup: dict, progress: dict) -> dict | None:
     if not progress["has_records"]:
         return None
     missing = progress["pending"]
@@ -269,7 +272,12 @@ class TacticsPanel:
             analysis["scout"] = {**report, "opponent_source": "screen"}
         return analysis
 
-    def _decisions(self, facts: dict, analysis: dict) -> dict[str, tuple[str, Decision]]:
+    def _decisions(
+        self,
+        facts: dict,
+        analysis: dict,
+        shopping: dict | None = None,
+    ) -> dict[str, tuple[str, Decision]]:
         session = self.session
         if session.match_needs_confirmation or session.match_outcome:
             return {}
@@ -279,22 +287,26 @@ class TacticsPanel:
         entries = [] if choices.get("stale") else list(choices.get("entries", []))
         target = self._current_target()
         if target and (not self._target_revisions or self._target_revisions == self._preview_stamp()):
-            entries.insert(0, target)
+            entries = [target, *(entry for entry in entries if entry.get("lineup_id") != target.get("lineup_id"))]
         if not target and not lineup_facts(facts):
             for entry in self._current_previews():
                 if decision := lineup_decision(entry, self._previews):
                     key = "preview." + entry["lineup_id"]
                     decisions[key] = (decision.token((*context, key, self._preview_revisions)), decision)
         for entry in entries:
-            if entry.get("lineup_id") and (decision := lineup_decision(entry, entries, self._lineup_progress(entry, facts))):
+            progress = shopping.get("target_progress") if shopping and entry is target else None
+            held = _guide_progress(entry, progress) if progress else self._lineup_progress(entry, facts)
+            if entry.get("lineup_id") and (decision := lineup_decision(entry, entries, held)):
                 key = "lineup." + entry["lineup_id"]
                 decisions[key] = (decision.token((*context, key, self._query_number)), decision)
         if facts.get("shop"):
-            now = time.monotonic()
-            # The deadline is independent of how often the panel requests fresh tokens.
-            current, provenance = session.match.view(now)
-            plan = shopping_context(session, self.references.catalogue, now, current, provenance).get("shop_plan")
-            if decision := shop_decision(plan):
+            if shopping is None:
+                # The deadline is independent of how often the panel requests fresh tokens.
+                now = time.monotonic()
+                current, provenance = session.match.view(now)
+                shopping = shopping_context(session, self.references.catalogue, now, current, provenance)
+            plan = shopping.get("shop_plan")
+            if plan and (decision := shop_decision(shop_rules(plan, shopping.get("shop_feedback")))):
                 decisions["shop"] = (decision.token((*context, plan, target and target.get("lineup_id"))), decision)
         if equipment := self._equipment_state(facts):
             if decision := analysis_decision("equipment", equipment):
@@ -380,35 +392,44 @@ class TacticsPanel:
                     session.remember_decision(decision, now, current=current)
         return {"status": "submitted" if submitted else "failed"}
 
+    def record_shop_feedback(self, token: str, status: str, gold: int | None = None) -> dict:
+        with self.session.lock:
+            result = report_shop(self.session, self.references.catalogue, time.monotonic(), token, status, gold)
+            if result == "ok":
+                self._retire_shop_decisions()
+            return {"status": result}
+
     def state(self) -> dict:
         session = self.session
         with session.lock:
             now = time.monotonic()
+            session.expire_watch(now)
+            session.waiting_for_analysis(now)
             facts, provenance = session.match.view(now)
             checking_match = session.match_needs_confirmation
             board = lineup_facts(facts)
             generation = session.match_generation
             target = self._current_target()
+            reader = session.local_board
+            reading = reader.view(now) if reader else None
+            has_augments = reading and reading.get("status") == "augments"
+            ended = bool(session.match_outcome) and not checking_match
+            show_roster = not (checking_match or ended or has_augments or reading and reading.get("status") in ("lobby", "reference"))
+            roster = recorded_roster(facts, provenance) if show_roster else {}
+            shopping = shopping_context(session, self.references.catalogue, now, facts, provenance) if show_roster else {}
             analysis = self._current_analysis(facts)
-            tokens = {key: row[0] for key, row in self._decisions(facts, analysis).items()}
+            tokens = {key: row[0] for key, row in self._decisions(facts, analysis, shopping).items()}
             receipt = None
             if self._receipt and self._receipt[0] in tokens.values() and time.monotonic() - self._receipt[2] < 30:
                 receipt = {"token": self._receipt[0], "status": self._receipt[1]}
             recent_rounds = session.match.review.entries()
             latest = recent_rounds[-1] if recent_rounds and not checking_match else {}
-            ended = bool(session.match_outcome) and not checking_match
-            reader = session.local_board
-            reading = reader.view(now) if reader else None
-            has_augments = reading and reading.get("status") == "augments"
-            show_roster = not (checking_match or ended or has_augments or reading and reading.get("status") in ("lobby", "reference"))
-            roster = recorded_roster(facts, provenance) if show_roster else {}
-            shopping = shopping_context(session, self.references.catalogue, now, facts, provenance) if show_roster else {}
             if plan := shopping.get("shop_plan"):
-                shop_portraits(plan, self.references.catalogue)
+                shopping["shop_source"] = provenance["shop"]["source"]
                 window = session.match.shop_window()
                 plan["until_ms"] = int((wall_time() + window[1] - time.monotonic()) * 1000)
             recipes = reader.chat_recipes(now) if reader and not checking_match and not ended else []
-            upgrades = reader.shop_options(now, facts) if reader and not checking_match and not ended else []
+            upgrades = reader.shop_options(now, facts, plan, reading) if reader and plan else []
             deadline = 0
             has_guide = reading and (reading.get("guide_units") or reading.get("guide_options"))
             if recipes or has_guide or has_augments or (reading and (reading.get("shop") or reading.get("worn_groups"))):
@@ -427,6 +448,7 @@ class TacticsPanel:
                 for member in facts.get("board", ()) if member.get("equipment")
             ] if show_roster else []
             return {
+                **session.match_status(now, provenance),
                 "role": session.role,
                 "local_board": reading,
                 "guide": guide,
@@ -438,7 +460,7 @@ class TacticsPanel:
                 "shop_upgrades": upgrades,
                 "shop_until_ms": deadline if reading and reading.get("shop") else 0,
                 "worn_equipment": worn,
-                "roster": roster_cards(roster, self.references.catalogue, wall_time()),
+                "roster": roster_cards(roster, self.references.catalogue, wall_time(), shop_plan=plan),
                 "item_icons": reader.icon_status() if reader else None,
                 "auto_explain": session.auto_explain,
                 "explain_tokens": tokens,
@@ -456,7 +478,7 @@ class TacticsPanel:
                         "round": row["round"],
                         "picked": list(row.get("selected_augments", ())),
                         "advice": [item["next"] for item in row.get("advice", ()) if item.get("next")][-2:],
-                        **{key: row[key] for key in ("action", "outcome", "spent") if key in row},
+                        **{key: row[key] for key in ("action", "outcome", "spent", "shop_feedback") if key in row},
                     }
                     for row in recent_rounds[-6:]
                 ] if ended else [],
@@ -473,7 +495,8 @@ class TacticsPanel:
                 "analysis": analysis,
                 "target_lineup": target and {
                     "lineup": target,
-                    "progress": self._lineup_progress(target, facts),
+                    "progress": (_guide_progress(target, shopping["target_progress"])
+                                 if "target_progress" in shopping else self._lineup_progress(target, facts)),
                 },
                 "lineup_question": (
                     self._lineup_question[1]
@@ -799,8 +822,8 @@ class TacticsPanel:
                 )
             if target is lineup:
                 context = shopping_context(session, self.references.catalogue, now, facts, provenance)
-                if plan := context.get("shop_plan"):
-                    rules = shop_rules(plan)
+                if context.get("shop_plan") or context.get("shop_feedback"):
+                    rules = shop_rules(context.get("shop_plan"), context.get("shop_feedback"))
                     message += rules.get("next", rules.get("question", "")) + rules.get("reason", "")
             message += "未核对到的弈子请先问玩家是否已拿，别把攻略当成实有持牌。"
             message += (

@@ -69,6 +69,17 @@ export type RosterGroup = {
     items: { name: string; url?: string | null }[]
   }[]
 }
+type ShopCard = {
+  name: string
+  form: string
+  portrait_url?: string
+  slots?: [number, number | null][]
+}
+type ShopReport = {
+  status: "bought" | "skipped"
+  picks: { name: string; form: string; count: number }[]
+  outcome: "still_losing" | "stabilized" | ""
+}
 export type TacticsState = {
   roster?: { board?: RosterGroup; bench?: RosterGroup }
   guide?: (RosterGroup & {
@@ -102,10 +113,13 @@ export type TacticsState = {
   }
   shop_plan?: {
     until_ms: number; gold: number | null; floor: number; spend: number; remaining: number | null; check_slots: number
-    buys: { name: string; form: string; portrait_url?: string; count: number; stars: number; prices: number[];
-      remaining: number; cost: number; carry: boolean; on_board: boolean }[]
-    deferred: { name: string; form: string; reason: string; short?: number }[]
+    buys: (ShopCard & { count: number; stars: number; prices: number[]; available: number;
+      remaining: number; cost: number; carry: boolean; on_board: boolean })[]
+    deferred: (ShopCard & { reason: string; short?: number })[]
   }
+  shop_token?: string
+  shop_source?: "player" | "screen"
+  shop_feedback?: ShopReport & { round: string; token: string }
   shop_until_ms?: number
   shop_upgrades?: { name: string; form?: string; count: number; stars: number; cost: number; remaining: number; floor: number }[]
   worn_equipment?: { name: string; form?: string; equipment: string[] }[]
@@ -133,6 +147,7 @@ export type TacticsState = {
   recap?: {
     round: string
     picked: string[]
+    shop_feedback?: ShopReport
     advice: string[]
     action?: string
     spent?: number

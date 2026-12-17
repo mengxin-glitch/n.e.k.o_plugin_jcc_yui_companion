@@ -143,7 +143,7 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
       const shop = page.locator(".jcc-shop-reading");
       const cards = await shop.locator("span").allTextContents();
       assert.equal(cards[0], "金克丝" + messages["tactics.shopPrice"].replace("{price}", "4"));
-      assert.equal(cards[1], "扎克");
+      assert.equal(cards[1], "扎克" + messages["tactics.planSkip.price"]);
       assert.equal(cards[2], "金克丝" + messages["tactics.shopPrice"].replace("{price}", "3"));
       const upgrade = await shop.locator(".jcc-shop-upgrade").innerText();
       assert.match(upgrade, /金克丝.*2.*3.*7.*47.*50/);
@@ -158,9 +158,9 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
       const icon = `${pluginPath}ui/favicon.svg`;
       states.tactics.state.shop_plan = {
         until_ms: Date.now() + 2000, gold: 39, floor: 30, spend: 7, remaining: 32, check_slots: 1,
-        buys: [{ name: "金克丝", form: "", count: 1, stars: 2, prices: [4], cost: 4, remaining: 35, portrait_url: icon },
-          { name: "安妮", form: "", count: 1, stars: 1, prices: [3], cost: 3, remaining: 32, portrait_url: icon }],
-        deferred: [{ name: "布隆", form: "", reason: "budget", short: 2 }],
+        buys: [{ name: "金克丝", form: "", slots: [[0, 5], [2, 4]], available: 2, count: 1, stars: 2, prices: [4], cost: 4, remaining: 35, portrait_url: icon },
+          { name: "安妮", form: "", slots: [[1, 3]], available: 1, count: 1, stars: 1, prices: [3], cost: 3, remaining: 32, portrait_url: icon }],
+        deferred: [{ name: "布隆", form: "", slots: [[3, 4]], reason: "budget", short: 2 }],
       };
       states.tactics.state.target_progress = { has_records: true, board: ["金克丝"], bench: ["莉莉娅"], reported: [],
         pending: ["安妮"], gaps: [{ name: "金克丝", count: 1, stars: 2 }] };
@@ -168,9 +168,11 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
       await page.reload();
       const plan = page.locator(".jcc-shop-plan");
       await plan.getByText(messages["tactics.planTitle"], { exact: true }).waitFor();
-      assert.equal(await plan.locator("img").count(), 2);
+      assert.equal(await plan.locator("img").count(), 3);
+      assert.equal(await plan.locator(".jcc-offer").nth(2).getAttribute("data-priority"), "first");
       assert.match(await plan.innerText(), /39.*7.*32.*30/);
-      assert.match(await plan.innerText(), /布隆.*2/);
+      assert.match(await plan.locator(".jcc-offer").last().innerText(), /布隆[\s\S]*2/);
+      await page.locator(".jcc-roster-detail summary").click();
       assert.match(await page.locator(".jcc-target-members").innerText(), /金克丝.*2.*1|金克丝.*1.*2/);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
       await plan.waitFor({ state: "hidden" });

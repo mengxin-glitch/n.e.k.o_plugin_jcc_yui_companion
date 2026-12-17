@@ -161,8 +161,8 @@ export default function Desktop({ client }: { client: DesktopClient }) {
   }
 
   return (
-    <div className="jcc-workspace">
-      <aside className="jcc-sidebar">
+    <div className="jcc-workspace" data-section={section}>
+      <header className="jcc-topbar">
         <div className="jcc-brand">
           <img className="jcc-brand-mark" src="./favicon.svg" width={42} height={42} alt="" />
           <div>
@@ -197,7 +197,7 @@ export default function Desktop({ client }: { client: DesktopClient }) {
             </>
           )}
         </div>
-      </aside>
+      </header>
       <main className="jcc-main" id="jcc-main">
         <header className="jcc-toolbar">
           <div>

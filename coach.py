@@ -349,8 +349,12 @@ class MatchCoach:
                 facts.pop("shop")
                 provenance.pop("shop")
             shopping = {}
-            if focus in ("shop", "target", "auto", "tempo") and (focus == "target" or facts.get("shop")):
+            if focus in ("shop", "target") or (focus in ("auto", "tempo") and facts.get("shop")):
                 shopping = shopping_context(session, self.references.catalogue, now, facts, provenance, example=example)
+                if shopping.get("shop_feedback") and not shopping.get("shop_plan") and not conflicts:
+                    # A skipped row is still in the match record, but is no longer a purchase candidate.
+                    facts.pop("shop", None)
+                    provenance.pop("shop", None)
             revision = session.match_revision
             turn_number = session.live.latest_analysis
             prior_decision = session.last_decision
@@ -491,8 +495,8 @@ class MatchCoach:
                 result["rules"] = {"priority": "confirm_number", "question": "画面和口述的数字有出入，现在还剩多少血和金币？"}
                 return result
             plan = shopping.get("shop_plan")
-            result["rules"] = shop_rules(plan)
-            if not example and requested and (decision := shop_decision(plan)):
+            result["rules"] = shop_rules(plan, shopping.get("shop_feedback"))
+            if not example and requested and (decision := shop_decision(result["rules"])):
                 with session.lock:
                     if not same_shop():
                         return {"status": "expired", "message": "商店已更新，请重新核对。"}
@@ -520,12 +524,13 @@ class MatchCoach:
             result.update(shopping)
             result["answer_guide"] += SHOP_PLAN_GUIDE
             prior = result["rules"]["priority"]
-            if (plan["gold"] is None and prior in ("buy_upgrade", "hold_shop_offer")
+            if (prior in ("buy_upgrade", "hold_shop_offer") and shopping.get("shop_feedback")
+                    or plan["gold"] is None and prior in ("buy_upgrade", "hold_shop_offer")
                     or any(row["reason"] == "space" for row in plan["deferred"])
                     or plan["buys"] and (len(plan["buys"]) > 1 or shopping.get("target_progress")
                                          or prior in ("save", "buy_upgrade", "hold_shop_offer"))
                     or prior == "buy_upgrade" and any(row["reason"] in ("form", "unverified") for row in plan["deferred"])):
-                result["rules"] = shop_rules(plan)
+                result["rules"] = shop_rules(plan, shopping.get("shop_feedback"))
         if conflicts:
             result["number_conflicts"] = {
                 key: {"player": facts[key], "screen": screen_value} for key, screen_value in conflicts.items()
@@ -574,7 +579,7 @@ class MatchCoach:
                         decision = analysis_decision("augments", result.get("official_augments", {}), result["rules"])
                         session.remember_decision(decision, time.monotonic())
                     elif ("shop_plan" in result and result["rules"]["priority"] in ("shop_plan", "buy_upgrade", "hold_shop_offer")
-                          and (decision := shop_decision(result["shop_plan"]))):
+                          and (decision := shop_decision(result["rules"]))):
                         session.remember_decision(decision, time.monotonic(), current=same_shop)
                     elif (lineups.get("options") and not lineups.get("stale")
                           and result["rules"].get("priority") == "match_board"):

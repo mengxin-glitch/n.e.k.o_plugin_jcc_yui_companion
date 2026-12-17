@@ -699,6 +699,20 @@ class CompanionSession:
             self.mode = "quiet"
         return "金铲铲已关闭，先停下看图，本局记录还在。重新打开后说「继续本局」或「开新一局」就能接着聊。"
 
+    def match_status(self, now: float, provenance: dict) -> dict:
+        status = {
+            "match_revision": self.match_revision,
+            "event_narration": self.event_narration.view(now),
+            "match_fact_provenance": {
+                key: provenance[key] for key in ("round", "health", "gold", "level")
+                if key in provenance and not self.match_needs_confirmation
+            },
+        }
+        if self.recent_events and now - self.recent_events_at <= EVENT_DISPLAY_SECONDS and not self.match_needs_confirmation:
+            status["recent_events"] = list(self.recent_events)
+            status["recent_event_age_seconds"] = max(0, int(now - self.recent_events_at))
+        return status
+
     async def companion(self, *, action: str, details: str = "", round: str | None = None, outcome: str | None = None,
                         review_topic: str = "", persona: str = "", confirm_vision: bool = False,
                         from_panel: bool = False, game_mode: str = "", game: str = "", follow_up: str = "", **_):
@@ -830,7 +844,7 @@ class CompanionSession:
                     "auto_explain": self.auto_explain,
                     "game_chat": self.game_chat.view(),
                     "live": self.live.view(now),
-                    "event_narration": self.event_narration.view(now),
+                    **self.match_status(now, match_provenance),
                     "vision_acknowledged": self.vision_acknowledged,
                     "match_needs_confirmation": self.match_needs_confirmation,
                     "match_confirmation_round": self.match_confirmation_round,
@@ -846,22 +860,7 @@ class CompanionSession:
                         for key in ("round", "health", "gold", "level")
                         if key in match_facts and not self.match_needs_confirmation
                     },
-                    "match_fact_provenance": {
-                        key: match_provenance[key]
-                        for key in ("round", "health", "gold", "level")
-                        if key in match_provenance and not self.match_needs_confirmation
-                    },
-                    "match_revision": self.match_revision,
                 }
-                if (
-                    self.recent_events
-                    and now - self.recent_events_at <= EVENT_DISPLAY_SECONDS
-                    and not self.match_needs_confirmation
-                ):
-                    result["recent_events"] = list(self.recent_events)
-                    result["recent_event_age_seconds"] = max(
-                        0, int(now - self.recent_events_at)
-                    )
                 invitation = self.invitation
                 if from_panel and not self.match_needs_confirmation:
                     result["vision_tokens"] = self._panel_tokens.copy()
@@ -882,14 +881,16 @@ class CompanionSession:
                         result["answer_guide"] = result.get("answer_guide", "") + WEARER_GUIDE
                     if not from_panel and reading.get("shop"):
                         result["answer_guide"] = result.get("answer_guide", "") + SHOP_READING_GUIDE
-                        if options := self.local_board.shop_options(now, match_facts):
-                            result["shop_upgrades"] = options
                 if (not from_panel and not self.match_needs_confirmation and not self.match_outcome
                         and result.get("local_board", {}).get("status") not in ("lobby", "reference", "augments")):
                     if self.local_board and (context := shopping_context(
                         self, self.local_board.catalogue, now, match_facts, match_provenance,
                     )):
                         result.update(context)
+                        if (plan := context.get("shop_plan")) and (options := self.local_board.shop_options(
+                            now, match_facts, plan, result.get("local_board"),
+                        )):
+                            result["shop_upgrades"] = options
                         result["answer_guide"] = result.get("answer_guide", "") + SHOP_PLAN_GUIDE
                     if roster := recorded_roster(match_facts, match_provenance):
                         result["roster"] = roster

@@ -161,6 +161,9 @@ ROSTER_GUIDE = (
 )
 
 SHOP_PLAN_GUIDE = (
+    "shop_feedback 是玩家对这轮或上轮的报告。bought 表示已按单购买，skipped 表示跳过。"
+    "它不证明升星或剩多少钱。still_losing 表示仍在掉血，优先即时升星，stabilized 表示已稳住。"
+    "空战况待确认，不把胜负归因于这次买牌。新一排按当前 shop_plan 回答。"
     "问买谁、拿完剩多少或为什么跳过时，以本次 shop_plan 为准。buys 是同一笔预算的顺序，remaining 是全部照买后的余钱。"
     "deferred 是暂缓的牌，budget 表示保底后还差 short 金，space 表示备战席空格不足，price 表示要核对价格。"
     "先说升星或补牌和余钱。check_slots 大于 0 要说需要的空格。stars=1 的补牌只在玩家确实还没有时考虑。"

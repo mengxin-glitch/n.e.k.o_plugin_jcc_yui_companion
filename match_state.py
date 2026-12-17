@@ -131,6 +131,32 @@ class MatchContext:
         gold = self._facts.get("gold")
         return bool(shop and gold and (gold.source == "player" or gold.observed_at >= shop.observed_at))
 
+    def bought_shop(self, picks: list[dict], now: float):
+        """Withdraw pre-purchase copy counts without inferring which units merged."""
+        self.update({"shop_changed": True}, "player", now)
+        bought = {(self.name_key(pick["name"]), normalize(pick["form"])) for pick in picks}
+        if pairs := self._facts.get("pairs"):
+            remaining = tuple(n for n in pairs.value if (self.name_key(n), "") not in bought)
+            self._facts["pairs"] = replace(pairs, value=remaining)
+        if (target := self._chase.get("champion")) and (self.name_key(target.value), "") in bought:
+            self._chase.pop("own", None)
+        for area in MEMBER_LIMITS:
+            group = self._facts.get(area)
+            if not group:
+                continue
+            members = list(group.value)
+            confirmed = group.confirmed.copy()
+            for index, member in enumerate(members):
+                if (self.name_key(member["name"]), normalize(member.get("form", ""))) in bought:
+                    members[index] = {key: value for key, value in member.items() if key != "stars"}
+                    if index in confirmed:
+                        confirmed[index] = {key: at for key, at in confirmed[index].items() if key != "stars"}
+            self._facts[area] = replace(group, value=tuple(members), confirmed=confirmed)
+        self._star_update_at = now
+
+    def shop_changed_since(self, observed_at: float) -> bool:
+        return self._shop_changed_at is not None and observed_at < self._shop_changed_at
+
     def discard_screen_inventory(self, observed_at: float, snapshot: dict) -> bool:
         """Retire loose items and offers missing from a newer view of the player's board."""
         removed = False
@@ -400,6 +426,8 @@ class MatchContext:
             self._facts.pop("shop", None)
             self._shop_changed_at = now
         if snapshot.get("shop_changed") or snapshot.get("upgraded"):
+            if (feedback := self.review.shop_feedback(self._round)) and feedback["round"] == self._round:
+                feedback["row"] = None
             self._facts.pop("bench_slots", None)
             if snapshot.get("shop_changed") and "gold" not in snapshot:
                 self._facts.pop("gold", None)
@@ -430,9 +458,8 @@ class MatchContext:
             fact.observed_at > now for fact in (*self._facts.values(), *self._chase.values())
         ):
             return False
-        prior_shop_changed = self._shop_changed_at is not None and now < self._shop_changed_at
-        if source == "screen" and "shop" in snapshot and prior_shop_changed:
-            snapshot = {key: value for key, value in snapshot.items() if key != "shop"}
+        if source == "screen" and self.shop_changed_since(now):
+            snapshot = {key: value for key, value in snapshot.items() if key not in ("shop", "gold", "bench_slots")}
         if (source == "screen" and self._star_update_at is not None and now <= self._star_update_at
                 and MEMBER_LIMITS.keys() & snapshot.keys()):
             return False

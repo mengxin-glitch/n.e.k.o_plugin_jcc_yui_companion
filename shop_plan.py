@@ -71,10 +71,10 @@ def lineup_holdings(lineup: dict, facts: dict, name_key: NameKey = canonical_nam
     return summary
 
 
-def _candidates(facts: dict, target: dict, heroes: dict, name_key: NameKey) -> list[dict]:
+def _candidates(facts: dict, target: dict, heroes: dict, name_key: NameKey, pending: list[str]) -> list[dict]:
     cards = defaultdict(list)
-    for card in clean_shop(facts["shop"]):
-        cards[_key(card, name_key)].append(card)
+    for index, card in enumerate(clean_shop(facts["shop"])):
+        cards[_key(card, name_key)].append((index, card))
     roster = catalogue_roster(heroes)
     forms = defaultdict(list)
     for row in roster.values():
@@ -89,7 +89,7 @@ def _candidates(facts: dict, target: dict, heroes: dict, name_key: NameKey) -> l
     for area in ("board", "bench"):
         for unit in facts.get(area, ()):
             members[_key(unit, name_key)].append(unit.get("stars"))
-    missing = set(map(name_key, lineup_holdings(target, facts, name_key)["pending"]))
+    missing = set(map(name_key, pending))
     lineup = set(map(name_key, target.get("units", ())))
     carries = {_label_key((name_key(unit["hero"]), normalize(unit.get("form", ""))))
                for unit in target.get("carries", ()) if unit.get("hero")}
@@ -99,8 +99,9 @@ def _candidates(facts: dict, target: dict, heroes: dict, name_key: NameKey) -> l
     for identity, group in cards.items():
         name, form = identity
         label = _label_key(identity)
-        card = group[0]
+        card = group[0][1]
         row = {"name": card["name"], "form": card.get("form", ""), "available": len(group),
+               "slots": [[index, offer.get("cost")] for index, offer in group],
                "on_board": identity in board, "carry": label in carries, "target": label in lineup}
         rows.append(row)
         if roster and name not in forms:
@@ -133,7 +134,7 @@ def _candidates(facts: dict, target: dict, heroes: dict, name_key: NameKey) -> l
         else:
             row["reason"] = "held" if held or label in lineup else "other"
             continue
-        known = sorted(c["cost"] for c in group if "cost" in c)
+        known = sorted(offer["cost"] for _, offer in group if "cost" in offer)
         if len(known) < row["count"]:
             row["reason"] = "price"
             continue
@@ -142,10 +143,13 @@ def _candidates(facts: dict, target: dict, heroes: dict, name_key: NameKey) -> l
     return rows
 
 
-def purchase_plan(facts: dict, target: dict | None, heroes: dict, name_key: NameKey = canonical_name) -> dict | None:
+def purchase_plan(facts: dict, target: dict | None, heroes: dict, name_key: NameKey = canonical_name,
+                  *, progress: dict | None = None, stabilize: bool = False) -> dict | None:
     if not facts.get("shop") or facts.get("health") == 0:
         return None
-    rows = _candidates(facts, target or {}, heroes, name_key)
+    if target and progress is None:
+        progress = lineup_holdings(target, facts, name_key)
+    rows = _candidates(facts, target or {}, heroes, name_key, progress["pending"] if progress else [])
     pace = pace_advice(facts, "auto")
     upgrades = [row for row in rows if row.get("stars", 0) >= 2 and "cost" in row]
     floor = shop_floor(facts, pace, upgrades)
@@ -166,7 +170,7 @@ def purchase_plan(facts: dict, target: dict | None, heroes: dict, name_key: Name
         required = row["count"] - int(row["stars"] > 1)
         if balance is None:
             row["reason"] = "gold"
-        elif row["stars"] == 1 and pace["priority"] == "survive":
+        elif row["stars"] == 1 and (stabilize or pace["priority"] == "survive"):
             row["reason"] = "pressure"
         elif row["cost"] > max(0, balance - floor):
             row["reason"] = "budget"
