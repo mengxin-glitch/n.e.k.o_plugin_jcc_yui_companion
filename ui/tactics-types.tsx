@@ -75,9 +75,15 @@ export type TacticsState = {
     steps?: { step: number; level?: number; units: string[] }[]
     options?: (RosterGroup & { row: number; matching_units?: string[] })[]
   }) | null
+  augment_panel?: {
+    until_ms: number
+    cards: { slot: number; name: string; rarity: string; image_url?: string; effect?: string }[]
+    rules: { option?: string; next?: string; reason?: string; question?: string; partial_panel?: boolean;
+      comparison?: { name: string; tags: string[]; notes: string[] }[] }
+  } | null
   worn_until_ms?: number
   local_board?: {
-    status: "waiting" | "reading" | "unavailable" | "read" | "lobby" | "reference"
+    status: "waiting" | "reading" | "unavailable" | "read" | "lobby" | "reference" | "augments"
     age?: number
     gold?: number
     health?: number

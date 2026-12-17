@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 from .advisor import advice_facts, topic_facts
 from .advisor import clean_request as clean_advisor_request
+from .augment_comparison import compare_panel
 from .bilibili import BilibiliSearch
 from .board_equipment import SCREEN_INVENTORY_TTL
 from .catalogue_art import illustrated_entries
@@ -406,15 +407,21 @@ class TacticsPanel:
             ended = bool(session.match_outcome) and not checking_match
             reader = session.local_board
             reading = reader.view(now) if reader else None
-            show_roster = not (checking_match or ended or reading and reading.get("status") in ("lobby", "reference"))
+            has_augments = reading and reading.get("status") == "augments"
+            show_roster = not (checking_match or ended or has_augments or reading and reading.get("status") in ("lobby", "reference"))
             roster = recorded_roster(facts, provenance) if show_roster else {}
             recipes = reader.chat_recipes(now) if reader and not checking_match and not ended else []
             upgrades = reader.shop_options(now, facts) if reader and not checking_match and not ended else []
             deadline = 0
             has_guide = reading and (reading.get("guide_units") or reading.get("guide_options"))
-            if recipes or has_guide or (reading and (reading.get("shop") or reading.get("worn_groups"))):
+            if recipes or has_guide or has_augments or (reading and (reading.get("shop") or reading.get("worn_groups"))):
                 remaining = reader.reading.observed_at + SCREEN_INVENTORY_TTL - time.monotonic()
                 deadline = int((wall_time() + remaining) * 1000)
+            augment_panel = None
+            if has_augments and not checking_match and not ended:
+                augment_panel = compare_panel(reading, self.references.catalogue, facts, PERSONAS[session.persona_id], artwork=True)
+                if augment_panel:
+                    augment_panel["until_ms"] = deadline
             guide = None
             if has_guide and not checking_match and not ended:
                 guide = guide_cards(reading, self.references.catalogue, deadline)
@@ -426,6 +433,7 @@ class TacticsPanel:
                 "role": session.role,
                 "local_board": reading,
                 "guide": guide,
+                "augment_panel": augment_panel,
                 "worn_until_ms": deadline if reading and reading.get("worn_groups") else 0,
                 "possible_recipes": recipes,
                 "recipes_until_ms": deadline if recipes else 0,
@@ -457,7 +465,9 @@ class TacticsPanel:
                 "preview_lineups": self._current_previews() if not (checking_match or ended or target or board) else [],
                 "has_lineup_facts": not checking_match and bool(board),
                 "advice_round": latest.get("round"),
-                "advice": [] if ended else latest.get("advice", [])[-3:],
+                "advice": [] if ended or has_augments else [
+                    row for row in latest.get("advice", []) if row.get("topic") != "augment" or facts.get("augment_options")
+                ][-3:],
                 "lineups": self._current_lineups(board),
                 "equipment": self._equipment_state(facts),
                 "search": self.search,

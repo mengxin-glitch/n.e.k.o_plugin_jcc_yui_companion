@@ -234,7 +234,7 @@ def selection_rules(reference: dict, facts: dict, *, persona: Persona = PERSONAS
         "priority": "augment_pick",
         "option": best["name"],
         "effect": best["effect"],
-        "next": f"已核对的选项里，先考虑 {best['name']}。" if panel["partial_panel"] else f"首选 {best['name']}。",
+        "next": ("已核对的选项里，先考虑" if panel["partial_panel"] else "首选") + f"「{best['name']}」。",
     }
     if len(entries) == 3:
         advice["option_index"] = position

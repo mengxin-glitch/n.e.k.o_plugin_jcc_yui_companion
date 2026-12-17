@@ -209,6 +209,20 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
       assert.doesNotMatch(await guide.innerText(), /烈娜塔/);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
       states.tactics.state.guide = null;
+      states.tactics.state.local_board = { status: "augments", age: 1 };
+      states.tactics.state.augment_panel = { until_ms: Date.now() + 2300, cards: [
+        { slot: 1, name: "存心失利", rarity: "金色", image_url: icon, effect: "延后获得金币" },
+        { slot: 3, name: "大百宝袋", rarity: "金色", image_url: icon, effect: "获得基础装备" },
+      ], rules: { option: "大百宝袋", partial_panel: true } };
+      await page.reload();
+      const augments = page.locator(".jcc-live-augments");
+      await augments.locator('[data-slot="1"]').getByText("存心失利").waitFor();
+      await augments.locator('[data-slot="2"]').getByText(messages["tactics.hexMissing"]).waitFor();
+      await augments.locator('[data-slot="3"]').getByText(messages["tactics.hexPreferred"]).waitFor();
+      assert.equal(await augments.locator("img").count(), 2);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+      await augments.waitFor({ state: "hidden" });
+      states.tactics.state.augment_panel = null;
       states.tactics.state.local_board = { status: "read", age: 1, worn_groups: [{ x: 50, y: 30, equipment: ["朔极之矛"] }] };
       states.tactics.state.worn_until_ms = Date.now() + 2100;
       await page.reload();

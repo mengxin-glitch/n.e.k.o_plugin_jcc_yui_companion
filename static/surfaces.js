@@ -1097,6 +1097,12 @@ const require = (name) => name === "@neko/plugin-ui" ? window.NekoUiKit : module
 
 
 
+
+
+
+
+
+
 ; exports.sections = sections
 
  const advisorTopics = ["craft", "loadout", "strength", "augments", "emblems", "stars"]
@@ -2631,6 +2637,65 @@ var _tacticslineups = require('./tactics-lineups');
 
 return module.exports;
 })();
+modules["./tactics-augments"] = (() => {
+const { h, Fragment } = window.NekoUiKit;
+const exports = {};
+const module = { exports };
+const require = (name) => name === "@neko/plugin-ui" ? window.NekoUiKit : modules[name];
+"use strict";Object.defineProperty(exports, "__esModule", {value: true}); function _nullishCoalesce(lhs, rhsFn) { if (lhs != null) { return lhs; } else { return rhsFn(); } } function _optionalChain(ops) { let lastAccessLHS = undefined; let value = ops[0]; let i = 1; while (i < ops.length) { const op = ops[i]; const fn = ops[i + 1]; i += 2; if ((op === 'optionalAccess' || op === 'optionalCall') && value == null) { return undefined; } if (op === 'access' || op === 'optionalAccess') { lastAccessLHS = value; value = fn(value); } else if (op === 'call' || op === 'optionalCall') { value = fn((...args) => value.call(lastAccessLHS, ...args)); lastAccessLHS = undefined; } } return value; }var _pluginui = require('@neko/plugin-ui');
+
+
+ function AugmentReading({ panel, t, origin }
+
+) {
+  const [expired, setExpired] = _pluginui.useState.call(void 0, 0)
+  const until = panel.until_ms
+  _pluginui.useEffect.call(void 0, () => {
+    const timer = setTimeout(() => setExpired(until), Math.max(0, until - Date.now()))
+    return () => clearTimeout(timer)
+  }, [until])
+  if (until <= Date.now() || expired === until) return null
+  const rules = panel.rules
+  const labels = ["tactics.hexLeft", "tactics.hexMiddle", "tactics.hexRight"]
+  return (
+    h('section', { className: "jcc-live-augments", 'aria-label': t("tactics.hexHeading"),}
+      , h('div', { style: { display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "6px 14px", marginBottom: "10px" },}
+        , h('strong', { style: { color: "#ffda88", fontSize: "15px" },}, t("tactics.hexHeading"))
+        , h('span', { style: { color: "#cbdae1" },}, t(panel.cards.length === 3 ? "tactics.hexVerified" : "tactics.hexPartial"))
+      )
+      , h('div', { style: { display: "grid", gap: "9px", gridTemplateColumns: "repeat(auto-fit, minmax(min(240px, 100%), 1fr))" },}
+        , labels.map((label, index) => {
+          const card = panel.cards.find(item => item.slot === index + 1)
+          const picked = card && card.name === rules.option
+          const detail = _optionalChain([rules, 'access', _ => _.comparison, 'optionalAccess', _2 => _2.find, 'call', _3 => _3(item => item.name === _optionalChain([card, 'optionalAccess', _4 => _4.name]))])
+          return (
+            h('div', { key: label, 'data-slot': index + 1, style: { borderRadius: "9px", padding: "11px 13px", minWidth: 0,
+              border: picked ? "1px solid #70d9c1" : "1px solid #455461", background: picked ? "#183c3f" : "#14242e" },}
+              , h('div', { style: { display: "flex", justifyContent: "space-between", gap: "8px", color: "#b7cbd5", fontSize: "12px" },}
+                , h('span', null, t(label), card && " · " + card.rarity)
+                , picked && h('strong', { style: { color: "#8befd5" },}, t("tactics.hexPreferred"))
+              )
+              , card ? h(Fragment, null
+                , h('div', { style: { display: "flex", alignItems: "center", gap: "10px", margin: "8px 0" },}
+                  , card.image_url && h('img', { width: 42, height: 42, alt: "", key: card.image_url,
+                    src: origin ? new URL(card.image_url, origin).href : card.image_url,
+                    onError: event => { event.currentTarget.style.display = "none" },} )
+                  , h('strong', { style: { fontSize: "16px", lineHeight: 1.35 },}, card.name)
+                )
+                , h('div', { style: { color: "#dae6ec" },}, _nullishCoalesce(card.effect, () => ( t("tactics.hexUnknownEffect"))))
+                , !!_optionalChain([detail, 'optionalAccess', _5 => _5.notes, 'access', _6 => _6.length]) && h('div', { style: { marginTop: "8px", color: "#93dacd" },}, detail.notes[0])
+              ) : h('div', { style: { color: "#bdcbd4", marginTop: "9px" },}, t("tactics.hexMissing"))
+            )
+          )
+        })
+      )
+      , !rules.option && h('div', { style: { marginTop: "9px" },}, _nullishCoalesce(rules.question, () => ( rules.next)))
+    )
+  )
+} exports.AugmentReading = AugmentReading;
+
+return module.exports;
+})();
 modules["./tactics"] = (() => {
 const { h, Fragment } = window.NekoUiKit;
 const exports = {};
@@ -2644,6 +2709,7 @@ var _tacticskit = require('./tactics-kit');
 var _tacticslibrary = require('./tactics-library');
 var _tacticslineups = require('./tactics-lineups');
 var _tacticsadvisor = require('./tactics-advisor');
+var _tacticsaugments = require('./tactics-augments');
 var _tacticsroster = require('./tactics-roster');
 
 function useReadingVisible(deadline) {
@@ -2737,6 +2803,8 @@ function LocalReading({ reading, state, t, origin }
           )
           , h(RecipeOptions, { state: state, t: t,} )
         )
+      ) : reading.status === "augments" ? (
+        state.augment_panel && h(_tacticsaugments.AugmentReading, { panel: state.augment_panel, t: t, origin: origin,} )
       ) : reading.status === "reference" ? (
         state.guide ? h(_tacticsroster.GuideReading, { guide: state.guide, t: t, origin: origin,} )
           : h('span', null, t("tactics.referencePage"))

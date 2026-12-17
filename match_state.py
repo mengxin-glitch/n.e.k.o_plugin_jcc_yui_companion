@@ -267,6 +267,16 @@ class MatchContext:
         self._facts["augment_picks"] = Fact(tuple(known.values())[-12:], now, "player")
         return True
 
+    def retire_screen_panel(self, observed_at: float) -> bool:
+        """Keep the previous screen in round history without treating it as selectable."""
+        options = self._facts.get("augment_options")
+        if not options or options.source != "screen" or options.observed_at >= observed_at:
+            return False
+        self._facts.pop("augment_options")
+        if panels := self._augment_panels.get(self._round):
+            panels.refresh()
+        return True
+
     def augment_offer_rarity(self, round_: str) -> str | None:
         panels = self._augment_panels.get(round_)
         return panels.rarity if panels else None
@@ -502,6 +512,8 @@ class MatchContext:
             if key in ("augment_options", "augment_offer_rarity") and panel_round and value:
                 panels = self._augment_panels.setdefault(panel_round, AugmentPanels())
                 if key == "augment_options":
+                    if panels.latest and panels.latest.value != fact.value and source == "screen":
+                        panels.refresh()
                     panels.latest = fact
                 else:
                     panels.rarity = value
@@ -528,7 +540,7 @@ class MatchContext:
                 continue
             if fact.source == "player" and key in ("health", "gold", "level"):
                 lifetime = FACT_TTL["round"]
-            elif fact.source == "screen" and key in ("items", "components", "shop"):
+            elif fact.source == "screen" and key in ("items", "components", "shop", "augment_options"):
                 lifetime = SCREEN_INVENTORY_TTL
             if lifetime is None or now - fact.observed_at <= lifetime:
                 facts[key] = fact

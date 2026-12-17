@@ -1,0 +1,89 @@
+"""Generated art only. Exercise the OCR boundary and physical card order."""
+
+import io
+from unittest.mock import Mock
+
+import pytest
+from PIL import Image, ImageDraw
+from plugin.plugins.jcc_yui_companion.board_augments import augment_tile
+from plugin.plugins.jcc_yui_companion.board_ocr import BoardOCR
+
+
+def png(image):
+    with io.BytesIO() as buf:
+        image.save(buf, "PNG")
+        return buf.getvalue()
+
+
+def label(name, x, y=310, score=.98):
+    return ([(x - 45, y), (x + 45, y), (x + 45, y + 20), (x - 45, y + 20)], name, score)
+
+
+@pytest.fixture
+def choice_panel():
+    image = Image.new("RGB", (1024, 576), "#192431")
+    boxes = [label("选择强化符文", 512, 72), label("3-2", 512, 10)]
+    names = ["经济强化", "成长强化+", "战斗强化"]
+    icons, rows = {}, {}
+    for i, name in enumerate(names):
+        tile = Image.new("RGBA", (70, 70))
+        draw = ImageDraw.Draw(tile)
+        if i == 0:
+            draw.ellipse((7, 7, 62, 62), outline="#efb721", width=11)
+        elif i == 1:
+            draw.polygon([(35, 2), (67, 65), (4, 65)], fill="#efb721")
+        else:
+            draw.line([(6, 4), (62, 62), (62, 8), (6, 62)], fill="#efb721", width=10)
+        x = 256 + 256 * i
+        image.paste(tile, (x - 35, 198), tile)
+        boxes.append(label(name, x))
+        rows[name] = {"name": name, "level": "2", "icon": name}
+        icons[name] = augment_tile(png(tile))
+    reader = BoardOCR()
+    reader.engine = Mock(return_value=(list(reversed(boxes)), None))
+
+    def read():
+        reader.engine.return_value = (list(reversed(boxes)), None)
+        return reader.read(png(image), {}, {}, {}, augments=rows, augment_tiles=icons)
+
+    return image, boxes, rows, icons, read
+
+
+def test_correct_order_despite_reversed_labels_and_hidden_middle(choice_panel):
+    image, boxes, _, _, read = choice_panel
+    assert read() == {"round": "3-2", "augment_cards": [
+        {"name": "经济强化", "slot": 1, "rarity": "金色"}, {"name": "成长强化+", "slot": 2, "rarity": "金色"},
+        {"name": "战斗强化", "slot": 3, "rarity": "金色"},
+    ]}
+    image.paste("#192431", (470, 190, 556, 275))
+    assert [row["slot"] for row in read()["augment_cards"]] == [1, 3]
+    boxes.pop(0)
+    assert "augment_cards" not in read()
+
+
+@pytest.mark.parametrize("case", ["wrong_icon", "unknown_tier", "same_icon", "ambiguous", "reference", "no_label"])
+def test_rejects_mismatched_icon_rare_variants_and_guide_pages(choice_panel, case):
+    image, boxes, rows, icons, read = choice_panel
+    if case == "wrong_icon":
+        icons["经济强化"], icons["成长强化+"] = icons["成长强化+"], icons["经济强化"]
+    elif case == "unknown_tier":
+        rows["经济强化"]["level"] = "invalid"
+    elif case == "same_icon":
+        rows["duplicate"] = {**rows["经济强化"], "level": "3"}
+    elif case == "ambiguous":
+        boxes.append(label("经济强化", 256))
+    elif case == "reference":
+        boxes.append(label("阵容推荐", 140, 16))
+    elif case == "no_label":
+        boxes[2] = label("经济强化", 256, score=.87)
+    result = read()
+    assert not any(card["slot"] == 1 for card in result.get("augment_cards", []))
+    if case in ("wrong_icon", "ambiguous"):
+        assert result["augment_cards"] == []
+    if case == "reference":
+        assert result == {"reference": True}
+
+
+def test_untrusted_art_is_ignored():
+    assert not augment_tile(b"invalid")
+    assert not augment_tile(png(Image.new("RGB", (96, 60))))

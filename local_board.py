@@ -100,7 +100,7 @@ class LocalBoardReader:
             return True
         reading = self.reading
         if reading and reading.context == self._context() and reading.observed_at >= observed_at:
-            if _match_hud(reading.values) or reading.values.get("reference"):
+            if _match_hud(reading.values) or reading.values.get("reference") or "augment_cards" in reading.values:
                 return False
             if reading.observed_at > observed_at:
                 return True
@@ -167,8 +167,12 @@ class LocalBoardReader:
             return {"status": "reference", "age": int(now - reading.observed_at), **guide}
         if self.session.match.is_earlier_round(reading.values.get("round")):
             return {"status": "waiting"}
+        if "augment_cards" in reading.values:
+            if stale_inventory or self.status == "reading" or not self.catalogue.cached_rows("hexurl"):
+                return {"status": "waiting"}
+            return {"status": "augments", "age": int(now - reading.observed_at), **reading.values}
         result = {"status": "read", "age": max(0, int(now - reading.observed_at)), **reading.values}
-        if stale_inventory:
+        if stale_inventory or (observation and observation.screen and observation.screen["view"] != "own_board"):
             result.pop("worn_groups", None)
         if "shop" in result and (stale_inventory or (
             observation and observation.screen and observation.screen["view"] != "own_board"
@@ -176,6 +180,14 @@ class LocalBoardReader:
             result.pop("shop")
             result.pop("shop_prices", None)
         return result
+
+    def augment_frame(self, observation, now: float) -> dict | None:
+        reading = self.reading
+        if (not reading or reading.observed_at != observation.observed_at or len(reading.fingerprint) != 336
+                or reading.fingerprint != observation.fingerprint):
+            return None
+        state = self.view(now, for_chat=True)
+        return state if state and state["status"] == "augments" else None
 
     def reference_frame(self, observation, now: float) -> dict | None:
         reading = self.reading
@@ -483,6 +495,9 @@ class LocalBoardReader:
             pack = self.catalogue.pack
             if isinstance(pack, ReferencePack) and season and pack.matches(season) and pack.signatures:
                 options["atlas"] = pack.signatures
+                if pack.augment_tiles:
+                    options["augments"] = self.catalogue.cached_rows("hexurl")
+                    options["augment_tiles"] = pack.augment_tiles
                 if requested:
                     options["on_groups"] = lambda groups: preview("worn_groups", groups)
             values = await asyncio.to_thread(self.ocr.read, frame.jpeg, heroes, equipment, icons, **options)
@@ -499,6 +514,9 @@ class LocalBoardReader:
                     if (observation and observation.observed_at == observed_at and observation.screen
                             and observation.screen["view"] == "lobby" and _match_hud(values)):
                         observation.screen = None
+                if session.match.retire_screen_panel(observed_at):
+                    session.match_revision += 1
+                    session.retire_tips()
                 self.status = "read" if values else "waiting"
                 self.reading = BoardReading(values, observed_at, frame.fingerprint, context, version) if values else None
         except CaptureUnavailable:

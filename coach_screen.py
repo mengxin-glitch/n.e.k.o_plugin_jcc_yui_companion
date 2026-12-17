@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from .board_augments import panel_options
+from .board_equipment import SCREEN_INVENTORY_TTL
 from .board_guides import GUIDE_FIELDS
 from .event_cues import atmosphere_hint
 from .local_board import supplement
@@ -58,6 +60,21 @@ def prepare_screen(session: CompanionSession, logger, screen: dict, snapshot: di
     session.mark_look_read(observation)
     first_screen_read = observation.screen is None
     gear = None
+    if screen["view"] == "own_augment_panel":
+        latest = session.local_board.reading if session.local_board else None
+        if (now - observation.observed_at > SCREEN_INVENTORY_TTL
+                or (latest and latest.observed_at > observation.observed_at)):
+            return {"status": "expired", "message": "刚才的强化面板已过期，请再看一眼当前选项。"}
+    if first_screen_read:
+        retired = False
+        if screen["view"] != "own_augment_panel":
+            retired = match.retire_screen_panel(observation.observed_at)
+        if screen["view"] != "own_board":
+            retired |= match.discard_screen_inventory(observation.observed_at, {})
+        if retired:
+            session.match_revision += 1
+            session.retire_tips()
+            remembered, _ = match.view(now)
     reference = session.local_board.reference_frame(observation, now) if session.local_board else None
     if reference or screen["view"] == "reference" or (observation.screen or {}).get("view") == "reference":
         observation.screen = {"view": "reference"}
@@ -89,7 +106,7 @@ def prepare_screen(session: CompanionSession, logger, screen: dict, snapshot: di
         snapshot = {}
     if first_screen_read and session.local_board:
         # An unclear view can still be clarified on the same observation.
-        observation.local_read_blocked = screen["view"] not in ("own_board", "own_combat", "lobby")
+        observation.local_read_blocked = screen["view"] not in ("own_board", "own_combat", "own_augment_panel", "lobby")
         if screen["view"] == "lobby" and not session.local_board.confirm_lobby(observation.observed_at, now):
             return {
                 "status": "view_required", "screen": {"view": "unknown"},
@@ -101,8 +118,27 @@ def prepare_screen(session: CompanionSession, logger, screen: dict, snapshot: di
     response = _screen_reply(session, logger, observation, screen, focus, remembered, now, reply_guide, requested=requested)
     if response is not None:
         return response
+    if session.local_board and (panel := session.local_board.augment_frame(observation, now)):
+        if (screen["view"] != "own_augment_panel" or not panel["augment_cards"]
+                or (panel.get("round") and snapshot.get("round") not in (None, panel["round"]))):
+            return {"status": "view_required", "rules": {"priority": "clarify", "question": "能再看一眼当前强化面板吗？"}}
+        local_values = panel
+        if first_screen_read:
+            if panel.get("round"):
+                snapshot["round"] = panel["round"]
+            snapshot["augment_options"] = panel_options(panel)
+            snapshot.pop("augment_offer_rarity", None)
+            rarities = {option["rarity"] for option in snapshot["augment_options"]}
+            if len(rarities) == 1 and len(snapshot["augment_options"]) == 3:
+                snapshot["augment_offer_rarity"] = rarities.pop()
+    if first_screen_read and screen["view"] == "own_augment_panel" and not snapshot.get("augment_options"):
+        if match.retire_screen_panel(observation.observed_at):
+            session.match_revision += 1
+            session.retire_tips()
     if session.local_board and screen["view"] in ("own_board", "own_combat"):
         local_values = session.local_board.matching(observation.fingerprint, now)
+        if screen["view"] == "own_combat":
+            local_values = {key: local_values[key] for key in ("round", "gold", "health") if key in local_values}
         if first_screen_read:
             snapshot = supplement(snapshot, local_values, screen["view"])
             if (screen["view"] == "own_board" and not session.local_board.verify_inventory(

@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from .board_augments import augment_tile
 from .board_icons import MAX_ICON_BYTES, icon_set_id, icon_sources, read_signatures
 from .board_portraits import tile_signature
 from .catalogue import DATA_TABLES, VERSIONS, Season, validate_table
@@ -26,6 +27,7 @@ class ReferencePack:
     images: dict[str, str]
     icons: dict
     signatures: dict[str, bytes] = field(default_factory=dict)
+    augment_tiles: dict[str, bytes] = field(default_factory=dict)
 
     def matches(self, season: Season) -> bool:
         return icon_set_id(self.season) == icon_set_id(season)
@@ -46,8 +48,8 @@ class ReferencePack:
         return self.season, {key: self.tables[key] for key in resources if key in self.tables}, result
 
 
-def _images(root: Path, files: dict, recognition_urls: set) -> tuple[dict[str, str], dict[str, bytes]]:
-    approved, signatures = {}, {}
+def _images(root: Path, files: dict, recognition_urls: set, augment_urls: set):
+    approved, signatures, augments = {}, {}, {}
     for url, metadata in files.items():
         if not official_asset(url) or not isinstance(metadata, dict):
             continue
@@ -66,7 +68,9 @@ def _images(root: Path, files: dict, recognition_urls: set) -> tuple[dict[str, s
             approved[url] = f"/plugin/jcc_yui_companion/ui/atlas/{name}"
             if url in recognition_urls and (tile := tile_signature(data)):
                 signatures[url] = tile
-    return approved, signatures
+            if url in augment_urls and (tile := augment_tile(data)):
+                augments[url] = tile
+    return approved, signatures, augments
 
 
 def load_pack(root: Path = ROOT) -> ReferencePack | None:
@@ -98,5 +102,6 @@ def load_pack(root: Path = ROOT) -> ReferencePack | None:
     icons = {name: (sources[name], data) for name, data in signatures.items()}
     recognition_urls = {row.get("picture") for key in ("herourl", "equipurl") for row in tables[key].values()
                         if str(row.get("type")) != "-1"}
-    images, tiles = _images(root, raw["files"], recognition_urls)
-    return ReferencePack(season, raw["checked"], tables, images, icons, tiles)
+    augment_urls = {row.get("icon") for row in tables["hexurl"].values()}
+    images, tiles, augments = _images(root, raw["files"], recognition_urls, augment_urls)
+    return ReferencePack(season, raw["checked"], tables, images, icons, tiles, augments)

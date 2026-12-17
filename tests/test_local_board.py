@@ -1034,3 +1034,107 @@ def test_recommendations_and_level_steps_are_scoped_to_the_verified_guide_frame(
     assert reader.view(now, for_chat=True)["guide_units"][0]["row"] == 4
     session.watch_revision += 1
     assert reader.view(now) == {"status": "waiting"}
+
+
+def set_augment_panel(board, monkeypatch, cards):
+    reader, session = board.reader, board.session
+    now = time.monotonic()
+    season = Season("测试", "19", "S20", "19.19.2", "", {"hexurl": "test"})
+    rows = {"1": {"name": "利息", "level": "2", "desc": "战斗回合结束时获得2金币。"},
+            "2": {"name": "攻击", "level": "2", "desc": "你的弈子们获得攻击速度。"}}
+    monkeypatch.setattr(reader.catalogue, "cached_season", lambda: season)
+    monkeypatch.setattr(reader.catalogue, "cached_rows", lambda key: rows if key == "hexurl" else {})
+    monkeypatch.setattr(reader.catalogue, "tables", AsyncMock(return_value=(season, {"hexurl": rows}, {"status": "ok"})))
+    session.match.update({"round": "4-2", "health": 14}, "player", now - 2)
+    session.screen_observation = ScreenObservation("choices", now, requested=True, fingerprint=FRAME.fingerprint)
+    reader.reading = BoardReading({"round": "4-2", "augment_cards": cards}, now, FRAME.fingerprint,
+                                  reader._context(), board_icons.icon_set_id(season))
+    return now
+
+
+CHOICES = [{"slot": 1, "name": "利息", "rarity": "金色"}, {"slot": 3, "name": "攻击", "rarity": "金色"}]
+CHOICE_REQUEST = {"source": "screen", "focus": "augment", "observation_id": "choices",
+                  "screen_context": {"view": "own_augment_panel"},
+                  "snapshot": {"augment_options": [{"name": "错报"}], "health": 0}}
+
+
+def test_verified_choices_reach_status_coach_and_panel_without_a_phantom_middle(board, monkeypatch):
+    now = set_augment_panel(board, monkeypatch, CHOICES)
+    session = board.session
+    before = session.match.view(now)[0]
+    preview = board.panel.state()["augment_panel"]
+    assert [card["slot"] for card in preview["cards"]] == [1, 3]
+    assert preview["rules"]["option"] == "攻击" and "option_index" not in preview["rules"]
+    status = asyncio.run(session.companion(action="status"))
+    assert status["augment_panel"]["rules"] == preview["rules"]
+    direct = asyncio.run(board.coach.coach(focus="augment"))
+    assert direct["rules"] == preview["rules"] and session.match.view(now)[0] == before
+    assert session.follow_up("why", now + .1)["status"] == "ok"
+    result = asyncio.run(board.coach.coach(**CHOICE_REQUEST))
+    assert result["rules"] == preview["rules"] and "错报" not in str(result)
+    assert result["facts"]["health"] == 14 and not result["facts"].get("augment_picks")
+    assert "augment_options" not in session.match.view(now + 6.1)[0]
+    assert session.follow_up("why", now + 6.1)["status"] == "clarify"
+    assert board.reader.view(now + 7) == {"status": "waiting"}
+
+
+def test_unverified_cards_veto_visual_guesses_and_refresh_clears_the_suggestion(board, monkeypatch):
+    set_augment_panel(board, monkeypatch, [])
+    assert asyncio.run(board.coach.coach(**CHOICE_REQUEST))["status"] == "view_required"
+    assert "错报" not in str(board.session.match.view(time.monotonic()))
+    set_augment_panel(board, monkeypatch, CHOICES)
+    assert asyncio.run(board.coach.coach(**CHOICE_REQUEST))["rules"]["option"] == "攻击"
+    cleared = asyncio.run(board.coach.coach(focus="augment_observation", snapshot={"augment_refreshed": True}))
+    assert "augment_options" not in cleared["facts"]
+    assert not board.panel.state()["augment_panel"] and not board.panel.state()["advice"]
+    assert board.session.follow_up("why", time.monotonic())["status"] == "clarify"
+    seen = board.session.match.augment_observations("4-2", "4-2")
+    assert seen and all(row["panel_state"] == "seen_in_round" for row in seen)
+
+
+def test_new_panel_interrupts_pending_recommendation(board, monkeypatch):
+    set_augment_panel(board, monkeypatch, CHOICES)
+
+    async def check():
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def slow(_):
+            started.set()
+            await release.wait()
+            return {"entries": [{"name": "旧强化", "effect": "提升攻击速度"}, {"name": "利息", "effect": "获得金币"}]}
+
+        monkeypatch.setattr(board.coach.references, "augment_reference", slow)
+        task = asyncio.create_task(board.coach.coach(**CHOICE_REQUEST))
+        await asyncio.wait_for(started.wait(), 2)
+        await board.coach.coach(focus="augment_observation", snapshot={"augment_refreshed": True})
+        release.set()
+        result = await task
+        assert result["status"] == "expired" and "旧强化" not in str(result)
+        assert not board.session.last_decision
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("view", ["opponent_board", "own_combat"])
+def test_switching_view_retires_only_gear_from_the_previous_screen(board, view):
+    now = time.monotonic()
+    reader, session = board.reader, board.session
+    session.match.update({"round": "3-2", "board": ({"name": "甲", "equipment": ["羊刀"]}, {"name": "乙"})}, "screen", now - 2)
+    session.match.update_equipment(({"name": "乙", "equipment": ["青龙刀"]},), carry_reported=False, now=now - 1)
+    session.screen_observation = ScreenObservation("other", now, requested=True, fingerprint=FRAME.fingerprint)
+    reader.reading = BoardReading({"round": "3-2", "worn_groups": [{"equipment": ["法爆"], "x": 50, "y": 25}]},
+                                  now, FRAME.fingerprint, reader._context(), "")
+    result = asyncio.run(board.coach.coach(source="screen", focus="position", observation_id="other",
+        screen_context={"view": view, "evidence": "在看棋盘", "own_units": [{"name": "甲"}] if view == "own_combat" else []}))
+    assert result["facts"]["board"] == [{"name": "甲"}, {"name": "乙", "equipment": ["青龙刀"]}]
+    assert "worn_groups" not in result
+    assert board.panel.state()["worn_equipment"] == [{"name": "乙", "equipment": ["青龙刀"]}]
+
+
+def test_current_local_reroll_vetoes_a_delayed_old_screen_reply(board, monkeypatch):
+    now = set_augment_panel(board, monkeypatch, CHOICES)
+    board.session.screen_observation.observed_at = now - 1
+    stale = asyncio.run(board.coach.coach(**CHOICE_REQUEST))
+    assert stale["status"] == "expired" and "augment_options" not in board.session.match.view(now)[0]
+    board.reader.status = "reading"
+    assert board.reader.view(now, for_chat=True) == {"status": "waiting"}

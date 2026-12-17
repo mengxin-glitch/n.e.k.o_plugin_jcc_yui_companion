@@ -94,7 +94,9 @@ COACH_GUIDE = (
 
 
 AUGMENT_GUIDE = (
-    "每个 entries 项都是这次报出的候选。用名字讲首选和最影响选择的理由。"
+    "entries 是实际候选。augment_panel.cards 或 augment_cards 是本机按名称和图标核对的候选。"
+    "slot 是画面从左到右第 1、2、3 格。缺哪格就说那格没看清，不能根据数组顺序补位。"
+    "用名字讲首选和最影响选择的理由。只比较这次核对的选项，刷新后重新查当前候选。"
     "结合候选的 effect 和 comparison 里的取舍，只有资料支持时才引用准确数值。"
     "规则给 clarify 或 confirm_number 时，优先问 question。partial_panel 为真时，只给已核对选项之间的建议。"
     "unresolved_options 是效果未核实的候选。保留这个条件，位置仅用于玩家确认的完整面板。"

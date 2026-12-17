@@ -7,6 +7,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
+from .board_augments import read_augments
 from .board_guides import read_guide, read_levels
 from .board_portraits import Templates
 from .board_shop import read_shop
@@ -158,7 +159,8 @@ class BoardOCR:
             image.save(buf, "PNG")
             return self.read(buf.getvalue(), {}, {}, {}) == {"round": "3-2", "gold": 54}
 
-    def read(self, data: bytes, heroes: dict, equipment: dict, icons: dict, *, on_slots=None, atlas=None, on_groups=None) -> dict:
+    def read(self, data: bytes, heroes: dict, equipment: dict, icons: dict, *, on_slots=None, atlas=None, on_groups=None,
+             augments=None, augment_tiles=None) -> dict:
         from PIL import Image
 
         from .board_icons import item_bar_icons, visible_icons
@@ -191,6 +193,8 @@ class BoardOCR:
             result = parse_board(image, boxes, heroes, equipment, recognize_prices=getattr(self.engine, "text_rec", None))
             if _reference_page(boxes, image.height):
                 return {"reference": True}
+            if not result.get("lobby") and (cards := read_augments(image, boxes, augments, augment_tiles)) is not None:
+                return {"augment_cards": cards, **({"round": result["round"]} if "round" in result else {})}
             has_hud = bool(result)
             if not result.get("lobby") and groups:
                 result["worn_groups"] = groups

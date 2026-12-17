@@ -6,6 +6,7 @@ import { needIcons, Pane, Tile, Chip, ScoreBar, TabBar } from "./tactics-kit"
 import { EquipmentCard, SearchCard, CatalogueCard, VideoSection } from "./tactics-library"
 import { SeasonPicks, TargetLineupCard, LineupSection } from "./tactics-lineups"
 import { MatchupSection, AdvisorSection } from "./tactics-advisor"
+import { AugmentReading } from "./tactics-augments"
 import { GuideReading, MatchRoster } from "./tactics-roster"
 
 function useReadingVisible(deadline: number) {
@@ -99,6 +100,8 @@ function LocalReading({ reading, state, t, origin }: {
           )}
           <RecipeOptions state={state} t={t} />
         </>
+      ) : reading.status === "augments" ? (
+        state.augment_panel && <AugmentReading panel={state.augment_panel} t={t} origin={origin} />
       ) : reading.status === "reference" ? (
         state.guide ? <GuideReading guide={state.guide} t={t} origin={origin} />
           : <span>{t("tactics.referencePage")}</span>

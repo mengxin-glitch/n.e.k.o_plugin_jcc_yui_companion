@@ -208,6 +208,8 @@ def test_full_package_covers_all_guide_portraits_and_gear():
     recognition = {row.get("picture") for key in ("herourl", "equipurl") for row in pack.tables[key].values()
                    if str(row.get("type")) != "-1"}
     assert set(pack.signatures) == recognition & set(pack.images)
+    assert set(pack.augment_tiles) == {row["icon"] for row in pack.tables["hexurl"].values()}
+    assert all(len(tile) == 16 * 16 * 3 for tile in pack.augment_tiles.values())
     for key, field in (("raceurl", "picture"), ("joburl", "picture"), ("hexurl", "icon"), ("herourl", "skillIcon")):
         for row in pack.tables[key].values():
             if key != "herourl" or str(row.get("showHeroTag")) == "1":

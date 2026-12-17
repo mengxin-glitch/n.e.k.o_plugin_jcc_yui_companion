@@ -818,3 +818,32 @@ def test_stale_voice_frame_queues_one_bounded_board_retry(game, stop):
             game.host.ctx.images.upload.assert_not_awaited()
 
     asyncio.run(check())
+
+
+def test_augment_voice_question_uses_the_shared_frame_and_preserves_missing_slot(game, monkeypatch):
+    from plugin.plugins.jcc_yui_companion.catalogue import Season
+
+    reader = game.session.local_board = local_board.LocalBoardReader(game.session, game.refs.catalogue)
+    season = Season("测试", "19", "S20", "19.19.2", "", {"hexurl": "test"})
+    rows = {"1": {"name": "护盾", "level": "2", "desc": "获得护盾"},
+            "2": {"name": "经济", "level": "2", "desc": "每回合获得金币"}}
+    monkeypatch.setattr(reader.catalogue, "cached_season", lambda: season)
+    monkeypatch.setattr(reader.catalogue, "cached_rows", lambda key: rows if key == "hexurl" else {})
+    monkeypatch.setattr(reader.catalogue, "tables", AsyncMock(return_value=(season, {"hexurl": rows}, {"status": "ok"})))
+    monkeypatch.setattr(local_board, "foreground_board", lambda *args: BOARD)
+    cards = [{"slot": 1, "name": "护盾", "rarity": "金色"}, {"slot": 3, "name": "经济", "rarity": "金色"}]
+    reader.ocr.read = Mock(return_value={"round": "4-2", "augment_cards": cards})
+
+    async def check():
+        args = {"source": "shared", "focus": "augment", "screen_context": {"view": "own_augment_panel"}}
+        first = await game.tools["jcc_coach"](**args)
+        assert first["augment_cards"] == cards and first["rules"]["partial_panel"]
+        assert "option_index" not in first["rules"]
+        again = await game.tools["jcc_coach"](**args)
+        assert again["rules"] == first["rules"]
+        reader.ocr.read.assert_called_once()
+        game.fallback.assert_not_called()
+        game.host.ctx.images.upload.assert_not_awaited()
+        await reader.close()
+
+    asyncio.run(check())

@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from plugin.sdk.plugin import Err, Ok, SdkError
 
+from .augment_comparison import compare_panel
 from .board_equipment import SCREEN_INVENTORY_TTL
 from .capture import normalize_executable
 from .equipment import equipment_facts
@@ -38,6 +39,7 @@ from .match_roster import recorded_roster
 from .match_state import MatchContext
 from .personas import DEFAULT_PERSONA, PERSONAS, Persona
 from .prompts import (
+    AUGMENT_GUIDE,
     ITEM_BAR_GUIDE,
     LIVE_REPLY_GUIDE,
     PERSONA_CHANGED_GUIDE,
@@ -218,6 +220,9 @@ class CompanionSession:
         return self.role, self.persona_id, self.match_generation, self.match_revision, self.match.current_round
 
     def _follow_up_context(self, decision: Decision, now: float, *, pending: bool = False) -> tuple:
+        if decision.topic == "augments":
+            facts, _ = self.match.view(now)
+            return (*self.decision_context(), facts.get("augment_options"))
         if decision.topic != "equipment":
             return self.decision_context()
         # Pending tips still belong to one observation. Once spoken, only the equipment inputs matter.
@@ -864,6 +869,9 @@ class CompanionSession:
                         result["answer_guide"] = ITEM_BAR_GUIDE
                         if recipes := self.local_board.chat_recipes(now):
                             result["possible_recipes"] = recipes
+                    if not from_panel and reading["status"] == "augments":
+                        result["augment_panel"] = compare_panel(reading, self.local_board.catalogue, match_facts, PERSONAS[self.persona_id])
+                        result["answer_guide"] = AUGMENT_GUIDE
                     if not from_panel and reading["status"] == "reference":
                         result["answer_guide"] = REFERENCE_GUIDE
                     if not from_panel and reading.get("worn_groups"):
@@ -873,7 +881,7 @@ class CompanionSession:
                         if options := self.local_board.shop_options(now, match_facts):
                             result["shop_upgrades"] = options
                 if (not from_panel and not self.match_needs_confirmation and not self.match_outcome
-                        and result.get("local_board", {}).get("status") not in ("lobby", "reference")):
+                        and result.get("local_board", {}).get("status") not in ("lobby", "reference", "augments")):
                     if roster := recorded_roster(match_facts, match_provenance):
                         result["roster"] = roster
                         result["answer_guide"] = result.get("answer_guide", "") + ROSTER_GUIDE

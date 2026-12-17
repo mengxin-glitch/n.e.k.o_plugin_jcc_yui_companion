@@ -2,7 +2,11 @@
 
 这是一个面向 Windows 上的金铲铲之战 PC 版和猫娘计划 N.E.K.O. v0.9.1 的陪伴插件。看棋盘需要在猫娘计划中配置可用的视觉模型。Yui 的回复和语音沿用你在猫娘计划里的角色与语音设置。
 
-**0.10.17 本地完整版 · 2026-12-17**。开启「边看边聊」，把游戏内的「阵容推荐」列表停在顶部，在专属面板「本局」点选已读到的行。可以问「第二行主 C 带什么」「哪套能用上我刚说的牌」。匹配依据是本回合口述的场上或备战席名单。打开一套阵容详情，再问「六级先上谁」「主 C 站第几排」。棋格从前到后分四排，每排从画面左边数七格。过渡等级经过两次局部识别，读不清时只列先后顺序。
+**0.10.18 本地完整版 · 2026-12-17**。在「边看边聊」里打开强化符文三选一，专属面板「本局」会按左、中、右排列读到的选项。可以问「这轮选什么」「为什么」「还有哪一个」。本机用同版本名称和图标交叉核对，按血量、阶段、已有装备和羁绊等已知信息比较。看不清的格子保留空位。同名同图对应多种效果时，需要你核对数值。刷新后等新选项出现再问，也可以直接说「我刷新了」。只有本人确认的选择会记作已选。
+
+画面里的三选一候选最多有效 6 秒。切到对手或战斗后，上张己方画面的穿戴信息会撤下，口述更正仍按各自时限处理。当前识别已通过合成三选一和桌面后端回放，实战中的实际布局、动画和语音效果待复核。
+
+开启「边看边聊」，把游戏内的「阵容推荐」列表停在顶部，在专属面板「本局」点选已读到的行。可以问「第二行主 C 带什么」「哪套能用上我刚说的牌」。匹配依据是本回合口述的场上或备战席名单。打开一套阵容详情，再问「六级先上谁」「主 C 站第几排」。棋格从前到后分四排，每排从画面左边数七格。过渡等级经过两次局部识别，读不清时只列先后顺序。
 
 本地识别按接近 16∶9 的端游默认布局匹配。滚动、遮挡和缩放会影响结果。攻略页的站位、星级和装备只用于讨论推荐方案。切回实战后等待新的己方画面。资料库的搜索结果附带本地弈子头像、技能图、装备和道具图、羁绊或强化图标。
 
@@ -16,7 +20,9 @@
 
 **English.** Yui JCC Companion is a Windows plugin for N.E.K.O. and Golden Spatula PC (金铲铲之战). Use **Chat only** for build, trait and augment questions, or **Watch and chat** to have your companion check the foreground game window. The **Yui Tactics Panel** groups match facts, lineup recommendations, equipment, matchups, videos and the searchable catalogue. Its matchup analysis uses the opponents you report and the same season data used by the chat adviser. Scores are rule-based estimates, not win-rate statistics. Use **Open tactics in browser** from the companion panel to view the same match in a browser. N.E.K.O. processes screenshots with your configured vision model. Third-party cloud providers receive the images when you use their service. Both panels follow the language selected in N.E.K.O.
 
-**0.10.17 local full build.** In Watch and chat, open the top of the PC recommendation list and select a detected row in Match to compare suggested items and units you reported this round. Open a single guide for verified positions on the 4 × 7 grid, target stars and leveling steps. Blurry level labels fall back to step numbers. Scrolling, overlaps and nonstandard layouts can hide matches. Library results now include local portraits, ability art, items, traits and augments. On your preparation board it checks item icons below health bars against the unit and position reported by your vision model. Ambiguous assignments stay unconfirmed. Screen-based equipment expires after six seconds. Spoken corrections to stars and equipment have separate clocks within the current round. Live unit identity still depends on the configured model or your report.
+**0.10.18 local full build.** In Watch and chat, the Match tab compares visible augment names with their icons and keeps left, middle and right slots in place. Missing cards stay unverified. Ask which choice fits the current board and why. Refreshing the offer retires the previous recommendation. Screen options expire after six seconds. The reader has been tested with synthetic choice panels. Live layouts and voice responses still need a full match test.
+
+In Watch and chat, open the top of the PC recommendation list and select a detected row in Match to compare suggested items and units you reported this round. Open a single guide for verified positions on the 4 × 7 grid, target stars and leveling steps. Blurry level labels fall back to step numbers. Scrolling, overlaps and nonstandard layouts can hide matches. Library results now include local portraits, ability art, items, traits and augments. On your preparation board it checks item icons below health bars against the unit and position reported by your vision model. Ambiguous assignments stay unconfirmed. Screen-based equipment expires after six seconds. Spoken corrections to stars and equipment have separate clocks within the current round. Live unit identity still depends on the configured model or your report.
 
 The match panel shows the recorded board and bench with separate entries for each unit, including known stars, forms and items. A bundled edition lets you browse the reference library before the first online sync. Portraits illustrate recorded units. Live analysis uses data verified for your patch.
 

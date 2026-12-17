@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 from . import live_dialogue
 from .advisor import advice_facts, topic_facts
+from .augment_comparison import compare_panel
 from .augment_pool import conflicting_tier, previous_offer_round, reports_from_observations
 from .augment_pool import report as augment_pool_report
 from .augments import clean_options, clean_rarity, resolve_option, selection_rules
@@ -130,13 +131,13 @@ class MatchCoach:
             session.next_shared_check = now + MIN_COMMENT_INTERVAL
             reader = session.local_board
             task = None
-            if (reader and shared.jpeg and view in ("own_board", "own_combat", "reference")
+            if (reader and shared.jpeg and view in ("own_board", "own_combat", "own_augment_panel", "reference")
                     and now - shared.observed_at <= MATCH_TTL and not reader.matching(shared.fingerprint, now)):
                 task = reader.schedule(Frame(shared.jpeg, shared.fingerprint, shared.window),
                                        captured_at=shared.observed_at, requested=True)
         if task is not None and task.get_loop() is asyncio.get_running_loop():
             # Let a warm OCR result supplement this turn. Slow work stays local to the panel.
-            await asyncio.wait({task}, timeout=0.12)
+            await asyncio.wait({task}, timeout=1.0 if view == "own_augment_panel" else 0.12)
             if not authorized():
                 return ""
         return observation.token
@@ -205,6 +206,24 @@ class MatchCoach:
                     "status": "match_confirmation", "answer_guide": reply_guide + COACH_GUIDE,
                     "rules": {"priority": "clarify", "question": "这是新一局，还是继续刚才那局？"},
                 }
+            if source == "player" and focus == "augment" and not snapshot and session.local_board:
+                reader = session.local_board
+                local = reader.view(now, for_chat=True)
+                if local and local["status"] == "augments":
+                    preview = compare_panel(local, reader.catalogue, remembered, persona)
+                    if preview:
+                        rules = preview["rules"]
+                        if rules.get("option"):
+                            reading = reader.reading
+                            decision = analysis_decision("augments", {}, rules)
+
+                            def still_visible():
+                                state = reader.view(time.monotonic(), for_chat=True)
+                                return reader.reading is reading and state and state["status"] == "augments"
+
+                            session.remember_decision(decision, now, current=still_visible)
+                        return {"status": "ok", "augment_cards": preview["cards"], "rules": rules,
+                                "answer_guide": reply_guide + AUGMENT_GUIDE}
             if source == "player" and "augment_pick_replaces" in snapshot:
                 return self._correct_augment(snapshot, now, reply_guide)
             observed_at = now
@@ -350,6 +369,8 @@ class MatchCoach:
             result["atmosphere"] = hint
         if screen is not None:
             result["screen"] = screen
+            if local_values.get("augment_cards"):
+                result["augment_cards"] = local_values["augment_cards"]
             if local_values.get("worn_groups"):
                 result["worn_groups"] = local_values["worn_groups"]
             if local_values.get("equipment"):
@@ -472,6 +493,9 @@ class MatchCoach:
             with session.lock:
                 if revision != session.match_revision:
                     return {"status": "expired", "message": "这轮信息已经更新，请结合最新情况重新判断。"}
+                if (wants_augments and facts.get("augment_options") and provenance["augment_options"]["source"] == "screen"
+                        and match.view(time.monotonic())[0].get("augment_options") != facts["augment_options"]):
+                    return {"status": "expired", "message": "刚才的强化选项已过期，再看一眼当前面板。"}
                 if (facts.get("shop") and provenance["shop"]["source"] == "screen"
                         and match.view(time.monotonic())[0].get("shop") != facts["shop"]):
                     return {"status": "expired", "message": "刚才那排牌已经过期，重新看一眼商店再决定。"}
@@ -743,11 +767,14 @@ class MatchCoach:
         with session.lock:
             if use_match is not False and session.match_needs_confirmation:
                 return {**guide, "status": "match_confirmation", "question": "这是新一局，还是继续刚才那局？"}
-            facts, _ = session.match.view(time.monotonic()) if use_match is not False else ({}, {})
+            if use_match is not False:
+                session.match.prune(time.monotonic())
+            facts, provenance = session.match.view(time.monotonic()) if use_match is not False else ({}, {})
             revision = session.match_revision
             current_round = facts.get("round")
             round_ = round_ or current_round
             observed = session.match.augment_observations(round_, current_round) if round_ and use_match is not False else []
+            screen_choices = provenance.get("augment_options", {}).get("source") == "screen"
             remembered_tier = facts.get("augment_offer_rarity") if round_ == current_round else None
             if round_ and use_match is not False and not remembered_tier:
                 remembered_tier = session.match.augment_offer_rarity(round_)
@@ -775,7 +802,8 @@ class MatchCoach:
         season, data, reference = tables or (None, {}, {})
         if uses_match_facts:
             with session.lock:
-                if revision != session.match_revision:
+                if (revision != session.match_revision or (screen_choices and panel
+                        and session.match.view(time.monotonic())[0].get("augment_options") != panel)):
                     return {
                         **guide, "status": "expired", "message": "对局刚更新，请用最新回合再查一次。",
                     }

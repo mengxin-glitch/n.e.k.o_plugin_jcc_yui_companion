@@ -9,12 +9,12 @@ from typing import TYPE_CHECKING
 from .advisor import MATCH_FACT_TOPICS, advice_facts, required_tables, tables_for, topic_facts
 from .advisor import advise as run_advisor
 from .advisor import clean_request as clean_advisor_request
-from .augments import existing_skill_crit, resolve_option
+from .augment_comparison import augment_reference
 from .catalogue_entries import name_key_for
 from .equipment import TABLES as EQUIPMENT_TABLES
 from .equipment import analyze as analyze_equipment
 from .equipment import cached_equipment
-from .knowledge import CATEGORY_RESOURCES, OfficialKnowledge, clean, normalize, reference_records
+from .knowledge import CATEGORY_RESOURCES, OfficialKnowledge, clean, normalize
 from .personas import DEFAULT_PERSONA
 from .pool import catalogue_roster, copy_estimate, holdings, reported_pool
 from .pool import report as pool_report
@@ -184,7 +184,6 @@ class ReferenceQueries:
         if not options:
             return {}
         board = facts.get("board", ())
-        targets = facts.get("targets", ())
         carry_items = facts.get("carry_items", [])
         tables = ["hexurl"]
         if board:
@@ -196,33 +195,7 @@ class ReferenceQueries:
                 season, data, info = await self.catalogue.tables(tables)
         except TimeoutError:
             season, data, info = None, {}, {"status": "unavailable", "message": "这轮官网强化查询超时。"}
-        name_key = name_key_for(season)
-        if len(targets) == 1:
-            target = name_key(targets[0])
-            carriers = [
-                member for member in board if target in (
-                    name_key(member["name"]), normalize(member.get("form", "") + member["name"]),
-                )
-            ]
-            if len(carriers) == 1 and "equipment" in carriers[0]:
-                carry_items = carriers[0]["equipment"]
-        stale = bool(info.get("stale"))
-        records = reference_records("augment", data, season, None) if season and "hexurl" in data else []
-        picks = [
-            resolve_option({"name": name}, records, stale) for name in facts.get("augment_picks", ())
-        ]
-        reference = {
-            **info,
-            "entries": [resolve_option(option, records, stale) for option in options],
-            "skill_crit_source": existing_skill_crit(picks, carry_items, data.get("equipurl", {}), name_key=name_key),
-        }
-        reference.pop("answer_guide", None)
-        if season and facts.get("board") and all(table in data for table in SYNERGY_TABLES):
-            synergies = analyze_synergies(season, data, facts)
-            reference["active_traits"] = [
-                trait["name"] for trait in synergies["traits"] if trait.get("active_tier") and trait["thresholds"] != [1]
-            ]
-        return reference
+        return augment_reference(facts, season, data, info)
 
     async def equipment_reference(self, facts: dict, request: dict, *, include_revisions: bool = False) -> tuple[dict, dict]:
         if mode := request.get("other_mode"):
