@@ -87,3 +87,20 @@ def test_rejects_mismatched_icon_rare_variants_and_guide_pages(choice_panel, cas
 def test_untrusted_art_is_ignored():
     assert not augment_tile(b"invalid")
     assert not augment_tile(png(Image.new("RGB", (96, 60))))
+
+
+def test_small_client_alignment_survives_rounding_of_the_ocr_box():
+    from plugin.plugins.jcc_yui_companion.board_augments import _locate
+    from plugin.plugins.jcc_yui_companion.board_ocr import Label
+
+    tile = Image.new("RGBA", (200, 200))
+    draw = ImageDraw.Draw(tile)
+    for x in (20, 60, 100, 140, 180):
+        draw.line((x, 24, 200 - x, 176), fill="#efb721", width=13)
+    image = Image.new("RGB", (960, 540), "#16263c")
+    icon = tile.resize((65, 65), Image.Resampling.LANCZOS)
+    image.paste(icon, (448, 170), icon)
+    for top in range(263, 270):
+        box = Label("战斗强化", .98, 428, top, 532, top + 18)
+        score, _, _ = _locate(image, box, augment_tile(png(tile)))
+        assert score >= .87

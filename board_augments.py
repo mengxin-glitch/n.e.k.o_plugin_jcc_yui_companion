@@ -38,7 +38,7 @@ def _locate(image, label, tile: bytes) -> tuple[float, float, float]:
     if length < GRID * 12:
         return 0, 0, 0
     template /= length
-    best = (0, 0, 0)
+    best = (0, 0, 0, 0)
     for ratio in (.07, .08, .092, .105, .12, .138, .158, .18):
         side = image.height * ratio
         # Leave a small horizontal allowance for punctuation and OCR padding.
@@ -60,8 +60,23 @@ def _locate(image, label, tile: bytes) -> tuple[float, float, float]:
         norm = np.sqrt(np.einsum("...ijk,...ijk->...", centered, centered))
         score = np.einsum("...ijk,jki->...", centered, template) / np.maximum(norm, GRID * 22)
         y, x = np.unravel_index(score.argmax(), score.shape)
-        best = max(best, (float(score[y, x]), top + (y + GRID / 2) * pitch, side))
-    return best
+        best = max(best, (float(score[y, x]), top + (y + GRID / 2) * pitch, side, left + x * pitch))
+    score, center, side, left = best
+    if .72 <= score < .95:
+        # A half-cell alignment error matters at small resolutions. Refine just
+        # the best window rather than lowering the acceptance threshold.
+        offset = side / (2 * GRID)
+        for dx in (-offset, 0, offset):
+            for dy in (-offset, 0, offset):
+                x0, y0 = left + dx, center - side / 2 + dy
+                if x0 < 0 or y0 < 0 or x0 + side > image.width or y0 + side > image.height:
+                    continue
+                with image.resize((GRID, GRID), Image.Resampling.BOX, box=(x0, y0, x0 + side, y0 + side)) as patch:
+                    pixels = np.asarray(patch, dtype=np.float32)
+                pixels -= pixels.mean(axis=(0, 1))
+                refined = (pixels * template).sum() / max(np.linalg.norm(pixels), GRID * 22)
+                score = max(score, float(refined))
+    return score, center, side
 
 
 def _verified_icon(image, box, candidates: list[dict], tiles: dict[str, bytes]):
