@@ -14,11 +14,12 @@ REVIEW_SCHEMA = {
     "additionalProperties": False,
 }
 GENERAL_ADVICE = {
-    "buy_upgrade", "bench_upgrade", "level_for_trait", "survive", "stabilize",
+    "bench_upgrade", "level_for_trait", "survive", "stabilize",
     "recheck_after_upgrade", "bounded_roll", "stop_chasing", "stabilize_first",
-    "hold_shop_offer", "hold_gold", "avoid_forcing",
+    "hold_gold", "avoid_forcing",
 }
 TOPIC_ADVICE = {
+    "shop": {"buy_upgrade", "hold_shop_offer", "shop_plan"},
     "augment": {"augment_pick", "compare_augments"},
     "equipment": {"equipment_pick"},
 }

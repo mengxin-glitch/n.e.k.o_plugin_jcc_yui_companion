@@ -160,6 +160,14 @@ ROSTER_GUIDE = (
     "缺少装备记录不等于空装。对方棋子和商店牌都不能算我方持有。"
 )
 
+SHOP_PLAN_GUIDE = (
+    "问买谁、拿完剩多少或为什么跳过时，以本次 shop_plan 为准。buys 是同一笔预算的顺序，remaining 是全部照买后的余钱。"
+    "deferred 是暂缓的牌，budget 表示保底后还差 short 金，space 表示备战席空格不足，price 表示要核对价格。"
+    "先说升星或补牌和余钱。check_slots 大于 0 要说需要的空格。stars=1 的补牌只在玩家确实还没有时考虑。"
+    "target_progress.pending 是没核对到的目标成员，不能断言一定没有。没有本轮计划时不要沿用旧建议。"
+    "商店顺序可能漏格，除非整排五格都核实，否则只说名字和价格，不报具体格位。"
+)
+
 SHOP_READING_GUIDE = (
     "local_board.shop 是从左到右看清的牌，同名不同格分别计数，漏读的格子不能补猜。"
     "shop_prices 与这些牌一一对应，空值表示没看清价格。shop_upgrades 只列单独算的升星花费，"

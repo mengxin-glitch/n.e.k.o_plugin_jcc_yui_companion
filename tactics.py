@@ -15,13 +15,15 @@ from .augment_comparison import compare_panel
 from .bilibili import BilibiliSearch
 from .board_equipment import SCREEN_INVENTORY_TTL
 from .catalogue_art import illustrated_entries
-from .catalogue_entries import NameKey, canonical_name, name_key_for, normalize
+from .catalogue_entries import NameKey, canonical_name, name_key_for
 from .equipment import cached_equipment, clean_request, equipment_facts
-from .match_roster import guide_cards, local_lineups, recorded_roster, roster_cards
+from .match_roster import guide_cards, local_lineups, recorded_roster, roster_cards, shop_portraits
 from .personas import PERSONAS
 from .prompts import EXPLANATION_GUIDE
 from .reactions import OUTCOME_LABELS, REACTION_GUIDE
 from .season_rules import chat_names_for
+from .shop_advice import shop_decision, shop_rules, shopping_context
+from .shop_plan import lineup_holdings
 from .tactical_dialogue import EXPLAIN_TOPICS, Decision, analysis_decision, lineup_decision
 
 if TYPE_CHECKING:
@@ -48,31 +50,12 @@ def lineup_facts(facts: dict) -> dict:
     return {key: facts[key] for key in LINEUP_FACTS if facts.get(key)}
 
 
-def owned_names(facts: dict, name_key: NameKey = canonical_name) -> set[str]:
-    names = set()
-    for location in ("board", "bench"):
-        for member in facts.get(location, ()):
-            if isinstance(member, dict) and isinstance(member.get("name"), str):
-                name = name_key(member["name"])
-                names.add(name)
-                if isinstance(member.get("form"), str) and member["form"]:
-                    names.add(normalize(member["form"]) + name)
-    for name in (*facts.get("units", ()), *facts.get("pairs", ())):
-        if isinstance(name, str):
-            names.add(name_key(name))
-    names.discard("")
-    return names
-
-
 def lineup_progress(lineup: dict, facts: dict, name_key: NameKey = canonical_name) -> dict | None:
-    """Compare a guide's roster with the confirmed board by name; forms must match when the guide names one."""
-    owned = owned_names(facts, name_key)
-    if not owned:
+    progress = lineup_holdings(lineup, facts, name_key)
+    if not progress["has_records"]:
         return None
-    have, missing = [], []
-    for label in lineup.get("units", ()):
-        (have if name_key(label) in owned else missing).append(label)
-    return {"have": have, "missing": missing}
+    missing = progress["pending"]
+    return {"have": [label for label in lineup.get("units", ()) if label not in missing], "missing": missing}
 
 
 def lineup_summary(lineup: dict) -> str:
@@ -109,6 +92,7 @@ class AnalysisView:
 class TacticsPanel:
     def __init__(self, session: CompanionSession, references: ReferenceQueries):
         self.session = session
+        session.shop_target = self._shop_target
         self.references = references
         self.lineups: dict | None = None
         self._previews: list[dict] = []
@@ -117,6 +101,7 @@ class TacticsPanel:
         self._preview_retry_at = 0.0
         self._preview_loading = False
         self._target_version = ""
+        self._target_stale = False
         self._target_revisions: dict[str, int] = {}
         self._lineup_revisions: dict[str, int] = {}
         self._fit_basis: tuple[int, dict] | None = None
@@ -304,6 +289,13 @@ class TacticsPanel:
             if entry.get("lineup_id") and (decision := lineup_decision(entry, entries, self._lineup_progress(entry, facts))):
                 key = "lineup." + entry["lineup_id"]
                 decisions[key] = (decision.token((*context, key, self._query_number)), decision)
+        if facts.get("shop"):
+            now = time.monotonic()
+            # The deadline is independent of how often the panel requests fresh tokens.
+            current, provenance = session.match.view(now)
+            plan = shopping_context(session, self.references.catalogue, now, current, provenance).get("shop_plan")
+            if decision := shop_decision(plan):
+                decisions["shop"] = (decision.token((*context, plan, target and target.get("lineup_id"))), decision)
         if equipment := self._equipment_state(facts):
             if decision := analysis_decision("equipment", equipment):
                 decisions["equipment"] = (decision.token((*context, self._equip_query_number)), decision)
@@ -410,6 +402,11 @@ class TacticsPanel:
             has_augments = reading and reading.get("status") == "augments"
             show_roster = not (checking_match or ended or has_augments or reading and reading.get("status") in ("lobby", "reference"))
             roster = recorded_roster(facts, provenance) if show_roster else {}
+            shopping = shopping_context(session, self.references.catalogue, now, facts, provenance) if show_roster else {}
+            if plan := shopping.get("shop_plan"):
+                shop_portraits(plan, self.references.catalogue)
+                window = session.match.shop_window()
+                plan["until_ms"] = int((wall_time() + window[1] - time.monotonic()) * 1000)
             recipes = reader.chat_recipes(now) if reader and not checking_match and not ended else []
             upgrades = reader.shop_options(now, facts) if reader and not checking_match and not ended else []
             deadline = 0
@@ -437,6 +434,7 @@ class TacticsPanel:
                 "worn_until_ms": deadline if reading and reading.get("worn_groups") else 0,
                 "possible_recipes": recipes,
                 "recipes_until_ms": deadline if recipes else 0,
+                **shopping,
                 "shop_upgrades": upgrades,
                 "shop_until_ms": deadline if reading and reading.get("shop") else 0,
                 "worn_equipment": worn,
@@ -466,7 +464,8 @@ class TacticsPanel:
                 "has_lineup_facts": not checking_match and bool(board),
                 "advice_round": latest.get("round"),
                 "advice": [] if ended or has_augments else [
-                    row for row in latest.get("advice", []) if row.get("topic") != "augment" or facts.get("augment_options")
+                    row for row in latest.get("advice", [])
+                    if row.get("topic") != "shop" and (row.get("topic") != "augment" or facts.get("augment_options"))
                 ][-3:],
                 "lineups": self._current_lineups(board),
                 "equipment": self._equipment_state(facts),
@@ -716,6 +715,12 @@ class TacticsPanel:
             return None
         return self.target[1]
 
+    def _shop_target(self) -> dict | None:
+        target = self._current_target()
+        if self._target_stale or self._target_revisions and self._target_revisions != self._preview_stamp():
+            return None
+        return target
+
     def _lineup_progress(self, lineup: dict, facts: dict) -> dict | None:
         if self.session.match_needs_confirmation:
             return None
@@ -745,13 +750,25 @@ class TacticsPanel:
                     revisions = self._preview_revisions
             if entry is None:
                 return {"status": "not_found"}
+            if not target or target.get("lineup_id") != lineup_id:
+                self._retire_shop_decisions()
+                self._target_stale = bool(current.get("stale") and entry in entries)
             self.target = (session.match_id, entry)
             self._target_version = version
             self._target_revisions = revisions
         return {"status": "ok", "name": entry.get("name")}
 
+    def _retire_shop_decisions(self):
+        session = self.session
+        if session.pending_tip and session.pending_tip.decision.topic == "upgrade":
+            session.retire_tips()
+        if session.last_decision and session.last_decision.decision.topic in ("shop", "upgrade"):
+            session.last_decision = None
+
     def clear_target(self) -> dict:
         with self.session.lock:
+            self._retire_shop_decisions()
+            self._target_stale = False
             self.target = None
             self._target_version = ""
             self._target_revisions = {}
@@ -762,7 +779,8 @@ class TacticsPanel:
         session = self.session
         question = " ".join(question.split())[:QUESTION_LIMIT] if isinstance(question, str) else ""
         with session.lock:
-            facts, _ = session.match.view(time.monotonic())
+            now = time.monotonic()
+            facts, provenance = session.match.view(now)
             candidates = list((self._current_lineups(lineup_facts(facts)) or {}).get("entries", ()))
             target = self._current_target()
             if target:
@@ -779,6 +797,12 @@ class TacticsPanel:
                     f"按已确认的棋盘，已有：{'、'.join(progress['have']) or '无'}；"
                     f"还缺：{'、'.join(progress['missing']) or '无'}。"
                 )
+            if target is lineup:
+                context = shopping_context(session, self.references.catalogue, now, facts, provenance)
+                if plan := context.get("shop_plan"):
+                    rules = shop_rules(plan)
+                    message += rules.get("next", rules.get("question", "")) + rules.get("reason", "")
+            message += "未核对到的弈子请先问玩家是否已拿，别把攻略当成实有持牌。"
             message += (
                 f"玩家想问：{question}" if question
                 else "请结合本局已确认的信息，简短说说这套怎么玩、还缺什么、什么时候该转。"

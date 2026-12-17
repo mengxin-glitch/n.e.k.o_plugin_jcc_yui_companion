@@ -53,7 +53,7 @@ def _image_indexes(catalogue, *, guide=False):
     equipment = catalogue.cached_rows("equipurl") or pack.tables["equipurl"]
     for row in equipment.values():
         if row.get("name") and (url := pack.images.get(row.get("picture"))):
-            items[name_key(row["name"])] = url
+            items[name_key(row["name"])] = {"name": row["name"], "url": url}
     return {key: next(iter(urls)) for key, urls in portraits.items() if len(urls) == 1}, items, name_key
 
 
@@ -85,7 +85,7 @@ def roster_cards(roster: dict, catalogue, wall_now: float, *, guide_deadline: in
             worn = list(member.get("equipment", ()))
             known = {name_key(item) for item in worn}
             worn.extend(emblem for emblem in member.get("emblems", ()) if name_key(emblem) not in known)
-            unit["items"] = [{"name": item, "url": items.get(name_key(item))} for item in worn[:3]]
+            unit["items"] = [items.get(name_key(item), {"name": item, "url": None}) for item in worn[:3]]
             members.append(unit)
         # Integer ages round down. Hide early when the client cannot poll
         # rather than extending a 55-second record by one more second.
@@ -96,6 +96,13 @@ def roster_cards(roster: dict, catalogue, wall_now: float, *, guide_deadline: in
             gear_life = max(0, SCREEN_INVENTORY_TTL - group["screen_age"] - 1)
             result[location]["gear_until_ms"] = int((wall_now + gear_life) * 1000)
     return result
+
+
+def shop_portraits(plan: dict, catalogue) -> None:
+    portraits, _, name_key = _image_indexes(catalogue)
+    for row in (*plan["buys"], *plan["deferred"]):
+        if picture := portraits.get((name_key(row["name"]), normalize(row["form"]))):
+            row["portrait_url"] = picture
 
 
 def guide_cards(reading: dict, catalogue, deadline: int) -> dict:

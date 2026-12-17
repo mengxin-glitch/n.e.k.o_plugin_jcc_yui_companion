@@ -25,6 +25,8 @@ NUMBERS = {
     "last_loss_damage": (1, 999, "玩家确认上一场玩家对战实际掉了多少血"),
     "loss_streak": (0, 30, "当前连败场数。看图时读金币旁连败图标上的数字，看不清就省略。"),
     "win_streak": (0, 30, "当前连胜场数。看图时读金币旁连胜火焰上的数字，看不清就省略。"),
+    "bench_slots": (0, 12, "玩家明确报出的备战席空格数，满了填 0，不能用上场空位推算"),
+    "reserve_gold": (0, 999, "玩家指定这轮买牌后至少留多少金，允许花光填 0"),
     "open_slots": (0, 12, "玩家确认的空余上场位置，满员填 0，未知就省略"),
 }
 LISTS = {
@@ -37,7 +39,7 @@ LISTS = {
     "trait_targets": (4, "玩家想凑到下一档的羁绊名称"),
     "carry_items": (3, "当前主 C 已经穿着的装备。只填玩家确认或截图看清的装备。"),
 }
-FOCUSES = ("auto", "tempo", "lineup", "position", "synergy", "chase", "chase_count", "augment", "augment_observation", "equipment")
+FOCUSES = ("auto", "tempo", "shop", "target", "lineup", "position", "synergy", "chase", "chase_count", "augment", "augment_observation", "equipment")
 MEMBER_LOCATION = {
     "type": "string", "enum": list(MEMBER_LIMITS),
     "description": "明确在场上填 board，在备战席填 bench。不确定位置就省略。",
@@ -82,6 +84,7 @@ TOOL_PARAMETERS = {
             "description": (
                 "chase 判断要不要继续追牌、搜到多少停。玩家说「还追吗」时，即使没有重复牌名也用 chase。"
                 "chase_count 更新追牌张数或查还差几张，沿用当前追牌目标。"
+                "shop 算这轮按什么顺序买、总价和余钱，target 核对面板目标阵容有哪些已上场、在备战席或待确认。"
                 "tempo 查存钱、搜牌或升人口。lineup 查阵容。equipment 查弈子出装、比较装备或按现有散件建议合成。position 聊站位。"
                 "synergy 算羁绊档位和补位。augment 比较当前强化候选。augment_observation 记录实际看到的强化或刷新。"
                 "auto 根据局势给下一步。"

@@ -75,6 +75,13 @@ def completing_offers(facts: dict, *, name_key: NameKey = canonical_name) -> lis
     for (name, form), cards in groups.items():
         owned = members.get(name, ())
         confirmed_pair = sum(member_form == form and stars == 1 for member_form, stars in owned) == 2
+        same_form = [stars for member_form, stars in owned if member_form == form]
+        if (same_form.count(2) == 2 and all(stars in (1, 2) for stars in same_form)
+                and (form or len(same_form) == len(owned)) and (name != target_name or plan.get("own") is None)):
+            gap = 3 - same_form.count(1)
+            if 0 < gap <= len(cards):
+                offers.append({"cards": cards, "need": gap, "stars": 3, "verify_champion": not form})
+                continue
         if form:
             reported_pair = name in pairs and len(owned) == 2 and all(
                 member_form == form and stars in (None, 1) for member_form, stars in owned
@@ -86,9 +93,9 @@ def completing_offers(facts: dict, *, name_key: NameKey = canonical_name) -> lis
             continue
         own = plan.get("own") if name == target_name else None
         needed = 3 ** (target - 1) - own if target and own is not None else 0
-        if name in pairs:
+        if name in pairs and (own is None or own % 3 == 2):
             offers.append({"cards": cards, "need": 1, "stars": 2})
-        elif confirmed_pair and (target, needed) != (2, 1):
+        elif confirmed_pair and (own is None or own % 3 == 2) and (target, needed) != (2, 1):
             # A missing form must be unambiguous in the current catalogue.
             offers.append({"cards": cards, "need": 1, "stars": 2, "verify_champion": True})
         if 0 < needed <= len(cards) and ((target, needed) != (2, 1) or name not in pairs):
@@ -129,6 +136,8 @@ def unique_shop_prices(roster: dict, names: set[str], name_key: NameKey) -> dict
 
 
 def shop_floor(facts: dict, pace: dict, offers: list[dict]) -> int:
+    if "reserve_gold" in facts:
+        return facts["reserve_gold"]
     # An already visible upgrade can save the board without risking a single refresh.
     plan = facts.get("chase", {})
     if offers and pace["priority"] == "survive" and plan.get("gold_floor", plan.get("match_gold_floor")) is None:

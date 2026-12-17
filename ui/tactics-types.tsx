@@ -96,6 +96,16 @@ export type TacticsState = {
   } | null
   possible_recipes?: { item: string; recipe: string[] }[]
   recipes_until_ms?: number
+  target_progress?: {
+    gaps: { name: string; stars: number; count: number }[]
+    name: string; board: string[]; bench: string[]; reported: string[]; pending: string[]; has_records: boolean
+  }
+  shop_plan?: {
+    until_ms: number; gold: number | null; floor: number; spend: number; remaining: number | null; check_slots: number
+    buys: { name: string; form: string; portrait_url?: string; count: number; stars: number; prices: number[];
+      remaining: number; cost: number; carry: boolean; on_board: boolean }[]
+    deferred: { name: string; form: string; reason: string; short?: number }[]
+  }
   shop_until_ms?: number
   shop_upgrades?: { name: string; form?: string; count: number; stars: number; cost: number; remaining: number; floor: number }[]
   worn_equipment?: { name: string; form?: string; equipment: string[] }[]

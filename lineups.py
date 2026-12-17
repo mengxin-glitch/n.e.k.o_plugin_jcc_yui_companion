@@ -112,6 +112,7 @@ def lineup_records(
     traits = champion_traits(roster, affiliations or {})
     names = [champion_name_and_form(row["name"])[0] for row in roster.values()]
     name_counts = Counter(map(name_key, names))
+    unique_ids = {name_key(name): hero_id for hero_id, name in zip(roster, names) if name_counts[name_key(name)] == 1}
     forms = {
         hero_id: form
         for name in dict.fromkeys(names) if name_counts[name_key(name)] > 1
@@ -135,8 +136,13 @@ def lineup_records(
                 continue
             form = forms.get(hero_id, suffix)
             label = f"{form} {hero_name}" if form else hero_name
-            if len(lineup_units) < BOARD_CAPACITY:
-                lineup_units[hero_id] = label
+            # A placed summon has a tile, but no shop card. A hidden stance can
+            # still refer to a single regular champion with the same name.
+            shop_id = hero_id
+            if hero_id not in roster and str(heroes[hero_id].get("showHeroTag")) == "0":
+                shop_id = unique_ids.get(name_key(hero_name))
+            if shop_id and len(lineup_units) < BOARD_CAPACITY:
+                lineup_units[shop_id] = label
             equipment_rows = [
                 equipment[item_id]
                 for part in clean(unit.get("equipment_id")).split(",")
@@ -157,15 +163,15 @@ def lineup_records(
                 if item_icons:
                     board_unit["item_icons"] = item_icons
                 placed.append((unit, board_unit))
-            if unit.get("is_carry_hero") is True and hero_id not in carries and len(carries) < 5:
+            if shop_id and unit.get("is_carry_hero") is True and shop_id not in carries and len(carries) < 5:
                 items = [
                     clean(equipment[item_id]["name"])
                     for part in clean(unit.get("equipment_id")).split(",")
                     if (item_id := part.strip()) in equipment and equipment[item_id].get("name")
                 ]
-                carries[hero_id] = {"hero": hero_name, "items": items}
+                carries[shop_id] = {"hero": hero_name, "items": items}
                 if form:
-                    carries[hero_id]["form"] = form
+                    carries[shop_id]["form"] = form
         author = row.get("lineupauthor_data")
         strategy = {
             label: clean(detail.get(field))[:240]

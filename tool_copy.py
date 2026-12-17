@@ -43,7 +43,7 @@ COMPANION_TOOL_DESCRIPTION = (
     "问当前装备、商店、金币、回合先用 status 查 local_board。age 是秒数，item_bar 是左侧栏候选。"
     "问谁在场上、备战席、几星或谁穿了什么时用 status 查 roster，缺少记录再请玩家确认或重新看棋盘。"
     "问攻略站位、主C或出装用 status 查 local_board.guide_units，几级上什么看 guide_steps，比较各行看 guide_options。"
-    "问现在买哪张能升星时核对 shop_upgrades 里的张数、总价和余钱，结合 jcc_coach 的留钱建议。"
+    "问买谁、能不能全拿、还剩多少金用 jcc_coach 的 shop。问目标阵容还差谁用 target。"
     "追问能合什么时再查一次 status，只按这次的 possible_recipes 说候选组合。"
     "只报告读到的字段，缺失就说没看清。装备归属、商店是否买走及棋盘归属都要核实，玩家口述优先。"
     "返回 vision_confirmation 时，告知截图去向和使用范围，等待玩家下一句明确同意。原操作是 look 就确认单次，是 watch 就确认连续，传 confirm_vision=true。"
@@ -72,6 +72,8 @@ ADVISOR_TOOL_DESCRIPTION = (
 COACH_TOOL_DESCRIPTION = (
     "金铲铲之战对局教练。玩家问这轮该留钱、搜牌、升人口、合装备、改站位、凑羁绊或转阵容时优先调用。"
     "传入本轮玩家确认的字段和所问方向。已确认的追牌目标可跨回合，局势数字按本轮更新。"
+    "这轮买谁、买完剩多少、为什么跳过某张用 focus=shop。面板目标阵容还差谁、哪些已上场用 target。"
+    "玩家报出这轮留钱线填 reserve_gold，备战席空格填 bench_slots。已有商店记录时追问可省略 snapshot。"
     "商店能买的牌填 shop。刷新或买走商店牌后填 shop_changed。"
     "玩家说做过的关键行动、花费与结果时调用此工具并填 review，也可补记之前的回合。"
     "玩家明确纠正本局的当前回合时填 snapshot.round_corrected=true 和正确的 round。回看旧回合时用 review。"

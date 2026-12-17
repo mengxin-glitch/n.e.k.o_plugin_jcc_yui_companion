@@ -7,6 +7,7 @@ import math
 import ntpath
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from secrets import token_hex
 from threading import Lock
@@ -49,6 +50,7 @@ from .prompts import (
     REVIEW_GUIDE,
     ROLE_GUIDE,
     ROSTER_GUIDE,
+    SHOP_PLAN_GUIDE,
     SHOP_READING_GUIDE,
     WEARER_GUIDE,
 )
@@ -56,6 +58,7 @@ from .reactions import MATCH_OUTCOMES, OUTCOMES, REACTION_GUIDE, MatchReaction
 from .role_name import valid_role_name
 from .screen_context import SCREEN_OBSERVATION_SECONDS, is_current_observation
 from .season_rules import chat_names_for
+from .shop_advice import shopping_context
 from .tactical_cues import tactical_cue
 from .tactical_dialogue import FOLLOW_UP_SECONDS, Decision, RememberedDecision
 from .voice_status import VoiceStatus
@@ -112,6 +115,7 @@ class ScreenObservation:
 class CompanionSession:
     def __init__(self, host: NekoPluginBase):
         self.host = host
+        self.shop_target: Callable[[], dict | None] | None = None
         self.role = "YUI"
         self.persona_id = DEFAULT_PERSONA
         self.watch_interval = 90
@@ -882,6 +886,11 @@ class CompanionSession:
                             result["shop_upgrades"] = options
                 if (not from_panel and not self.match_needs_confirmation and not self.match_outcome
                         and result.get("local_board", {}).get("status") not in ("lobby", "reference", "augments")):
+                    if self.local_board and (context := shopping_context(
+                        self, self.local_board.catalogue, now, match_facts, match_provenance,
+                    )):
+                        result.update(context)
+                        result["answer_guide"] = result.get("answer_guide", "") + SHOP_PLAN_GUIDE
                     if roster := recorded_roster(match_facts, match_provenance):
                         result["roster"] = roster
                         result["answer_guide"] = result.get("answer_guide", "") + ROSTER_GUIDE

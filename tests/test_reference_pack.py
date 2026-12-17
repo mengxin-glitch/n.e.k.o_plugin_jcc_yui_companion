@@ -181,6 +181,7 @@ def test_roster_retains_duplicates_forms_and_known_empty_slots_without_inventing
     carry, ambiguous, explicit = state["board"]["members"]
     assert carry["stars"] == 2 and carry["portrait_url"] == client.pack.images[BASE + "101.png"]
     assert [item["url"] for item in carry["items"]] == [client.pack.images[BASE + "blade.png"]] * 2
+    assert [item["name"] for item in carry["items"]] == ["鬼索的狂暴之刃"] * 2
     assert "portrait_url" not in ambiguous and "stars" not in ambiguous
     assert explicit["portrait_url"] == client.pack.images[BASE + "102.png"]
     assert state["bench"]["members"][0]["equipment_complete"]
@@ -190,6 +191,7 @@ def test_roster_retains_duplicates_forms_and_known_empty_slots_without_inventing
     chat = asyncio.run(tools["jcc_companion"](action="status"))
     assert "敌方棋子" not in str(chat["roster"]) and "portrait_url" not in str(chat["roster"])
     assert chat["roster"]["bench"]["members"][0]["stars"] == 1
+    assert list(chat["roster"]["board"]["members"][0]["equipment"]) == ["羊刀", "羊刀"]
     session.match_needs_confirmation = True
     assert not panel.state()["roster"]
     assert "roster" not in asyncio.run(tools["jcc_companion"](action="status"))

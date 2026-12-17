@@ -38,11 +38,13 @@ from .prompts import (
     COACH_GUIDE,
     EQUIPMENT_GUIDE,
     SCREEN_ANSWER_GUIDE,
+    SHOP_PLAN_GUIDE,
 )
 from .screen_context import clean_screen_context, is_current_observation
 from .season_rules import chat_names_for, rules_for, spoken_advice
 from .shared_screen import MIN_COMMENT_INTERVAL, read_shared_board
 from .shop import completing_offers, price_offers
+from .shop_advice import current_shop, shop_decision, shop_rules, shopping_context, target_rules
 from .tactical_cues import tactical_decision
 from .tactical_dialogue import analysis_decision, lineup_decision
 from .turn_advice import confirm_number, turn_advice
@@ -343,6 +345,12 @@ class MatchCoach:
                 observation.match_round = match.current_round
                 observation.inventory_disputed = disputed_bar
             conflicts = match.number_conflicts()
+            if not example and facts.get("shop") and not current_shop(session, now, facts, provenance):
+                facts.pop("shop")
+                provenance.pop("shop")
+            shopping = {}
+            if focus in ("shop", "target", "auto", "tempo") and (focus == "target" or facts.get("shop")):
+                shopping = shopping_context(session, self.references.catalogue, now, facts, provenance, example=example)
             revision = session.match_revision
             turn_number = session.live.latest_analysis
             prior_decision = session.last_decision
@@ -469,6 +477,29 @@ class MatchCoach:
             picks = "、".join(snapshot["augment_picks"])
             result["rules"] = {"priority": "augment_recorded", "next": f"记住这局选过{picks}了。"}
             return result
+        def same_shop():
+            checked = time.monotonic()
+            return shopping_context(session, self.references.catalogue, checked, *match.view(checked)) == shopping
+
+        if focus in ("shop", "target"):
+            result.update(shopping)
+            result["answer_guide"] += SHOP_PLAN_GUIDE
+            if focus == "target":
+                result["rules"] = target_rules(shopping.get("target_progress"))
+                return result
+            if conflicts and not example:
+                result["rules"] = {"priority": "confirm_number", "question": "画面和口述的数字有出入，现在还剩多少血和金币？"}
+                return result
+            plan = shopping.get("shop_plan")
+            result["rules"] = shop_rules(plan)
+            if not example and requested and (decision := shop_decision(plan)):
+                with session.lock:
+                    if not same_shop():
+                        return {"status": "expired", "message": "商店已更新，请重新核对。"}
+                    if turn_number == session.live.latest_analysis:
+                        session.remember_decision(decision, now, current=same_shop)
+                        match.review.advice(facts, result["rules"], persona_name=persona.label)
+            return result
         wants_augments = focus == "augment" or (
             focus == "auto" and (
                 bool(snapshot.get("augment_options")) or bool(screen and screen["view"] == "own_augment_panel")
@@ -485,6 +516,16 @@ class MatchCoach:
             result, focus, conflicts, persona, name_key, deadline,
             wants_augments=wants_augments, wants_chase=wants_chase, proactive=changed_board,
         )
+        if not wants_augments and not wants_chase and (plan := shopping.get("shop_plan")):
+            result.update(shopping)
+            result["answer_guide"] += SHOP_PLAN_GUIDE
+            prior = result["rules"]["priority"]
+            if (plan["gold"] is None and prior in ("buy_upgrade", "hold_shop_offer")
+                    or any(row["reason"] == "space" for row in plan["deferred"])
+                    or plan["buys"] and (len(plan["buys"]) > 1 or shopping.get("target_progress")
+                                         or prior in ("save", "buy_upgrade", "hold_shop_offer"))
+                    or prior == "buy_upgrade" and any(row["reason"] in ("form", "unverified") for row in plan["deferred"])):
+                result["rules"] = shop_rules(plan)
         if conflicts:
             result["number_conflicts"] = {
                 key: {"player": facts[key], "screen": screen_value} for key, screen_value in conflicts.items()
@@ -499,6 +540,8 @@ class MatchCoach:
                 if (facts.get("shop") and provenance["shop"]["source"] == "screen"
                         and match.view(time.monotonic())[0].get("shop") != facts["shop"]):
                     return {"status": "expired", "message": "刚才那排牌已经过期，重新看一眼商店再决定。"}
+                if "shop_plan" in result and not same_shop():
+                    return {"status": "expired", "message": "商店或目标阵容已更新，请按当前这排重新判断。"}
                 if automatic:
                     checked = time.monotonic()
                     if (session.mode != "watching" or checked >= session.watch_until
@@ -515,6 +558,8 @@ class MatchCoach:
                     if selected and persona is PERSONAS[session.persona_id] and turn_number == session.live.latest_analysis:
                         decision, pressure = selected
                         current = self.references.table_guard(equipment[0]) if decision.topic == "equipment" else None
+                        if decision.topic == "upgrade" and "shop_plan" in result:
+                            current = same_shop
                         if cue := session.offer_tip(decision, observation, checked, pressure=pressure, current=current):
                             result["events"].append(cue)
                             result["event_response"] = AUTOMATIC_EVENT_RESPONSE
@@ -528,6 +573,9 @@ class MatchCoach:
                     if wants_augments and result["rules"].get("option"):
                         decision = analysis_decision("augments", result.get("official_augments", {}), result["rules"])
                         session.remember_decision(decision, time.monotonic())
+                    elif ("shop_plan" in result and result["rules"]["priority"] in ("shop_plan", "buy_upgrade", "hold_shop_offer")
+                          and (decision := shop_decision(result["shop_plan"]))):
+                        session.remember_decision(decision, time.monotonic(), current=same_shop)
                     elif (lineups.get("options") and not lineups.get("stale")
                           and result["rules"].get("priority") == "match_board"):
                         options = lineups["options"]

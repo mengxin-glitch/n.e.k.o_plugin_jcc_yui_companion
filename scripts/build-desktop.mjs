@@ -49,7 +49,7 @@ const compiled = [];
 const sourceHashes = {};
 const modules = [
   "panel", "tactics-types", "tactics-kit", "tactics-library", "tactics-lineups", "tactics-advisor",
-  "tactics-roster", "tactics-augments", "tactics", "desktop",
+  "tactics-roster", "tactics-augments", "tactics-shop", "tactics", "desktop",
 ];
 for (const name of modules) {
   const source = await readFile(resolve(pluginRoot, `ui/${name}.tsx`), "utf8");

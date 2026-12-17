@@ -2,6 +2,10 @@
 
 这是一个面向 Windows 上的金铲铲之战 PC 版和猫娘计划 N.E.K.O. v0.9.1 的陪伴插件。看棋盘需要在猫娘计划中配置可用的视觉模型。Yui 的回复和语音沿用你在猫娘计划里的角色与语音设置。
 
+**0.10.20 本地完整版 · 2026-12-17**。在「阵容」里选一套作为目标，回到「本局」就能对照上场、备战席、口述持牌和还没核对到的成员。可以直接问「这套还差谁」「我这轮买谁，拿完剩多少」「为什么先放过布隆」。确定星级后，Yui 会按记录折算还差几张。攻略里的特殊单位保留站位，可购买名单按当季弈子核对。
+
+「这轮怎么买」按顺序扣同一笔金币，优先看场上升星，再看已确认的其他升星和目标缺牌。可以说「这轮留 30 金，备战席只剩一个空格」。没有报空格时，会提示照买前需要确认的数量。只把核对到的实际买价计入总价。看到的商店最多使用 6 秒，口述商店最多 20 秒。买完或换牌后说「我刷新了，现在还有 32 金」，再让 Yui 看一次。未核对到的棋子只在确实缺牌时考虑补一张。
+
 **0.10.19 本地完整版 · 2026-12-17**。在「边看边聊」里打开强化符文三选一，专属面板「本局」会按左、中、右排列读到的选项。可以问「这轮选什么」「为什么」「还有哪一个」。本机用同版本名称和图标交叉核对，按血量、阶段、已有装备和羁绊等已知信息比较。看不清的格子保留空位。同名同图对应多种效果时，需要你核对数值。刷新后等新选项出现再问，也可以直接说「我刷新了」。只有本人确认的选择会记作已选。
 
 画面里的三选一候选最多有效 6 秒。切到对手或战斗后，上张己方画面的穿戴信息会撤下，口述更正仍按各自时限处理。当前识别已通过合成三选一和桌面后端回放，实战中的实际布局、动画和语音效果待复核。
@@ -20,13 +24,15 @@
 
 **English.** Yui JCC Companion is a Windows plugin for N.E.K.O. and Golden Spatula PC (金铲铲之战). Use **Chat only** for build, trait and augment questions, or **Watch and chat** to have your companion check the foreground game window. The **Yui Tactics Panel** groups match facts, lineup recommendations, equipment, matchups, videos and the searchable catalogue. Its matchup analysis uses the opponents you report and the same season data used by the chat adviser. Scores are rule-based estimates, not win-rate statistics. Use **Open tactics in browser** from the companion panel to view the same match in a browser. N.E.K.O. processes screenshots with your configured vision model. Third-party cloud providers receive the images when you use their service. Both panels follow the language selected in N.E.K.O.
 
+**0.10.20 local full build.** Pick a target lineup and ask “Who should I buy this turn?” or “Who am I missing?” The Match tab distinguishes fielded units, bench units, reported copies and unconfirmed members. Buy order uses one running balance with your gold reserve and reported bench space. A missing price requires confirmation. Shop plans expire after six seconds for a screen observation or twenty seconds for a spoken report. Report a purchase or reroll to clear the old offer.
+
 **0.10.19 local full build.** In Watch and chat, the Match tab compares visible augment names with their icons and keeps left, middle and right slots in place. Missing cards stay unverified. Ask which choice fits the current board and why. Refreshing the offer retires the previous recommendation. Screen options expire after six seconds. The reader has been tested with synthetic choice panels. Live layouts and voice responses still need a full match test.
 
 In Watch and chat, open the top of the PC recommendation list and select a detected row in Match to compare suggested items and units you reported this round. Open a single guide for verified positions on the 4 × 7 grid, target stars and leveling steps. Blurry level labels fall back to step numbers. Scrolling, overlaps and nonstandard layouts can hide matches. Library results now include local portraits, ability art, items, traits and augments. On your preparation board it checks item icons below health bars against the unit and position reported by your vision model. Ambiguous assignments stay unconfirmed. Screen-based equipment expires after six seconds. Spoken corrections to stars and equipment have separate clocks within the current round. Live unit identity still depends on the configured model or your report.
 
 The match panel shows the recorded board and bench with separate entries for each unit, including known stars, forms and items. A bundled edition lets you browse the reference library before the first online sync. Portraits illustrate recorded units. Live analysis uses data verified for your patch.
 
-Check the match panel for shop cards, readable prices and possible upgrades. When Yui can match your holdings, the current shop and your gold, each upgrade shows its total cost and remaining balance. Cards with unclear prices show their names only. Shop scans and recipe suggestions expire six seconds after capture. The library shows download progress. Yui stores public game data and item icon signatures locally. Match records, screenshots and chat stay out of this store. Fresh entries are ready for local lookups after a restart. The item reader works best on near-16:9 PC boards and can miss unclear icons. A full match and live voice follow-ups still need player testing.
+Check the match panel for shop cards, readable prices and possible upgrades. When Yui can match your holdings, the current shop and your gold, the purchase plan shows the cost and running balance for each step. Cards with unclear prices show their names only. Shop scans and recipe suggestions expire six seconds after capture. The library shows download progress. Yui stores public game data and item icon signatures locally. Match records, screenshots and chat stay out of this store. Fresh entries are ready for local lookups after a restart. The item reader works best on near-16:9 PC boards and can miss unclear icons. A full match and live voice follow-ups still need player testing.
 
 In the companion panel, set **Chat mode** to **Auto** to follow the Golden Spatula game process. Switching windows keeps Game chat active. The panel also offers manual Game and Everyday modes, and you can add other games by executable path in plugin settings. Mode changes quietly guide the character's replies. N.E.K.O. manages its own proactive conversations separately.
 
@@ -63,7 +69,7 @@ In the companion panel, set **Chat mode** to **Auto** to follow the Golden Spatu
 ## 近期更新
 
 - 0.10.15 本地完整版随附固定版本的图鉴、阵容和图片。首次联网前可先在「资料库」查装备、弈子、羁绊和强化，或在「阵容」浏览攻略。界面标明随包来源，联网核对后优先使用对应版本的官网资料。问「我场上和备战席各有谁，谁穿了什么」时，Yui 可以查阅本轮已记录的名单。
-- 0.10.14 商店识别按当季弈子名核对。重复牌按格计数，同一格出现冲突时跳过。对牌名右侧金币图案旁的数字做两次局部识别，两次结果一致且置信度足够才列出买价。换牌后可问「现在这排能升谁，买完还能剩多少」。每条升星机会单独计算。
+- 0.10.14 商店识别按当季弈子名核对。重复牌按格计数，同一格出现冲突时跳过。对牌名右侧金币图案旁的数字做两次局部识别，两次结果一致且置信度足够才列出买价。换牌后可问「现在这排能升谁，买完还能剩多少」。旧版单独列出每条升星机会。0.10.20 起「这轮怎么买」会在同一笔预算内计算拿牌顺序。
 - 0.10.13 图鉴刷新由独立定时任务负责。启动时先恢复本地资料，再在线核对版本。缺少的资料表和装备图标会自动重试。「本局」只用同一张己方棋盘里看到的散件列出配方，采集满 6 秒就撤下。弈子出装沿用本轮己方记录。散件移出装备栏后，穿戴者需要通过画面或玩家口述确认。
 - 0.10.12 自动分析会在发送前复查语音状态。接通语音却收不到回执时，面板显示暂停原因。自动观察最多等 3 秒核对同一张图，教练和聊天都只引用最近 6 秒的装备栏候选。启动时校验角色名格式，鼠标保护遇到连续异常会在清理后等待 30 秒重试。
 - 0.10.11 同一张己方棋盘上的散件可以查询当季配方。拖走装备或收到新画面后，先前截图里的空闲装备会失效，玩家口述的更正单独保留。

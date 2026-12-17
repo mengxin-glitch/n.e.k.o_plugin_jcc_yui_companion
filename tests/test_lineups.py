@@ -34,6 +34,20 @@ def guide(name, hero_id, item_ids):
     }}
 
 
+def test_guide_keeps_summon_position_but_only_counts_a_buyable_stance_once():
+    season = Season("测试", "19", "S20", "1", "", {"lineup": "test"})
+    heroes = {"101": champion("娑娜"), "102": {**champion("娑娜"), "showHeroTag": "0"},
+              "103": {**champion("地狱偶像"), "showHeroTag": "0", "heroType": "1"}}
+    rows = {"7": {"detail": {"line_name": "站位", "hero_location": [
+        {"hero_id": "102", "location": "4,3", "is_carry_hero": True},
+        {"hero_id": "103", "location": "1,1"},
+    ]}}}
+    record, = lineup_records(rows, heroes, {}, season)
+    assert record.facts["units"] == ["娑娜"]
+    assert record.roster == {"101": "娑娜"} and set(record.carry_loadouts) == {"101"}
+    assert {row["hero"] for row in record.facts["board"]} == {"地狱偶像", "娑娜"}
+
+
 def test_coach_names_the_matched_route_and_retains_panel_images_outside_chat():
     guide_data = {
         "name": "【离子火花-金克丝】7离子火花2主唱", "lineup_id": "4996",

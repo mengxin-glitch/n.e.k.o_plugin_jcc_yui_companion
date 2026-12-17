@@ -1,11 +1,12 @@
 import { ActionButton, Alert, Button, Inline, Page, RefreshButton, Stack, StatusBadge, Switch, Text, useEffect, useState } from "@neko/plugin-ui"
 import type { PluginSurfaceProps } from "@neko/plugin-ui"
 import { metrics, outcomes, sections } from "./tactics-types"
-import type { DisplayMode, Section, TacticsState, AdvisorResult, Translate, EquipmentAction, LineupActions } from "./tactics-types"
+import type { DisplayMode, Section, TacticsState, AdvisorResult, Translate, EquipmentAction, LineupActions, ExplainProps } from "./tactics-types"
 import { needIcons, Pane, Tile, Chip, ScoreBar, TabBar } from "./tactics-kit"
 import { EquipmentCard, SearchCard, CatalogueCard, VideoSection } from "./tactics-library"
 import { SeasonPicks, TargetLineupCard, LineupSection } from "./tactics-lineups"
 import { MatchupSection, AdvisorSection } from "./tactics-advisor"
+import { PurchasePlan, TargetMembers } from "./tactics-shop"
 import { AugmentReading } from "./tactics-augments"
 import { GuideReading, MatchRoster } from "./tactics-roster"
 
@@ -37,7 +38,7 @@ function ShopReading({ state, t }: { state: TacticsState; t: Translate }) {
           )
         })}
       </div>
-      {state.shop_upgrades?.map((offer, index) => {
+      {!state.shop_plan && state.shop_upgrades?.map((offer, index) => {
         const label = [offer.form, offer.name].filter(Boolean).join(" ")
         const balance = offer.remaining < 0
           ? t("tactics.shopShort", { gold: -offer.remaining })
@@ -114,7 +115,8 @@ function LocalReading({ reading, state, t, origin }: {
   )
 }
 
-function HeroHeader({ state, role, t, extra, origin }: {
+function HeroHeader({ state, role, t, extra, origin, explain }: {
+  explain: ExplainProps
   state?: TacticsState | null; role: string; t: Translate; extra?: any; origin?: string
 }) {
   const facts = state?.facts ?? {}
@@ -150,6 +152,8 @@ function HeroHeader({ state, role, t, extra, origin }: {
         </div>
       </div>
       {!checking && !ended && state?.local_board && <LocalReading reading={state.local_board} state={state} t={t} origin={origin} />}
+      {!checking && !ended && state?.shop_plan && <PurchasePlan plan={state.shop_plan} explain={explain} t={t} origin={origin} />}
+      {!checking && !ended && state?.target_progress && <TargetMembers progress={state.target_progress} t={t} />}
       {!checking && !ended && state?.roster && hasRoster && <MatchRoster roster={state.roster} t={t} origin={origin} />}
       {!checking && !ended && !state?.roster && !!state?.worn_equipment?.length && (
         <div className="jcc-worn-items" style={{ marginTop: "10px", fontSize: "13px", lineHeight: 1.65, overflowWrap: "anywhere" }}>
@@ -419,6 +423,7 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState> & {
         {!enabled && <Alert tone="warning" message={t("panel.startPlugin")} />}
         {enabled && (!props.workspace || (current === "match" && !checkingMatch)) && (
           <HeroHeader
+            explain={explain}
             origin={props.host?.origin}
             state={state}
             role={role}

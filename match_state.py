@@ -119,6 +119,18 @@ class MatchContext:
     def clear_event_basis(self) -> None:
         self._event_basis.clear()
 
+    def shop_window(self) -> tuple[float, float] | None:
+        shop = self._facts.get("shop")
+        if not shop or not shop.value:
+            return None
+        lifetime = SCREEN_INVENTORY_TTL if shop.source == "screen" else FACT_TTL["shop"]
+        return shop.observed_at, shop.observed_at + lifetime
+
+    def shop_gold_current(self) -> bool:
+        shop = self._facts.get("shop")
+        gold = self._facts.get("gold")
+        return bool(shop and gold and (gold.source == "player" or gold.observed_at >= shop.observed_at))
+
     def discard_screen_inventory(self, observed_at: float, snapshot: dict) -> bool:
         """Retire loose items and offers missing from a newer view of the player's board."""
         removed = False
@@ -221,9 +233,6 @@ class MatchContext:
         self.update({**snapshot, "chase": update, "shop_changed": True}, source, now)
         if isinstance(confirmed := self._chase.get("own"), ChaseHoldings):
             self._chase["own"] = replace(confirmed, purchase=receipt)
-        if "gold" not in snapshot:
-            self._facts.pop("gold", None)
-            self._number_conflicts.pop("gold", None)
         if "pairs" not in snapshot and (pairs := self._facts.get("pairs")):
             tracked = self.name_key(target.value)
             remaining = tuple(name for name in pairs.value if self.name_key(name) != tracked)
@@ -390,6 +399,11 @@ class MatchContext:
         if snapshot.get("shop_changed") or "upgraded" in snapshot or "shop" in snapshot:
             self._facts.pop("shop", None)
             self._shop_changed_at = now
+        if snapshot.get("shop_changed") or snapshot.get("upgraded"):
+            self._facts.pop("bench_slots", None)
+            if snapshot.get("shop_changed") and "gold" not in snapshot:
+                self._facts.pop("gold", None)
+                self._number_conflicts.pop("gold", None)
         targeted_equipment = snapshot.get("equipment_updates")
         if snapshot.get("equipment_changed") or targeted_equipment:
             self._equipment_changed_at = now
@@ -469,6 +483,8 @@ class MatchContext:
             source == "screen" and previous_board and previous_board.source == "player"
             and now - previous_board.observed_at < PLAYER_PRIORITY
         )
+        if "bench" in snapshot and "bench_slots" not in snapshot:
+            self._facts.pop("bench_slots", None)
         if "board" in snapshot and "open_slots" not in snapshot and not keep_player_board:
             self._facts.pop("open_slots", None)
         if source != "screen" and (picks := snapshot.get("augment_picks")):

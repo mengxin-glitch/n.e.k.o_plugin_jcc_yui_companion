@@ -190,6 +190,8 @@ def test_all_surface_translation_keys_and_dynamic_key_families_exist():
         "tactics.equipmentAvailability.{}": ("ready", "craft", "reference"),
         "tactics.lineupStatus.{}": ("not_found", "needs_board", "unavailable", "updated"),
         "tactics.location.{}": ("board", "bench"),
+        "tactics.planArea.{}": ("board", "bench", "reported", "pending"),
+        "tactics.planSkip.{}": ("budget", "price", "space", "pressure", "held", "form", "unverified"),
         "tactics.roster.{}": ("board", "bench", "guide"),
         "tactics.confirmed.{}": ("stars", "equipment", "emblems"),
         "tactics.metricLabel.{}": metrics,
