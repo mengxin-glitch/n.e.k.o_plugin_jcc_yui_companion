@@ -56,7 +56,9 @@ def tactical_decision(facts: dict, previous: dict, result: dict, persona: Person
 
 
 def tactical_cue(decision: Decision, pressure: bool) -> dict:
+    # Shop evidence expires in six seconds, before the normal eight-second merge window.
+    immediate = pressure or decision.topic == "upgrade"
     return {
-        "type": "tactical_tip", "source": "screen", "priority": "critical" if pressure else "normal",
+        "type": "tactical_tip", "source": "screen", "priority": "critical" if immediate else "normal",
         "coalesce_key": "jcc-event-tactical", "summary": decision.action[:220],
     }

@@ -16,6 +16,7 @@ from plugin.plugins.jcc_yui_companion.companion import CompanionSession, ScreenO
 from plugin.plugins.jcc_yui_companion.local_board import BoardReading, LocalBoardReader, supplement
 from plugin.plugins.jcc_yui_companion.look_feedback import LookStatus
 from plugin.plugins.jcc_yui_companion.reference_queries import ReferenceQueries
+from plugin.plugins.jcc_yui_companion.tactical_dialogue import analysis_decision
 from plugin.plugins.jcc_yui_companion.tactics import TacticsPanel
 from plugin.plugins.jcc_yui_companion.tool_registration import register_tools
 
@@ -55,6 +56,37 @@ def test_conflicting_values_and_ambiguous_health_are_omitted():
     points = [[100, 15], [144, 15], [144, 34], [100, 34]]
     parsed = labels([(points, "３ - ２", 0.98), (points, "99", 0.2)], 1280, 720)
     assert len(parsed) == 1 and parsed[0].text == "3-2"
+
+
+def test_only_missing_shop_round_gets_one_header_read():
+    def detected(value, x, y, score=0.99):
+        return ([[x, y], [x + 48, y], [x + 48, y + 22], [x, y + 22]], value, score)
+
+    with Image.new("RGB", (1280, 720)) as image, io.BytesIO() as buf:
+        image.save(buf, "PNG")
+        data = buf.getvalue()
+    shop = [detected("金币40", 610, 562), detected("金克丝", 210, 674), detected("安妮", 420, 674)]
+    stage = detected("4-1", 380, 20)
+    other = detected("4-2", 533, 20)
+    reader = BoardOCR()
+
+    def read(frame, crop=None):
+        replies = [(frame, None)]
+        if crop is not None:
+            replies.append((crop, None))
+        reader.engine = Mock(side_effect=replies, text_rec=None)
+        result = reader.read(data, HEROES, {}, {})
+        assert reader.engine.call_count == len(replies)
+        return result.get("round")
+
+    assert read(shop, [stage]) == "4-1"
+    assert read(shop, [stage, other]) is None
+    assert read(shop, [detected("4-1", 380, 20, 0.91)]) is None
+    assert read(shop + [stage]) == "4-1"
+    assert read(shop + [stage, other]) is None
+    assert read(shop + [detected("4-2", 630, 20, 0.89)]) is None
+    assert read(shop + [detected("阵容详情", 44, 42)]) is None
+    assert read(shop[:1]) is None
 
 
 def test_shop_prices_and_streak_never_replace_the_pc_coin_counter():
@@ -621,6 +653,7 @@ def test_panel_can_show_an_older_reading_without_offering_it_to_the_coach(board,
         screen_context={"view": "own_board", "evidence": "本人棋盘"}, snapshot={"components": slots},
     ))
     assert reader.view(time.monotonic())["item_bar"] == slots
+    assert "item_bar" not in board.panel.state()["local_board"]
     assert answer["rules"]["priority"] == "equipment_clarify"
     assert "item_bar" not in answer and "possible_recipes" not in answer
     assert not reader.chat_recipes(time.monotonic())
@@ -862,6 +895,26 @@ def test_busy_ocr_only_reads_the_latest_authorized_request(board, monkeypatch, c
     asyncio.run(check())
 
 
+def test_delayed_shared_shop_cannot_displace_the_next_round_reading(board):
+    reader, session = board.reader, board.session
+    reader.ocr.read = Mock(return_value={"round": "4-1", "gold": 40, "shop": ["金克丝"]})
+
+    async def check():
+        now = time.monotonic()
+        session.match.update({"round": "4-2"}, "player", now)
+        current = BoardReading({"round": "4-2", "gold": 38, "shop": ["布隆"]}, now,
+                               FRAME.fingerprint, reader._context(), "")
+        reader.reading = current
+        task = reader.schedule(FRAME, captured_at=now - 1, requested=True)
+        if task:
+            await task
+        assert reader.reading is current
+        assert reader.view(time.monotonic())["gold"] == 38
+        reader.ocr.read.assert_not_called()
+
+    asyncio.run(check())
+
+
 def test_finished_ocr_task_cannot_leave_panel_stuck_reading(board):
     reader = board.reader
     reader.ocr.read = Mock(side_effect=local_board.CaptureUnavailable(LookStatus.DARK_FRAME))
@@ -965,6 +1018,65 @@ def test_binding_requires_a_current_own_capture_and_independent_local_icons(boar
         assert result["facts"]["board"] == [{"name": "金克丝"}]
         assert result["screen"]["unverified_wearers"] == ["金克丝"]
         assert not board.panel.state()["worn_equipment"]
+
+
+def test_new_worn_item_needs_the_matching_spend_before_retiring_a_report(board, monkeypatch):
+    session, reader = board.session, board.reader
+    now = time.monotonic()
+    season = Season("测试", "19", "S20", "19.19.2", "", {})
+    pieces = {**EQUIPMENT, "2": {"name": "拳套", "type": "基础装备"}, "3": {"name": "暴风之剑", "type": "基础装备"},
+              "4": {"name": "最后的轻语", "type": "成型装备", "synthesis1": 1, "synthesis2": 2}}
+    monkeypatch.setattr(reader.catalogue, "cached_season", lambda: season)
+    monkeypatch.setattr(reader.catalogue, "cached_rows", lambda key: HEROES if key == "herourl" else pieces)
+    match = session.match
+    match.update({"round": "4-1", "board": ({"name": "金克丝"},), "gold": 32}, "screen", now - 4)
+    original = ("弓", "拳套", "大剑")
+    match.update({"components": original}, "player", now - 3)
+    match.update_equipment(({"name": "金克丝", "equipment": ["羊刀"], "equipment_complete": True},),
+                           carry_reported=False, now=now - 3)
+    match.update_stars(({"name": "金克丝", "stars": 2},), now - 3)
+    session.screen_observation = ScreenObservation("old", now - 2)
+    tip = analysis_decision("equipment", {"actions": [{"item": "最后的轻语", "champion": "金克丝"}],
+                                          "advice": "先合最后的轻语给金克丝。"})
+    session.offer_tip(tip, session.screen_observation, now - 2)
+    assert session.pending_tip
+
+    def frame(token, stamp, remaining):
+        group = {"x": 36, "y": 47, "equipment": ["鬼索的狂暴之刃", "最后的轻语"]}
+        values = {"round": "4-1", "item_bar": remaining, "worn_groups": [group]}
+        session.screen_observation = ScreenObservation(token, stamp, requested=True, fingerprint=FRAME.fingerprint)
+        reader.reading = BoardReading(values, stamp, FRAME.fingerprint, reader._context(), board_icons.icon_set_id(season))
+        return asyncio.run(board.coach.coach(
+            focus="position", source="screen", observation_id=token,
+            screen_context={"view": "own_board", "evidence": "我方", "wearers": [{"name": "金克丝", "x": 36, "y": 47}]},
+            snapshot={"board": [{"name": "金克丝", "equipment": ["羊刀", "最后的轻语"], "stars": 1}],
+                      "components": remaining},
+        ))
+
+    unchanged = frame("unchanged", now - 1.5, ["反曲之弓", "拳套", "暴风之剑"])
+    assert unchanged["rules"]["priority"] == "equipment_clarify" and match.inventory_disputed
+    unclear = frame("wrong-recipe", now - 1, ["拳套"])
+    assert unclear["rules"]["priority"] == "equipment_clarify" and match.inventory_disputed
+    assert "components" not in unclear["facts"] and match.view(now)[0]["components"] == list(original)
+    assert not session.pending_tip and not session.event_narration.view()["pending_count"]
+    session.screen_observation = ScreenObservation("blur", now - .5, requested=True)
+    blurred = asyncio.run(board.coach.coach(source="screen", focus="equipment", observation_id="blur",
+                                           screen_context={"view": "own_board", "evidence": "我方"}, snapshot={"gold": 32}))
+    assert "components" not in blurred["facts"] and blurred["rules"]["priority"] == "equipment_clarify"
+    with monkeypatch.context() as isolated:
+        advice = AsyncMock(return_value={"status": "ok", "topic": "craft"})
+        isolated.setattr(board.panel.references, "advice", advice)
+        asyncio.run(board.panel.analyze({"topic": "craft"}))
+        assert "components" not in advice.await_args.args[0]
+    result = frame("new", now, ["暴风之剑"])
+    assert not match.inventory_disputed
+    assert result["facts"]["board"] == [{"name": "金克丝", "stars": 2, "equipment": ["羊刀", "最后的轻语"]}]
+    assert result["facts"]["gold"] == 32 and result["facts"]["components"] == ["暴风之剑"]
+    assert result["observations"]["components"]["source"] == "screen"
+    assert not match.update({"components": original}, "screen", now - 1)
+    expired, _ = match.view(now + 7)
+    assert "components" not in expired and expired["board"] == [{"name": "金克丝", "stars": 2}]
+    session.host.push_message.assert_not_called()
 
 
 def test_scouting_and_player_corrections_break_a_two_capture_inference(board):

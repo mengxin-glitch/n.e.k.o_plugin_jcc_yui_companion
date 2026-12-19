@@ -171,6 +171,14 @@ def analyze(season: Season, data: dict[str, dict], facts: dict, request: dict) -
             (member, location, {key: label for key, label in matches.items() if key in requested_forms})
             for member, location, matches in resolved if matches.keys() & requested_forms.keys()
         ] or [({"name": requested}, "reference", requested_forms)]
+        active = [entry for entry in candidates if entry[1] == "board"]
+        if active:
+            candidates = active
+            if len(active) > 1 and len(requested_forms) == 1:
+                return info, {
+                    "priority": "equipment_clarify",
+                    "question": f"场上有多只{requested}，要配装的那只现在穿了什么？",
+                }
     elif known:
         candidates = resolved
     elif requested_items:
@@ -325,13 +333,35 @@ def analyze(season: Season, data: dict[str, dict], facts: dict, request: dict) -
         return {**info, "actions": actions}, rules
     if opts and ranked and ranked[0][1]["wearable"] and ranked[0][0] >= 3:
         best = ranked[0][1]
+        if best["location"] == "board" and not {"items", "components"}.intersection(facts):
+            ask = "装备栏里还剩哪些散件或成装？"
+            if best["free_slots"] is None:
+                ask = f"{best['champion']}身上穿了什么，装备栏里还剩什么？"
+            return info, {"priority": "equipment_clarify", "next": ask,
+                          "reason": f"{best['item']}是出装参考，先核对手里的装备。"}
+        if "components" in facts and best["availability"] == "reference":
+            # Prefer a useful next drop over repeating the item the player just equipped.
+            worn_by = {(hero.name, hero.form, name_key(piece)) for hero in champions for piece in hero.worn}
+            targets = [
+                choice for _, choice in ranked if choice["recommended"] and choice.get("missing_parts")
+                and choice["location"] == "board"
+                and (choice["champion"], choice["form"], name_key(choice["item"])) not in worn_by
+            ]
+            if targets:
+                target = min(targets, key=lambda choice: len(choice["missing_parts"]))
+                missing = "、".join(target["missing_parts"])
+                info["comparisons"] = [target, *(row for row in info["comparisons"] if row is not target)][:6]
+                return info, {"priority": "equipment_reference",
+                              "next": f"{target['champion']}的{target['item']}还差{missing}。",
+                              "reason": "按当前已确认的散件和弈子穿戴核对了合成配方。"}
+            return info, {"priority": "equipment_reference", "next": "这几件暂时不用再合，先留着散件。"}
         next_step = f"{best['item']}可以优先考虑给{best['champion']}。"
         if best["location"] == "bench":
             next_step = f"如果这轮会让{best['champion']}上场，{best['item']}可以给他。"
         if best["location"] != "reference" and best["free_slots"] is None:
             condition = "会上场而且" if best["location"] == "bench" else ""
             next_step = f"如果{best['champion']}{condition}还有至少{best['slots_needed']}个空装备格，可以考虑给{best['item']}。"
-        return info, {"priority": "equipment_reference", "next": next_step}
+        return info, {"priority": "equipment_reference", "next": "出装参考：" + next_step}
     if opts and ranked:
         choice = ranked[0][1]
         reason = choice["reasons"][0] if choice["reasons"] else "目前能核对到的技能和效果缺少直接搭配依据。"

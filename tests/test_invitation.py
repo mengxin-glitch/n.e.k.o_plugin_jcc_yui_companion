@@ -4,7 +4,15 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from plugin.plugins.jcc_yui_companion import YuiJccCompanion, coach, companion, game_chat, invitation, observation
+from plugin.plugins.jcc_yui_companion import (
+    YuiJccCompanion,
+    coach,
+    companion,
+    game_chat,
+    invitation,
+    observation,
+    tactics,
+)
 from plugin.plugins.jcc_yui_companion.capture import Frame, Window
 from plugin.plugins.jcc_yui_companion.companion import CompanionSession, ScreenObservation
 from plugin.plugins.jcc_yui_companion.look_feedback import VISION_NOTICE
@@ -244,7 +252,7 @@ def test_late_floating_invitation_closes_if_player_already_started_watching(monk
 def test_invitation_to_game_exit_keeps_own_facts_and_delivers_each_event_once(monkeypatch):
     windows = GameWindows()
     clock = SimpleNamespace(now=100.0)
-    for module in (coach, companion, game_chat, invitation, observation):
+    for module in (coach, companion, game_chat, invitation, observation, tactics):
         monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: clock.now))
     for module in (game_chat, invitation):
         monkeypatch.setattr(module, "sys", SimpleNamespace(platform="win32"))
@@ -263,9 +271,9 @@ def test_invitation_to_game_exit_keeps_own_facts_and_delivers_each_event_once(mo
     monkeypatch.setattr(session, "_capture_problem", lambda: "")
     references = ReferenceQueries(session)
     references.warm = AsyncMock()
-    tactics = TacticsPanel(session, references)
-    tactics.lineups = {"mode": "browse", "entries": [{"lineup_id": "7", "name": "开局目标", "units": ["金克丝"]}]}
-    assert tactics.pick_lineup("7")["status"] == "ok"
+    panel = TacticsPanel(session, references)
+    panel.lineups = {"mode": "browse", "entries": [{"lineup_id": "7", "name": "开局目标", "units": ["金克丝"]}]}
+    assert panel.pick_lineup("7")["status"] == "ok"
     register_tools(host, session, references, coach.MatchCoach(session, references, host.logger))
     tools = {call.kwargs["name"]: call.kwargs["handler"] for call in host.register_llm_tool.call_args_list}
     observer = observation.BoardObservation(host, session)
@@ -290,7 +298,8 @@ def test_invitation_to_game_exit_keeps_own_facts_and_delivers_each_event_once(mo
         host.ctx.images.upload.assert_not_awaited()
         token = host.ctx.create_card.await_args.kwargs["actions"]["watch"]["args"]["token"]
         assert (await invitation.answer_launch_invitation(session, token, "watch")).is_ok
-        assert tactics.state()["target_lineup"]["lineup"]["lineup_id"] == "7"
+        assert panel.state()["target_lineup"]["lineup"]["lineup_id"] == "7"
+        assert session.mode == "watching"
         windows.current = BOARD
         clock.now += 2
         await YuiJccCompanion.detect_game_chat(plugin)

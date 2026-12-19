@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from .catalogue_entries import name_key_for
+from .catalogue_entries import name_key_for, normalize
 from .shop_plan import lineup_holdings, purchase_plan
 from .tactical_dialogue import Decision
+
+SHOP_INPUT_LIMITS = {"gold": 999, "reserve_gold": 999, "bench_slots": 12}
 
 
 def current_shop(session, now: float, facts: dict, provenance: dict) -> bool:
@@ -52,66 +54,119 @@ def shopping_context(session, catalogue, now: float, facts: dict, provenance: di
     target_id = target and target.get("lineup_id")
     name_key = name_key_for(catalogue.cached_season())
     result = {"target_progress": lineup_holdings(target, facts, name_key)} if target else {}
+    cards = facts.get("shop")
+    row = _shop_row(cards) if cards and not example else None
     record = None if example else session.match.review.shop_feedback(facts.get("round"))
     if record and record["target"] == target_id:
         token = Decision("shop", "report").token((session.match_generation, facts["round"], record, facts.get("gold")))
-        result["shop_feedback"] = {"token": token, **{key: record[key] for key in ("round", "status", "picks", "outcome")}}
-        if facts.get("shop") and record["round"] == facts["round"] and record["row"] == _shop_row(facts["shop"]):
+        result["shop_feedback"] = {
+            "token": token, **{key: record[key] for key in ("round", "status", "picks", "outcome", "offers", "selected")},
+            "can_balance": record["status"] == "bought" and record["round"] == facts["round"] and not facts.get("shop"),
+        }
+        if row and record["round"] == facts["round"] and record["row"] == row:
             return result
-    if not example and (session.match.number_conflicts() or not current_shop(session, now, facts, provenance)):
+    if not example and not current_shop(session, now, facts, provenance):
         return result
-    if not facts.get("shop"):
+    if not cards:
         return result
-    if not example and not verified_balance(session, facts, provenance):
+    conflicts = session.match.number_conflicts() if not example else {}
+    if conflicts.keys() - {"gold"}:
+        return result
+    if not example and ("gold" in conflicts or not verified_balance(session, facts, provenance)):
         facts = {key: value for key, value in facts.items() if key != "gold"}
-    heroes = catalogue.cached_rows("herourl")
-    plan = purchase_plan(
-        facts,
-        target,
-        heroes if isinstance(heroes, dict) else {},
-        name_key,
-        progress=result.get("target_progress"),
-        stabilize=result.get("shop_feedback", {}).get("outcome") == "still_losing",
-    )
+    plan = None
+    if not conflicts:
+        heroes = catalogue.cached_rows("herourl")
+        plan = purchase_plan(
+            facts,
+            target,
+            heroes if isinstance(heroes, dict) else {},
+            name_key,
+            progress=result.get("target_progress"),
+            stabilize=result.get("shop_feedback", {}).get("outcome") == "still_losing",
+        )
     if plan:
         result["shop_plan"] = plan
-        if not example and facts.get("round") and plan["buys"]:
-            # Hash the shared plan before the panel attaches artwork and wall-clock deadlines.
-            result["shop_token"] = Decision("shop", "buy").token((
-                session.match_generation, facts["round"], session.match.shop_window()[0], target_id, plan,
-                result.get("shop_feedback", {}).get("token"),
-            ))
+    if not example and facts.get("round"):
+        inputs = {key: facts[key] for key in SHOP_INPUT_LIMITS if key in facts}
+        row_key = Decision("shop", "selection").token((session.match_generation, facts["round"], target_id, row))
+        result["shop_inputs"] = inputs
+        result["shop_row_key"] = row_key
+        result["shop_token"] = Decision("shop", "buy").token((
+            row_key, session.match.shop_window()[0], inputs, plan, result.get("shop_feedback", {}).get("token"),
+        ))
     return result
 
 
-def report_shop(session, catalogue, now: float, token: str, status: str, gold: int | None) -> str:
+def _record_selection(record: dict, status: str, slots: list[int] | None, name_key) -> bool:
+    offers = record["offers"]
+    chosen = ([] if status == "skipped" else record["recommended"]) if slots is None else slots
+    if (not isinstance(chosen, list) or len(chosen) > len(offers)
+            or any(type(slot) is not int or not 0 <= slot < len(offers) for slot in chosen)
+            or len(set(chosen)) != len(chosen) or (status == "bought") != bool(chosen)):
+        return False
+    picks = {}
+    for slot in sorted(chosen):
+        card = offers[slot]
+        name, form = card["name"], card.get("form", "")
+        identity = name_key(name), normalize(form)
+        pick = picks.setdefault(identity, {"name": name, "form": form, "count": 0, "prices": []})
+        pick["count"] += 1
+        pick["prices"].append(card.get("cost"))
+    record.update(status=status, selected=sorted(chosen), picks=list(picks.values()))
+    return True
+
+
+def report_shop(session, catalogue, now: float, token: str, status: str, gold: int | None,
+                *, slots: list[int] | None = None, reserve_gold: int | None = None,
+                bench_slots: int | None = None) -> str:
     """Validate and commit a single report while the caller holds the match lock."""
     match = session.match
     facts, provenance = match.view(now)
     context = shopping_context(session, catalogue, now, facts, provenance)
     feedback = context.get("shop_feedback")
     action = status in ("bought", "skipped")
-    if action and token and token == context.get("shop_token"):
+    if token and token == context.get("shop_token"):
+        if status == "inputs":
+            inputs = {key: value for key, value in
+                      (("gold", gold), ("reserve_gold", reserve_gold), ("bench_slots", bench_slots)) if value is not None}
+            if not inputs or any(type(value) is not int or not 0 <= value <= SHOP_INPUT_LIMITS[key]
+                                 for key, value in inputs.items()):
+                return "invalid"
+            match.update(inputs, "player", now)
+            session.match_revision += 1
+            return "ok"
+        plan = context.get("shop_plan")
+        if not action or plan is None:
+            return "invalid"
         target = session.shop_target() if session.shop_target else None
         record = {
             "round": facts["round"], "target": target and target.get("lineup_id"),
-            "row": _shop_row(facts["shop"]), "status": status, "outcome": "",
-            "picks": [{key: row[key] for key in ("name", "form", "count")} for row in context["shop_plan"]["buys"]],
+            "row": _shop_row(facts["shop"]), "outcome": "", "offers": tuple(facts["shop"]),
+            "shop_at": match.shop_window()[0],
+            "recommended": [slot for row in plan["buys"] for slot in row["buy_slots"]],
         }
+        if not _record_selection(record, status, slots, match.name_key):
+            return "invalid"
         if status == "bought":
             match.bought_shop(record["picks"], now)
     elif feedback and token == feedback["token"]:
         record = match.review.shop_feedback(facts["round"]).copy()
         if action:
-            if status == record["status"]:
+            if not _record_selection(record, status, slots, match.name_key):
+                return "invalid"
+            if status == feedback["status"] and record["selected"] == feedback["selected"]:
                 return "updated"
-            if (status == "bought" and record["round"] == facts["round"] and record["row"]
-                    and (not facts.get("shop") or record["row"] == _shop_row(facts["shop"]))):
+            window = match.shop_window()
+            if (status == "bought" and record["round"] == facts["round"] and record["row"] and window
+                    and window[0] == record["shop_at"] and current_shop(session, now, facts, provenance)):
                 match.bought_shop(record["picks"], now)
-            record["status"] = status
+            elif (status == feedback["status"] == "bought" and record["round"] == facts["round"]
+                  and record["row"] and not window):
+                match.withdraw_shop_counts(record["picks"], observed_by=record["shop_at"])
         elif status in ("stabilized", "still_losing", "pending"):
             record["outcome"] = "" if status == "pending" else status
-        elif status == "balance" and type(gold) is int and 0 <= gold <= 999:
+        elif status == "balance" and feedback["can_balance"] and type(gold) is int and 0 <= gold <= SHOP_INPUT_LIMITS["gold"]:
             match.update({"gold": gold}, "player", now)
         else:
             return "invalid"
@@ -157,12 +212,21 @@ def _defer_text(row: dict, floor: int) -> str:
 
 def shop_rules(plan: dict | None, feedback: dict | None = None) -> dict:
     if not plan and feedback:
-        picks = "、".join(f"{_label(pick)} ×{pick['count']}" for pick in feedback["picks"])
-        action = "买了" if feedback["status"] == "bought" else "跳过了"
+        notes = []
+        for pick in feedback["picks"]:
+            label = _label(pick)
+            if pick["count"] > 1:
+                label += f" ×{pick['count']}"
+            prices = pick.get("prices", ())
+            if prices and all(price is not None for price in prices):
+                label += f"（{sum(prices)} 金）"
+            notes.append(label)
+        picks = "、".join(notes)
+        action = f"买了{picks}" if feedback["status"] == "bought" else "跳过了这排"
         follow = {"still_losing": "还在掉血，下一排先找能直接升星的牌。",
                   "stabilized": "稳住了，下一排按留钱线找升星和缺的阵容牌。"}.get(
                       feedback["outcome"], "这轮打完稳住了吗？")
-        return {"priority": "shop_feedback", "next": f"{feedback['round']} 你{action}{picks}。{follow}"}
+        return {"priority": "shop_feedback", "next": f"{feedback['round']} 你{action}。{follow}"}
     if not plan:
         return {"priority": "clarify", "question": "能再看一眼你这轮的商店，或者告诉我现在有哪些牌吗？"}
     if plan["gold"] is None:

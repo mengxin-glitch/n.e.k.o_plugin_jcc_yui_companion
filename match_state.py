@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from secrets import token_hex
@@ -70,6 +71,7 @@ class MatchContext:
         self._shop_changed_at: float | None = None
         self._star_update_at: float | None = None
         self._equipment_changed_at: float | None = None
+        self.inventory_disputed = False
         self._augment_panel_changed_at: float | None = None
         self._augment_panels: dict[str, AugmentPanels] = {}
         self._equipment_topic: tuple[dict, float, Callable[[], bool] | None] | None = None
@@ -100,6 +102,7 @@ class MatchContext:
         self._shop_changed_at = None
         self._star_update_at = None
         self._equipment_changed_at = None
+        self.inventory_disputed = False
         self._augment_panel_changed_at = None
         self._augment_panels.clear()
         self._equipment_topic = None
@@ -134,28 +137,80 @@ class MatchContext:
     def bought_shop(self, picks: list[dict], now: float):
         """Withdraw pre-purchase copy counts without inferring which units merged."""
         self.update({"shop_changed": True}, "player", now)
+        self.withdraw_shop_counts(picks, observed_by=now)
+        self._star_update_at = now
+
+    def withdraw_shop_counts(self, picks: list[dict], *, observed_by: float):
+        """Retire counts that could precede the purchase, keeping later readings."""
         bought = {(self.name_key(pick["name"]), normalize(pick["form"])) for pick in picks}
-        if pairs := self._facts.get("pairs"):
+        if not bought:
+            return
+        pairs = self._facts.get("pairs")
+        if pairs and pairs.observed_at <= observed_by:
             remaining = tuple(n for n in pairs.value if (self.name_key(n), "") not in bought)
             self._facts["pairs"] = replace(pairs, value=remaining)
-        if (target := self._chase.get("champion")) and (self.name_key(target.value), "") in bought:
+        target, owned = self._chase.get("champion"), self._chase.get("own")
+        if target and owned and owned.observed_at <= observed_by and (self.name_key(target.value), "") in bought:
             self._chase.pop("own", None)
         for area in MEMBER_LIMITS:
             group = self._facts.get(area)
-            if not group:
+            if not group or group.observed_at > observed_by:
                 continue
             members = list(group.value)
             confirmed = group.confirmed.copy()
             for index, member in enumerate(members):
-                if (self.name_key(member["name"]), normalize(member.get("form", ""))) in bought:
+                identity = self.name_key(member["name"]), normalize(member.get("form", ""))
+                if identity in bought and confirmed.get(index, {}).get("stars", group.observed_at) <= observed_by:
                     members[index] = {key: value for key, value in member.items() if key != "stars"}
                     if index in confirmed:
                         confirmed[index] = {key: at for key, at in confirmed[index].items() if key != "stars"}
             self._facts[area] = replace(group, value=tuple(members), confirmed=confirmed)
-        self._star_update_at = now
 
     def shop_changed_since(self, observed_at: float) -> bool:
         return self._shop_changed_at is not None and observed_at < self._shop_changed_at
+
+    def equipment_changed_since(self, observed_at: float) -> bool:
+        return self._equipment_changed_at is not None and observed_at <= self._equipment_changed_at
+
+    def inventory_conflict(self, slots: list[str], snapshot: dict, observed_at: float) -> bool:
+        """Pause when only one side of a reported loadout change can be verified."""
+        if slots:
+            reported = Counter()
+            for field in ("components", "items"):
+                fact = self._facts.get(field)
+                if fact and fact.source == "player" and 0 <= observed_at - fact.observed_at < PLAYER_PRIORITY:
+                    reported.update(map(self.name_key, fact.value))
+            if reported - Counter(map(self.name_key, slots)):
+                return True
+        board = self._facts.get("board")
+        if not board or snapshot.get("round", self._round) != self._round:
+            return False
+        for unit in snapshot.get("board", ()):
+            if not unit.get("equipment"):
+                continue
+            matches = self._matching_members({**unit, "location": "board"})
+            if len(matches) != 1:
+                continue
+            _, index, old = matches[0]
+            baseline = board.observed_at if board.source == "player" else None
+            reported_at = board.confirmed.get(index, {}).get("equipment", baseline)
+            if reported_at is None or not 0 <= observed_at - reported_at < PLAYER_PRIORITY:
+                continue
+            known = Counter(map(self.name_key, old.get("equipment", ())))
+            if (known or old.get("equipment_complete")) and Counter(map(self.name_key, unit["equipment"])) - known:
+                return True
+        return False
+
+    def record_assignment(self, update: dict, field: str, remaining: tuple[str, ...], now: float) -> bool:
+        """Commit a checked assignment without renewing the age of untouched inventory."""
+        self.prune(now)
+        inventory = self._facts.get(field)
+        if not inventory or self.update_equipment((update,), carry_reported=False, now=now):
+            return False
+        self._facts[field] = replace(inventory, value=remaining)
+        if field in self._event_basis:
+            self._event_basis[field] = self._facts[field]
+        return True
 
     def discard_screen_inventory(self, observed_at: float, snapshot: dict) -> bool:
         """Retire loose items and offers missing from a newer view of the player's board."""
@@ -416,12 +471,21 @@ class MatchContext:
                 self.review.following_battle(self._round, current_round, damage)
             for key in ROUND_BOUND_FACTS:
                 self._facts.pop(key, None)
+            if self.inventory_disputed:
+                self._facts.pop("items", None)
+                self._facts.pop("components", None)
+                self.inventory_disputed = False
             for key in ROUND_BOUND_CHASE_FACTS:
                 self._chase.pop(key, None)
             self._number_conflicts.clear()
         return True
 
     def _invalidate_player_inventory(self, snapshot: dict, now: float) -> None:
+        if self.inventory_disputed and snapshot.keys() & {"components", "items", "equipment_changed", "equipment_updates"}:
+            # A partial correction must not revive the other disputed half of the bag.
+            self._facts.pop("items", None)
+            self._facts.pop("components", None)
+            self.inventory_disputed = False
         if snapshot.get("shop_changed") or "upgraded" in snapshot or "shop" in snapshot:
             self._facts.pop("shop", None)
             self._shop_changed_at = now
@@ -450,7 +514,8 @@ class MatchContext:
                 self._chase.pop("own", None)
 
     def update(self, snapshot: dict, source: str, now: float, *,
-               confirm_augment_round: bool = False, preserve_board: bool = False) -> bool:
+               confirm_augment_round: bool = False, preserve_board: bool = False,
+               gear_change: dict | None = None) -> bool:
         self.prune(now)
         if source == "player" and self.has_future_augment_pick(snapshot):
             return False
@@ -463,8 +528,7 @@ class MatchContext:
         if (source == "screen" and self._star_update_at is not None and now <= self._star_update_at
                 and MEMBER_LIMITS.keys() & snapshot.keys()):
             return False
-        if (source == "screen" and self._equipment_changed_at is not None and now <= self._equipment_changed_at
-                and EQUIPMENT_FACTS & snapshot.keys()):
+        if source == "screen" and self.equipment_changed_since(now) and EQUIPMENT_FACTS & snapshot.keys():
             return False
         if (source == "screen" and self._augment_panel_changed_at is not None and now <= self._augment_panel_changed_at
                 and {"augment_options", "augment_need", "augment_offer_rarity"}.intersection(snapshot)):
@@ -472,6 +536,11 @@ class MatchContext:
         if source == "screen" and preserve_board:
             snapshot = {key: value for key, value in snapshot.items() if key not in ("board", "board_complete")}
         current_round = snapshot.get("round")
+        # A new round retires the old roster. A newly seen, unique holder
+        # may retain a recent player report when the frame has no item detail.
+        prior_board = self._facts.get("board") if (
+            source == "screen" and current_round and self._round and current_round != self._round
+        ) else None
         if not self._advance_round(current_round, snapshot, source):
             return False
         round_fact = self._facts.get("round")
@@ -506,6 +575,13 @@ class MatchContext:
         if source == "player":
             self._invalidate_player_inventory(snapshot, now)
         previous_board = self._facts.get("board")
+        released = set()
+        if source == "screen" and gear_change and "board" in snapshot and previous_board:
+            self._facts["board"] = previous_board.release_wearer(gear_change["champion"], self.name_key)
+            targets = self._facts.get("targets")
+            if targets and len(targets.value) == 1 and self.name_key(targets.value[0]) == self.name_key(gear_change["champion"]):
+                self._facts.pop("carry_items", None)
+            released = {"board", gear_change["field"]}
         keep_player_board = (
             source == "screen" and previous_board and previous_board.source == "player"
             and now - previous_board.observed_at < PLAYER_PRIORITY
@@ -529,7 +605,7 @@ class MatchContext:
                 continue
             previous = self._facts.get(key)
             if (
-                source == "screen" and key not in ("shop", "augment_options")
+                source == "screen" and key not in ("shop", "augment_options") and key not in released
                 and previous and previous.source == "player" and now - previous.observed_at < PLAYER_PRIORITY
             ):
                 if key in CONFLICT_LABELS and value != previous.value:
@@ -541,7 +617,10 @@ class MatchContext:
                 old_targets = previous.value if previous else ()
                 if tuple(map(self.name_key, value)) != tuple(map(self.name_key, old_targets)):
                     self._facts.pop("carry_items", None)
-            if source == "screen" and isinstance(previous, RosterFact):
+            if key == "board" and isinstance(prior_board, RosterFact) and prior_board.confirmed:
+                fact = prior_board.from_screen(value, now, self.name_key, partial=False, elsewhere=set(),
+                                               limit=MEMBER_LIMITS[key], new_round=True)
+            elif source == "screen" and isinstance(previous, RosterFact):
                 other = "bench" if key == "board" else "board"
                 elsewhere = {self.name_key(unit["name"]) for unit in snapshot.get(other, ())}
                 partial = bool(value) and (key == "bench" or not snapshot.get("board_complete"))
@@ -600,6 +679,15 @@ class MatchContext:
             self._equipment_topic = None
         if not self._facts and not self._chase and not self.review and not self._augment_panels and self._equipment_topic is None:
             self._round = None
+
+    def advice_view(self, now: float) -> tuple[dict, dict]:
+        """Keep disputed reports for reconciliation but never spend them in advice."""
+        facts, provenance = self.view(now)
+        if self.inventory_disputed:
+            for field in ("items", "components"):
+                facts.pop(field, None)
+                provenance.pop(field, None)
+        return facts, provenance
 
     def view(self, now: float) -> tuple[dict, dict]:
         facts, chase = self._active_records(now)

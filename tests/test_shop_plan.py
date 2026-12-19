@@ -5,6 +5,7 @@ import time
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from plugin.plugins.jcc_yui_companion import observation
 from plugin.plugins.jcc_yui_companion.coach import MatchCoach
 from plugin.plugins.jcc_yui_companion.companion import CompanionSession, ScreenObservation
 from plugin.plugins.jcc_yui_companion.local_board import BoardReading, LocalBoardReader
@@ -182,6 +183,69 @@ def test_shop_feedback_retires_voice_tip_and_keeps_panel_and_chat_in_sync():
     asyncio.run(check())
 
 
+def test_partial_purchase_uses_exact_price_and_can_be_corrected_after_the_next_reading():
+    _, panel, tools = setup()
+
+    async def check():
+        ask = tools["jcc_coach"]
+        jinx, annie = {"name": "金克丝", "stars": 1}, {"name": "安妮", "stars": 1}
+        facts = {**FACTS, "gold": 40, "board": [jinx, annie], "bench": [jinx, annie],
+                 "shop": [*FACTS["shop"], {"name": "金克丝", "cost": 2}]}
+        await ask(focus="shop", snapshot=facts)
+        active = panel.state()
+        assert active["shop_plan"]["buys"][0]["buy_slots"] == [2]
+        for invalid in ([2, 2], [3], [True], []):
+            assert panel.record_shop_feedback(active["shop_token"], "bought", slots=invalid)["status"] == "invalid"
+        assert panel.record_shop_feedback(active["shop_token"], "bought", slots=[2])["status"] == "ok"
+        state = panel.state()
+        report = state["shop_feedback"]
+        assert report["selected"] == [2] and report["picks"][0]["prices"] == [2]
+        assert [pick["name"] for pick in report["picks"]] == ["金克丝"]
+        assert state["target_progress"]["gaps"] == [{"name": "安妮", "stars": 2, "count": 1}]
+        history = await tools["jcc_companion"](action="review", review_topic="shop", round="4-1")
+        assert history["key_rounds"][0]["shop_feedback"]["picks"] == report["picks"]
+        assert panel.record_shop_feedback(report["token"], "bought", slots=[0, 2])["status"] == "ok"
+        state = panel.state()
+        assert not state["target_progress"]["gaps"]
+        assert panel.record_shop_feedback(state["shop_feedback"]["token"], "bought", slots=[2])["status"] == "ok"
+        await ask(focus="shop", snapshot={**FACTS, "round": "4-2", "gold": 41})
+        new = panel.state()
+        receipt = new["shop_feedback"]["token"]
+        assert panel.record_shop_feedback(receipt, "balance", 18)["status"] == "invalid"
+        assert panel.record_shop_feedback(receipt, "bought", slots=[0, 2])["status"] == "ok"
+        amended = panel.state()
+        assert [pick["name"] for pick in amended["shop_feedback"]["picks"]] == ["安妮", "金克丝"]
+        assert amended["facts"]["gold"] == 41
+        assert amended["shop_plan"]["buys"] == new["shop_plan"]["buys"]
+        assert amended["shop_plan"]["deferred"] == new["shop_plan"]["deferred"]
+
+    asyncio.run(check())
+
+
+def test_shop_inputs_recalculate_the_same_row_without_recording_a_purchase():
+    _, panel, tools = setup()
+
+    async def check():
+        ask = tools["jcc_coach"]
+        facts = {key: value for key, value in FACTS.items() if key != "gold"}
+        await ask(focus="shop", snapshot=facts)
+        first = panel.state()
+        assert first["shop_inputs"] == {} and first["shop_plan"]["gold"] is None
+        token = first["shop_token"]
+        assert panel.record_shop_feedback(token, "inputs", 35, bench_slots=13)["status"] == "invalid"
+        assert panel.record_shop_feedback(token, "inputs", 35, reserve_gold=35, bench_slots=0)["status"] == "ok"
+        state = panel.state()
+        assert state["shop_inputs"] == {"gold": 35, "reserve_gold": 35, "bench_slots": 0}
+        assert not state["shop_plan"]["buys"] and "shop_feedback" not in state
+        assert panel.record_shop_feedback(token, "inputs", 38)["status"] == "updated"
+        assert panel.record_shop_feedback(state["shop_token"], "inputs", reserve_gold=30)["status"] == "ok"
+        state = panel.state()
+        assert state["shop_plan"]["buys"][0]["name"] == "金克丝"
+        assert (await ask(focus="shop"))["shop_plan"]["remaining"] == 31
+
+    asyncio.run(check())
+
+
 def test_shop_feedback_changes_only_the_next_round_and_allows_corrections():
     session, panel, tools = setup()
 
@@ -205,6 +269,118 @@ def test_shop_feedback_changes_only_the_next_round_and_allows_corrections():
         assert len(panel.state()["shop_plan"]["buys"]) == 2
         await tools["jcc_coach"](focus="shop", snapshot={**next_row, "round": "4-3"})
         assert "shop_feedback" not in panel.state()
+
+    asyncio.run(check())
+
+
+def test_late_previous_shop_frame_and_feedback_cannot_replace_the_next_round():
+    session, panel, tools = setup()
+
+    async def check():
+        ask = tools["jcc_coach"]
+        jinx = {"name": "金克丝", "stars": 1}
+        first_round = {**FACTS, "board": [jinx], "bench": [jinx]}
+        await ask(focus="shop", snapshot=first_round)
+        first = panel.state()
+        old_shop_at = session.match.shop_window()[0]
+        assert panel.record_shop_feedback(first["shop_token"], "bought")["status"] == "ok"
+        old_feedback_token = panel.state()["shop_feedback"]["token"]
+
+        # A screenshot captured before the purchase arrives after the player report.
+        assert not session.match.update(first_round, "screen", old_shop_at)
+        after_late_same_round = panel.state()
+        assert after_late_same_round["facts"]["round"] == "4-1"
+        assert "gold" not in after_late_same_round["facts"]
+        assert "shop_plan" not in after_late_same_round
+
+        next_round = {
+            **FACTS, "round": "4-2", "gold": 38, "health": 56, "pairs": ["布隆"],
+            "board": [{"name": "金克丝", "stars": 2}, {"name": "布隆", "stars": 1}],
+            "bench": [{"name": "布隆", "stars": 1}],
+            "shop": [{"name": "布隆", "cost": 3}, {"name": "梅尔", "cost": 5}],
+        }
+        await ask(focus="shop", snapshot=next_round)
+        current = panel.state()
+        assert current["facts"]["round"] == "4-2"
+        assert current["facts"]["gold"] == 38
+        assert current["shop_feedback"]["round"] == "4-1"
+        assert current["shop_feedback"]["outcome"] == ""
+        next_plan = current["shop_plan"]
+
+        # The same stale 4-1 frame arrives after the newer 4-2 state has been accepted.
+        assert not session.match.update(first_round, "screen", old_shop_at)
+        assert panel.state()["facts"]["round"] == "4-2"
+        assert panel.state()["facts"]["gold"] == 38
+        assert panel.record_shop_feedback(old_feedback_token, "still_losing")["status"] == "updated"
+        after_stale_feedback = panel.state()
+        assert after_stale_feedback["shop_feedback"]["outcome"] == ""
+        assert after_stale_feedback["shop_plan"]["buys"] == next_plan["buys"]
+
+    asyncio.run(check())
+
+
+def test_corrected_purchase_retires_shop_narration_even_during_message_preparation(monkeypatch):
+    session, panel, tools = setup()
+    board = observation.BoardObservation(session.host, session)
+    monkeypatch.setattr(observation, "check_launch_invitation", AsyncMock())
+    monkeypatch.setattr(session.voice, "allow_automatic_reply", AsyncMock(return_value=True))
+    monkeypatch.setattr(board, "_capture", AsyncMock())
+    session.start_watching(time.monotonic())
+
+    async def read(round_, gold, health, pairs, shop):
+        session.screen_observation = ScreenObservation(round_, time.monotonic())
+        return await tools["jcc_coach"](
+            source="screen", focus="auto", observation_id=round_,
+            screen_context={"view": "own_board", "evidence": "我方标识"},
+            snapshot={"round": round_, "health": health, "gold": gold, "pairs": pairs, "shop": shop},
+        )
+
+    prepare = board._narration_text
+    prepared = []
+
+    def correct_while_preparing(decision):
+        text = prepare(decision)
+        prepared.append(text)
+        if len(prepared) == 1:
+            token = panel.state()["shop_token"]
+            assert panel.record_shop_feedback(token, "bought", slots=[0])["status"] == "ok"
+            receipt = panel.state()["shop_feedback"]["token"]
+            assert panel.record_shop_feedback(receipt, "bought", slots=[1])["status"] == "ok"
+        return text
+
+    monkeypatch.setattr(board, "_narration_text", correct_while_preparing)
+
+    async def check():
+        await read("4-1", 40, 65, FACTS["pairs"], FACTS["shop"])
+        await board.observe_board()
+        assert prepared and "金克丝" in prepared[0]
+        assert panel.state()["shop_feedback"]["selected"] == [1]
+        assert "gold" not in panel.state()["facts"]
+        session.host.push_message.assert_not_called()
+        assert not session.pending_tip
+        assert not panel.state()["event_narration"]["pending_count"]
+
+        await read("4-2", 38, 63, ["布隆"], [{"name": "布隆", "cost": 3}])
+        turn = session.live.latest_analysis
+        late = await tools["jcc_coach"](
+            source="screen", focus="auto", observation_id="4-1",
+            screen_context={"view": "own_board", "evidence": "旧画面"},
+            snapshot={**FACTS, "gold": 40},
+        )
+        assert late["status"] == "expired" and session.live.latest_analysis == turn
+        current = panel.state()
+        assert current["shop_plan"]["remaining"] == 35 and current["shop_source"] == "screen"
+        await board.observe_board()
+        session.host.push_message.assert_called_once()
+        message = session.host.push_message.call_args.kwargs["parts"][0]["text"]
+        assert "布隆" in message and "金克丝" not in message and "安妮" not in message
+        await tools["jcc_coach"](source="player", focus="shop")
+        assert session.live.player_recently_spoke(time.monotonic())
+        session.reset_match()
+        fresh = panel.state()
+        assert "shop_feedback" not in fresh and "shop_plan" not in fresh
+        assert not fresh["event_narration"]["pending_count"]
+        assert panel.record_shop_feedback(current["shop_feedback"]["token"], "skipped")["status"] == "updated"
 
     asyncio.run(check())
 
@@ -255,13 +431,21 @@ def test_new_evidence_retires_screen_plan_and_explanation(change, monkeypatch):
         reader.reading = BoardReading(values, now + .01, fingerprint, reader._context(), "")
     else:
         session.screen_observation.screen = {"view": "opponent_board" if change == "opponent" else "own_combat"}
-    assert "shop_plan" not in panel.state()
+    changed = panel.state()
+    assert "shop_plan" not in changed
+    if change == "conflict":
+        assert "gold" not in changed["shop_inputs"]
+    else:
+        assert "shop_inputs" not in changed
     assert panel.record_shop_feedback(state["shop_token"], "bought")["status"] == "updated"
     assert "shop_plan" not in asyncio.run(tools["jcc_companion"](action="status"))
     assert "shop_plan" not in asyncio.run(tools["jcc_coach"](focus="shop"))
     assert panel.explain("shop", token)["status"] == "updated"
     assert session.follow_up("why", time.monotonic())["status"] == "clarify"
     session.host.push_message.assert_not_called()
+    if change == "conflict":
+        assert panel.record_shop_feedback(changed["shop_token"], "inputs", 31)["status"] == "ok"
+        assert panel.state()["shop_plan"]["gold"] == 31
 
 
 @pytest.mark.parametrize("old_gold, local_gold", [(True, None), (False, 19)])

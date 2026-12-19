@@ -9,6 +9,10 @@ type Outcome = typeof outcomes[number]
 export type DisplayMode = "normal" | "focus" | "fullscreen"
 export const sections = ["match", "lineup", "equipment", "matchup", "videos", "library"] as const
 export type Section = typeof sections[number]
+export const sectionAction: Record<Section, string> = {
+  match: "tactics_lineups", lineup: "tactics_lineups", equipment: "tactics_equipment",
+  matchup: "tactics_analyze", videos: "tactics_videos", library: "tactics_search",
+}
 export type LineupPath = "fit" | "search" | "browse"
 type BoardItemIcon = { name: string; url: string }
 export type BoardUnit = {
@@ -77,9 +81,10 @@ type ShopCard = {
 }
 type ShopReport = {
   status: "bought" | "skipped"
-  picks: { name: string; form: string; count: number }[]
+  picks: { name: string; form: string; count: number; prices?: (number | null)[] }[]
   outcome: "still_losing" | "stabilized" | ""
 }
+export type ShopInputs = Partial<Record<"gold" | "reserve_gold" | "bench_slots", number>>
 export type TacticsState = {
   roster?: { board?: RosterGroup; bench?: RosterGroup }
   guide?: (RosterGroup & {
@@ -114,12 +119,16 @@ export type TacticsState = {
   shop_plan?: {
     until_ms: number; gold: number | null; floor: number; spend: number; remaining: number | null; check_slots: number
     buys: (ShopCard & { count: number; stars: number; prices: number[]; available: number;
-      remaining: number; cost: number; carry: boolean; on_board: boolean })[]
+      buy_slots?: number[]; remaining: number; cost: number; carry: boolean; on_board: boolean })[]
     deferred: (ShopCard & { reason: string; short?: number })[]
   }
   shop_token?: string
+  shop_row_key?: string
+  shop_inputs?: ShopInputs
+  shop_input_until_ms?: number
   shop_source?: "player" | "screen"
-  shop_feedback?: ShopReport & { round: string; token: string }
+  shop_feedback?: ShopReport & { round: string; token: string; can_balance: boolean;
+    offers: { name: string; form?: string; cost?: number }[]; selected: number[] }
   shop_until_ms?: number
   shop_upgrades?: { name: string; form?: string; count: number; stars: number; cost: number; remaining: number; floor: number }[]
   worn_equipment?: { name: string; form?: string; equipment: string[] }[]
@@ -353,6 +362,7 @@ export type EquipmentChoice = {
   free_slots: number | null
   additional_slots: number
   components_used?: string[]
+  missing_parts?: string[]
   equipped_component?: string
   preview_required?: boolean
   reasons: string[]
@@ -360,7 +370,17 @@ export type EquipmentChoice = {
   effect: string
 }
 export type EquipmentResult = {
+  observed_item?: string
+  components?: string[]
+  items?: string[]
+  icons?: Record<string, string>
+  confirm_token?: string
+  confirm_worn?: string[]
+  conflict?: { item: string; part: string } | null
+  remaining?: string[]
+  until_ms?: number
   status?: string
+  request?: { champion?: string; form?: string; options?: string[] }
   advice?: string
   reason?: string
   question?: string

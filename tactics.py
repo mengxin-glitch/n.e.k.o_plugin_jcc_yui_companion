@@ -17,7 +17,8 @@ from .board_equipment import SCREEN_INVENTORY_TTL
 from .catalogue_art import illustrated_entries
 from .catalogue_entries import NameKey, canonical_name, name_key_for
 from .equipment import cached_equipment, clean_request, equipment_facts
-from .match_roster import guide_cards, local_lineups, recorded_roster, roster_cards
+from .equipment_feedback import assignment, can_report, panel_equipment
+from .match_roster import equipment_icons, guide_cards, local_lineups, recorded_roster, roster_cards
 from .personas import PERSONAS
 from .prompts import EXPLANATION_GUIDE
 from .reactions import OUTCOME_LABELS, REACTION_GUIDE
@@ -81,6 +82,7 @@ class EquipmentView:
     generation: int
     inputs: dict
     table_revisions: dict[str, int]
+    match_round: str | None
 
 
 @dataclass(frozen=True)
@@ -133,7 +135,7 @@ class TacticsPanel:
         view = self._equipment
         if view is None:
             return None
-        if view.generation != self.session.match_generation:
+        if view.generation != self.session.match_generation or view.match_round != self.session.match.current_round:
             self._equipment = None
             return None
         if self.session.match_needs_confirmation or view.inputs != equipment_facts(facts):
@@ -154,6 +156,8 @@ class TacticsPanel:
 
     def _equipment_state(self, facts: dict) -> dict | None:
         view = self._equipment_for_match(facts)
+        if self._equipment and self.session.match.inventory_disputed:
+            return {"status": "disputed", "request": self._equipment.request}
         if view is None:
             return None
         status = self._equipment_catalogue_status(view)
@@ -161,7 +165,7 @@ class TacticsPanel:
             return {"status": status}
         if status == "stale" or view.result.get("stale"):
             return cached_equipment(view.result)
-        return view.result
+        return {**view.result, "request": view.request} if view.request else view.result
 
     def _current_lineups(self, board: dict) -> dict | None:
         if self.lineups and (self._version_changed(self.lineups.get("version"))
@@ -276,6 +280,7 @@ class TacticsPanel:
         self,
         facts: dict,
         analysis: dict,
+        equipment: dict | None,
         shopping: dict | None = None,
     ) -> dict[str, tuple[str, Decision]]:
         session = self.session
@@ -308,7 +313,7 @@ class TacticsPanel:
             plan = shopping.get("shop_plan")
             if plan and (decision := shop_decision(shop_rules(plan, shopping.get("shop_feedback")))):
                 decisions["shop"] = (decision.token((*context, plan, target and target.get("lineup_id"))), decision)
-        if equipment := self._equipment_state(facts):
+        if equipment:
             if decision := analysis_decision("equipment", equipment):
                 decisions["equipment"] = (decision.token((*context, self._equip_query_number)), decision)
         for key, data in analysis.items():
@@ -340,9 +345,9 @@ class TacticsPanel:
             if automatic and (not session.auto_explain or session.mode == "idle" or settings.preview
                               or "tactical_tip" in settings.muted_events or session.conversation_busy(now)):
                 return {"status": "quiet"}
-            facts, _ = session.match.view(now)
+            facts, _ = session.match.advice_view(now)
             analysis = self._current_analysis(facts)
-            options = self._decisions(facts, analysis)
+            options = self._decisions(facts, analysis, self._equipment_state(facts))
             if automatic and key == "lineup":
                 entries = (self._current_lineups(lineup_facts(facts)) or {}).get("entries", [])
                 if not entries:
@@ -382,7 +387,7 @@ class TacticsPanel:
             if submitted:
                 def current(*, require_token=False):
                     latest, _ = session.match.view(time.monotonic())
-                    choice = self._decisions(latest, self._current_analysis(latest)).get(key)
+                    choice = self._decisions(latest, self._current_analysis(latest), self._equipment_state(latest)).get(key)
                     if not choice or (require_token and choice[0] != token):
                         return False
                     return choice[1] == original and self._explanation_source(key, choice[0]) == source
@@ -392,9 +397,12 @@ class TacticsPanel:
                     session.remember_decision(decision, now, current=current)
         return {"status": "submitted" if submitted else "failed"}
 
-    def record_shop_feedback(self, token: str, status: str, gold: int | None = None) -> dict:
+    def record_shop_feedback(self, token: str, status: str, gold: int | None = None, *,
+                             slots: list[int] | None = None, reserve_gold: int | None = None,
+                             bench_slots: int | None = None) -> dict:
         with self.session.lock:
-            result = report_shop(self.session, self.references.catalogue, time.monotonic(), token, status, gold)
+            result = report_shop(self.session, self.references.catalogue, time.monotonic(), token, status, gold,
+                                 slots=slots, reserve_gold=reserve_gold, bench_slots=bench_slots)
             if result == "ok":
                 self._retire_shop_decisions()
             return {"status": result}
@@ -405,34 +413,42 @@ class TacticsPanel:
             now = time.monotonic()
             session.expire_watch(now)
             session.waiting_for_analysis(now)
-            facts, provenance = session.match.view(now)
+            facts, provenance = session.match.advice_view(now)
             checking_match = session.match_needs_confirmation
             board = lineup_facts(facts)
             generation = session.match_generation
             target = self._current_target()
             reader = session.local_board
-            reading = reader.view(now) if reader else None
+            reading = reader.view(now, for_panel=True) if reader else None
             has_augments = reading and reading.get("status") == "augments"
             ended = bool(session.match_outcome) and not checking_match
             show_roster = not (checking_match or ended or has_augments or reading and reading.get("status") in ("lobby", "reference"))
             roster = recorded_roster(facts, provenance) if show_roster else {}
             shopping = shopping_context(session, self.references.catalogue, now, facts, provenance) if show_roster else {}
             analysis = self._current_analysis(facts)
-            tokens = {key: row[0] for key, row in self._decisions(facts, analysis, shopping).items()}
+            equipment = self._equipment_state(facts)
+            tokens = {key: row[0] for key, row in self._decisions(facts, analysis, equipment, shopping).items()}
+            equip_token = tokens.get("equipment") if show_roster and not self._equipment_loading else None
+            equipment = panel_equipment(session, equipment, facts, provenance, equip_token, now, wall_time())
             receipt = None
             if self._receipt and self._receipt[0] in tokens.values() and time.monotonic() - self._receipt[2] < 30:
                 receipt = {"token": self._receipt[0], "status": self._receipt[1]}
             recent_rounds = session.match.review.entries()
             latest = recent_rounds[-1] if recent_rounds and not checking_match else {}
-            if plan := shopping.get("shop_plan"):
+            plan = shopping.get("shop_plan")
+            if plan or "shop_inputs" in shopping:
                 shopping["shop_source"] = provenance["shop"]["source"]
                 window = session.match.shop_window()
-                plan["until_ms"] = int((wall_time() + window[1] - time.monotonic()) * 1000)
+                until_ms = int((wall_time() + window[1] - time.monotonic()) * 1000)
+                shopping["shop_input_until_ms"] = until_ms
+                if plan:
+                    plan["until_ms"] = until_ms
             recipes = reader.chat_recipes(now) if reader and not checking_match and not ended else []
             upgrades = reader.shop_options(now, facts, plan, reading) if reader and plan else []
             deadline = 0
             has_guide = reading and (reading.get("guide_units") or reading.get("guide_options"))
-            if recipes or has_guide or has_augments or (reading and (reading.get("shop") or reading.get("worn_groups"))):
+            has_gear = reading and any(reading.get(key) for key in ("worn_groups", "item_bar", "equipment"))
+            if recipes or has_guide or has_augments or has_gear or (reading and reading.get("shop")):
                 remaining = reader.reading.observed_at + SCREEN_INVENTORY_TTL - time.monotonic()
                 deadline = int((wall_time() + remaining) * 1000)
             augment_panel = None
@@ -453,7 +469,7 @@ class TacticsPanel:
                 "local_board": reading,
                 "guide": guide,
                 "augment_panel": augment_panel,
-                "worn_until_ms": deadline if reading and reading.get("worn_groups") else 0,
+                "worn_until_ms": deadline if has_gear else 0,
                 "possible_recipes": recipes,
                 "recipes_until_ms": deadline if recipes else 0,
                 **shopping,
@@ -490,7 +506,7 @@ class TacticsPanel:
                     if row.get("topic") != "shop" and (row.get("topic") != "augment" or facts.get("augment_options"))
                 ][-3:],
                 "lineups": self._current_lineups(board),
-                "equipment": self._equipment_state(facts),
+                "equipment": equipment,
                 "search": self.search,
                 "analysis": analysis,
                 "target_lineup": target and {
@@ -562,20 +578,72 @@ class TacticsPanel:
             self.explain("lineup", automatic=True)
         return {"status": status}
 
-    async def load_equipment(self, request: dict, *, refresh: bool = False) -> dict:
+    async def confirm_equipment(self, token: str) -> dict:
+        session = self.session
+        with session.lock:
+            now = time.monotonic()
+            facts, _ = session.match.view(now)
+            view = self._equipment_for_match(facts)
+            if not view or self._equipment_loading or not can_report(session, now):
+                return {"status": "updated"}
+            equipment = self._equipment_state(facts)
+            if not equipment or not equipment.get("actions"):
+                return {"status": "updated"}
+            decision = analysis_decision("equipment", equipment)
+            if not decision or token != decision.token((*session.decision_context(), self._equip_query_number)):
+                return {"status": "updated"}
+            move = assignment(facts, equipment["actions"][0], session.match.name_key)
+            if not move or not session.match.record_assignment(move.update, move.field, move.remaining, now):
+                return {"status": "updated"}
+            session.match_revision += 1
+            session.retire_tips()
+            session.check_equipment_follow_up(now, {"equipment_updates": (move.update,)})
+            if session.local_board:
+                session.local_board.gear_reading = None
+            self._equipment = None
+        await self.load_equipment(view.request, refresh=True)
+        return {"status": "recorded"}
+
+    async def follow_equipment(self):
+        """Re-evaluate an open comparison on a changed inventory, without network or narration."""
+        session = self.session
+        with session.lock:
+            view = self._equipment
+            if (not view or self._equipment_loading or not view.request.get("champion")
+                    or view.generation != session.match_generation or view.match_round != session.match.current_round
+                    or self._equipment_catalogue_status(view) != "current"):
+                return
+            now = time.monotonic()
+            facts, _ = session.match.view(now)
+            if not facts.get("round") or not can_report(session, now) or not facts.get("board"):
+                return
+            if not {"items", "components"}.intersection(facts) or view.inputs == equipment_facts(facts):
+                return
+            if not any(session.match.name_key(unit["name"]) == session.match.name_key(view.request["champion"])
+                       for unit in facts["board"]):
+                return
+        await self.load_equipment(view.request, refresh=True, following=view)
+
+    async def load_equipment(self, request: dict, *, refresh: bool = False, following: EquipmentView | None = None) -> dict:
         session = self.session
         request = clean_request(request)
         with session.lock:
             if session.match_needs_confirmation:
                 return {"status": "match_confirmation"}
+            if following and (self._equipment is not following or self._equipment_loading
+                              or following.generation != session.match_generation
+                              or following.match_round != session.match.current_round):
+                return {"status": "superseded"}
             self._equip_query_number += 1
             query_number = self._equip_query_number
             self._equipment_loading = True
             generation = session.match_generation
+            match_round = session.match.current_round
             facts, _ = session.match.view(time.monotonic())
             inputs = equipment_facts(facts)
         try:
-            result, rules = await self.references.equipment_reference(inputs, request, include_revisions=True)
+            options = {"cached_only": True} if following else {}
+            result, rules = await self.references.equipment_reference(inputs, request, include_revisions=True, **options)
         finally:
             with session.lock:
                 if self._equip_query_number == query_number:
@@ -586,19 +654,25 @@ class TacticsPanel:
             "reason": rules.get("reason"),
             "question": rules.get("question"),
         }
+        names = set(inputs.get("components", ())) | set(inputs.get("items", ()))
+        for choice in (*equipment.get("actions", ()), *equipment.get("comparisons", ())):
+            names.add(choice["item"])
+            names.update(choice.get("recipe", ()))
+        if names and (icons := equipment_icons(self.references.catalogue, names)):
+            equipment["icons"] = icons
         with session.lock:
             if self._equip_query_number != query_number:
                 return {"status": "superseded"}
-            if generation != session.match_generation:
+            if generation != session.match_generation or match_round != session.match.current_round:
                 self._equipment = None
                 return {"status": "updated"}
             latest, _ = session.match.view(time.monotonic())
             latest_inputs = equipment_facts(latest)
             if inputs != latest_inputs:
-                self._equipment = EquipmentView({"status": "updated"}, request, generation, latest_inputs, {})
+                self._equipment = EquipmentView({"status": "updated"}, request, generation, inputs, {}, match_round)
                 return {"status": "updated"}
             revisions = dict(result.get("table_revisions", {}))
-            self._equipment = EquipmentView(equipment, request, generation, inputs, revisions)
+            self._equipment = EquipmentView(equipment, request, generation, inputs, revisions, match_round)
             if self._equipment_catalogue_status(self._equipment) in ("catalogue_unavailable", "catalogue_refreshing"):
                 return {"status": "updated"}
         if not refresh and session.auto_explain:
@@ -647,7 +721,7 @@ class TacticsPanel:
             number = self._analysis_numbers.get(topic, 0) + 1
             self._analysis_numbers[topic] = number
             generation = session.match_generation
-            facts, _ = session.match.view(time.monotonic())
+            facts, _ = session.match.advice_view(time.monotonic())
             keys = topic_facts(request) if topic in MATCH_TOPICS else ()
             analysis_facts = advice_facts(facts, keys)
         result = await self.references.advice(
@@ -660,7 +734,7 @@ class TacticsPanel:
         with session.lock:
             if self._analysis_numbers.get(topic) != number:
                 return {"status": "superseded"}
-            latest_facts, _ = session.match.view(time.monotonic())
+            latest_facts, _ = session.match.advice_view(time.monotonic())
             if topic in MATCH_TOPICS and (
                 generation != session.match_generation
                 or session.match_needs_confirmation

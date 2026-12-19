@@ -197,7 +197,8 @@ class ReferenceQueries:
             season, data, info = None, {}, {"status": "unavailable", "message": "这轮官网强化查询超时。"}
         return augment_reference(facts, season, data, info)
 
-    async def equipment_reference(self, facts: dict, request: dict, *, include_revisions: bool = False) -> tuple[dict, dict]:
+    async def equipment_reference(self, facts: dict, request: dict, *, include_revisions: bool = False,
+                                  cached_only: bool = False) -> tuple[dict, dict]:
         if mode := request.get("other_mode"):
             message = f"{mode}的弈子与装备资料还待核对。"
             return {"status": "unknown", "mode": mode}, {"priority": "equipment_reference", "next": message}
@@ -206,11 +207,17 @@ class ReferenceQueries:
         ):
             return {}, {"priority": "equipment_clarify", "question": "你想给哪名弈子配装备，或者想知道哪件给谁？"}
         resources = (*EQUIPMENT_TABLES, "hexurl") if facts.get("augment_picks") else EQUIPMENT_TABLES
-        try:
-            async with asyncio.timeout(10):
-                season, data, reference = await self.catalogue.tables(resources, include_revisions=include_revisions)
-        except TimeoutError:
-            season, data, reference = None, {}, {}
+        if cached_only:
+            season = self.catalogue.cached_season()
+            data = {key: rows for key in resources if (rows := self.catalogue.cached_rows(key))}
+            reference = {"status": "ok", "version": season.version if season else None,
+                         "table_revisions": {key: self.catalogue.resource_status(key)["revision"] for key in data}}
+        else:
+            try:
+                async with asyncio.timeout(10):
+                    season, data, reference = await self.catalogue.tables(resources, include_revisions=include_revisions)
+            except TimeoutError:
+                season, data, reference = None, {}, {}
         reference.pop("answer_guide", None)
         if season is None or not all(data.get(key) for key in ("herourl", "equipurl")):
             return {**reference, "status": "unavailable"}, {
@@ -240,7 +247,7 @@ class ReferenceQueries:
                 if self.session.match_needs_confirmation:
                     return {"status": "match_confirmation", "message": "请先确认已经开了新一局，还是继续刚才那局。"}
                 generation = self.session.match_generation
-                facts, _ = self.session.match.view(time.monotonic())
+                facts, _ = self.session.match.advice_view(time.monotonic())
                 if topic == "matchup" and opponent is None:
                     scout = self.session.current_scout(time.monotonic())
                     if scout:
@@ -248,7 +255,7 @@ class ReferenceQueries:
         result = await self.advice(facts, request, include_revisions=True)
         if uses_match:
             with self.session.lock:
-                current, _ = self.session.match.view(time.monotonic())
+                current, _ = self.session.match.advice_view(time.monotonic())
                 keys = topic_facts(request)
                 if (self.session.match_needs_confirmation or generation != self.session.match_generation
                         or (scout and (scout is not self.session.current_scout(time.monotonic())

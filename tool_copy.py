@@ -20,7 +20,7 @@ COMPANION_DETAILS_DESCRIPTION = "look 时带上玩家想确认的问题，以及
 
 COMPANION_ROUND_DESCRIPTION = "review 时可填玩家要回看的回合，例如 4-2。问刚才的建议时省略。"
 
-COMPANION_REVIEW_TOPIC_DESCRIPTION = "review 时按玩家的问题筛选强化或配装记录。其他回顾省略。"
+COMPANION_REVIEW_TOPIC_DESCRIPTION = "review 时按玩家的问题筛选强化、配装或商店记录。问上轮买了什么选 shop，优先引用玩家确认的 shop_feedback。其他回顾省略。"
 
 COMPANION_TOOL_DESCRIPTION = (
     "玩家紧接战术建议问「那给谁呢」「换一个呢」「为什么呀」「再说一次」时，优先用 action=follow_up，"

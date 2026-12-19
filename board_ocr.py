@@ -15,6 +15,8 @@ from .board_wearers import worn_groups
 from .catalogue_entries import normalize
 from .match_input import clean_round
 
+ROUND_LABEL = re.compile(r"(?:阶段|回合)?([1-9][-–—][1-7])")
+
 
 @dataclass(frozen=True)
 class Label:
@@ -101,7 +103,7 @@ def parse_board(image, boxes: list[Label], heroes: dict, equipment: dict, *, rec
     for box in boxes:
         x, y, text = box.x / w, box.y / h, box.text
         if 0.18 < x < 0.82 and y < 0.17 and box.score >= 0.92:
-            match = re.fullmatch(r"(?:阶段|回合)?([1-9][-–—][1-7])", text)
+            match = ROUND_LABEL.fullmatch(text)
             if match and (stage := clean_round(match[1])):
                 rounds.add(stage)
         if y > 0.60 and box.score >= 0.93:
@@ -159,6 +161,21 @@ class BoardOCR:
             image.save(buf, "PNG")
             return self.read(buf.getvalue(), {}, {}, {}) == {"round": "3-2", "gold": 54}
 
+    def _missing_round(self, image, boxes: list[Label]) -> str | None:
+        """Retry a missed short stage label once, never resolve a disputed reading by cropping."""
+        w, h = image.size
+        left, right, bottom = round(w * 0.18), round(w * 0.82), round(h * 0.17)
+        if any(left < box.x < right and box.y < bottom and re.search(r"阶段|回合|[-–—]", box.text)
+               for box in boxes):
+            return None
+        with image.crop((left, 0, right, bottom)) as header:
+            output, _ = self.engine(header, use_cls=False)
+            candidates = [(match[1], box.score) for box in labels(output, *header.size)
+                          if (match := ROUND_LABEL.fullmatch(box.text))]
+        if len(candidates) != 1 or candidates[0][1] < 0.96:
+            return None
+        return clean_round(candidates[0][0])
+
     def read(self, data: bytes, heroes: dict, equipment: dict, icons: dict, *, on_slots=None, atlas=None, on_groups=None,
              augments=None, augment_tiles=None) -> dict:
         from PIL import Image
@@ -195,6 +212,9 @@ class BoardOCR:
                 return {"reference": True}
             if not result.get("lobby") and (cards := read_augments(image, boxes, augments, augment_tiles)) is not None:
                 return {"augment_cards": cards, **({"round": result["round"]} if "round" in result else {})}
+            if "round" not in result and "gold" in result and result.get("shop"):
+                if stage := self._missing_round(image, boxes):
+                    result["round"] = stage
             has_hud = bool(result)
             if not result.get("lobby") and groups:
                 result["worn_groups"] = groups

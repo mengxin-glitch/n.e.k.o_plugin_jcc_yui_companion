@@ -34,6 +34,8 @@ from .personas import PERSONA_PARAMETER
 from .reactions import OUTCOME_PARAMETER
 from .reference_queries import ReferenceQueries
 from .shared_screen import frame_reader
+from .shop import SHOP_SIZE
+from .shop_advice import SHOP_INPUT_LIMITS
 from .tactics import LINEUP_MODES, SEARCH_CATEGORIES, TacticsPanel
 from .tool_registration import register_tools
 
@@ -150,6 +152,7 @@ class YuiJccCompanion(NekoPluginBase):
 
     @ui.context(id="tactics_state")
     async def tactics_state(self):
+        await self.tactics.follow_equipment()
         state = self.tactics.state()
         if not (state.get("has_lineup_facts") or state.get("target_lineup") or state.get("match_outcome")
                 or state.get("match_needs_confirmation") or state.get("preview_lineups")):
@@ -303,7 +306,8 @@ class YuiJccCompanion(NekoPluginBase):
         input_schema={
             "type": "object",
             "properties": {
-                key: EQUIPMENT_REQUEST_SCHEMA["properties"][key] for key in ("champion", "form", "options")
+                **{key: EQUIPMENT_REQUEST_SCHEMA["properties"][key] for key in ("champion", "form", "options")},
+                "confirm_token": {"type": "string", "minLength": 24, "maxLength": 24},
             },
             "additionalProperties": False,
         },
@@ -311,7 +315,13 @@ class YuiJccCompanion(NekoPluginBase):
         persist=False,
         timeout=14,
     )
-    async def tactics_equipment(self, champion: str = "", form: str = "", options: list | None = None, **_):
+    async def tactics_equipment(self, champion: str = "", form: str = "", options: list | None = None,
+                                confirm_token: str = "", **_):
+        if confirm_token:
+            result = await self.tactics.confirm_equipment(confirm_token)
+            if result["status"] != "recorded":
+                return Err(SdkError("局面或装备已变化，请重新核对后再告诉 Yui。"))
+            return Ok(result)
         result = await self.tactics.load_equipment({"champion": champion, "form": form, "options": options})
         if result["status"] == "match_confirmation":
             return Err(SdkError("请先确认已经开了新一局，还是继续刚才那局。"))
@@ -417,9 +427,11 @@ class YuiJccCompanion(NekoPluginBase):
             "properties": {
                 "token": {"type": "string", "minLength": 24, "maxLength": 24},
                 "status": {"type": "string", "enum": [
-                    "bought", "skipped", "balance", "still_losing", "stabilized", "pending",
+                    "bought", "skipped", "inputs", "balance", "still_losing", "stabilized", "pending",
                 ]},
-                "gold": {"type": "integer", "minimum": 0, "maximum": 999},
+                "slots": {"type": "array", "maxItems": SHOP_SIZE, "uniqueItems": True,
+                          "items": {"type": "integer", "minimum": 0, "maximum": SHOP_SIZE - 1}},
+                **{key: {"type": "integer", "minimum": 0, "maximum": limit} for key, limit in SHOP_INPUT_LIMITS.items()},
             },
             "required": ["token", "status"],
             "additionalProperties": False,
@@ -428,8 +440,12 @@ class YuiJccCompanion(NekoPluginBase):
         persist=False,
         timeout=5,
     )
-    async def tactics_shop_feedback(self, token: str, status: str, gold: int | None = None, **_):
-        result = self.tactics.record_shop_feedback(token, status, gold)
+    async def tactics_shop_feedback(self, token: str, status: str, gold: int | None = None,
+                                    slots: list[int] | None = None, reserve_gold: int | None = None,
+                                    bench_slots: int | None = None, **_):
+        result = self.tactics.record_shop_feedback(
+            token, status, gold, slots=slots, reserve_gold=reserve_gold, bench_slots=bench_slots,
+        )
         if result["status"] == "updated":
             return Err(SdkError("这排商店已经更新，请重新看一眼当前建议。"))
         if result["status"] != "ok":

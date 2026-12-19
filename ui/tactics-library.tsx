@@ -1,7 +1,7 @@
 import { ActionButton, Alert, Card, FileDownload, Heading, Inline, Stack, StatusBadge, Text, useState } from "@neko/plugin-ui"
 import { searchCategories } from "./tactics-types"
 import type { TacticsState, VideoResult, Translate, SearchCategory, SearchEntry, SearchResult, CatalogueStatus, EquipmentChoice, EquipmentResult, EquipmentAction, ExplainProps } from "./tactics-types"
-import { Explain, fieldStyle, Pane, Tile } from "./tactics-kit"
+import { Explain, fieldStyle, Pane, Tile, useReadingVisible } from "./tactics-kit"
 
 function assignmentLabel(choice: EquipmentChoice, t: Translate) {
   return t("tactics.equipmentAssignment", {
@@ -10,57 +10,126 @@ function assignmentLabel(choice: EquipmentChoice, t: Translate) {
   })
 }
 
-export function EquipmentCard({ action, result, t, onResult, onError, explain }: {
+export function EquipmentCard({ action, result: current, origin, t, onResult, onError, explain }: {
   explain: ExplainProps
   action: EquipmentAction
   result?: EquipmentResult
+  origin?: string
   t: Translate
   onResult: () => void
   onError: (problem: Error) => void
 }) {
-  const [champion, setChampion] = useState("")
-  const [form, setForm] = useState("")
-  const [items, setItems] = useState("")
+  const live = useReadingVisible(current?.until_ms ?? 0)
+  const result = current?.until_ms && !live ? undefined : current
+  const [champion, setChampion] = useState(result?.request?.champion ?? "")
+  const [form, setForm] = useState(result?.request?.form ?? "")
+  const [items, setItems] = useState(result?.request?.options?.join(", ") ?? "")
   const options = items.split(/[、,，]/).map((name) => name.trim()).filter(Boolean).slice(0, 3)
   const plan = result?.actions ?? []
   const comparisons = result?.comparisons ?? []
   const choices = comparisons.length ? comparisons : plan
+  const first = plan[0]
+  const target = first ?? comparisons[0]
+  const board = explain.state?.roster?.board
+  const boardLive = useReadingVisible(board?.until_ms ?? 0)
+  const gearLive = useReadingVisible(board?.gear_until_ms ?? board?.until_ms ?? 0)
+  const matches = boardLive ? board?.members.filter(unit => unit.name === target?.champion &&
+    (!target?.form || unit.form === target.form)) ?? [] : []
+  const unit = matches.length === 1 ? matches[0] : undefined
+  const confirmed = unit?.confirmed_fields?.includes("equipment")
+  const worn = unit && (gearLive || confirmed) ? unit.items : []
+  const icon = (name: string, size = 28) => {
+    const url = result?.icons?.[name]
+    return <span className="jcc-gear-piece">
+      {url && <img src={origin ? new URL(url, origin).href : url} width={size} height={size} alt=""
+        onError={event => { event.currentTarget.hidden = true }} />}{name}
+    </span>
+  }
+  const inventory = [...(result?.components ?? []), ...(result?.items ?? [])]
+  const fields = (
+    <Stack gap={8}>
+      <Inline gap={12} wrap>
+        <label>
+          {t("tactics.equipmentChampion")}
+          <input value={champion} onChange={(event) => setChampion(event.currentTarget.value)} maxLength={36} style={fieldStyle} />
+        </label>
+        <label>
+          {t("tactics.equipmentForm")}
+          <input value={form} onChange={(event) => setForm(event.currentTarget.value)} maxLength={36} style={fieldStyle} />
+        </label>
+        <label>
+          {t("tactics.equipmentCompare")}
+          <input value={items} onChange={(event) => setItems(event.currentTarget.value)} maxLength={110} style={fieldStyle} />
+        </label>
+      </Inline>
+      <Inline gap={8} wrap>
+        <ActionButton action={action} values={{ champion: champion.trim(), form: form.trim(), options }}
+          tone="primary" onResult={onResult} onError={onError}>{t("tactics.equipmentAnalyze")}</ActionButton>
+      </Inline>
+    </Stack>
+  )
   return (
     <Card>
       <Stack gap={10}>
         <Heading>{t("tactics.equipment")}</Heading>
-        <Inline gap={12} wrap>
-          <label>
-            {t("tactics.equipmentChampion")}
-            <input value={champion} onChange={(event) => setChampion(event.currentTarget.value)} maxLength={36} style={fieldStyle} />
-          </label>
-          <label>
-            {t("tactics.equipmentForm")}
-            <input value={form} onChange={(event) => setForm(event.currentTarget.value)} maxLength={36} style={fieldStyle} />
-          </label>
-          <label>
-            {t("tactics.equipmentCompare")}
-            <input value={items} onChange={(event) => setItems(event.currentTarget.value)} maxLength={110} style={fieldStyle} />
-          </label>
-        </Inline>
-        <Inline gap={8} wrap>
-          <ActionButton action={action} values={{ champion: champion.trim(), form: form.trim(), options }} tone="primary" onResult={onResult} onError={onError}>
-            {t("tactics.equipmentAnalyze")}
-          </ActionButton>
-        </Inline>
+        {current && !result && <Text>{t("tactics.gearExpired")}</Text>}
+        {result?.status === "disputed" && <Alert tone="warning" message={t("tactics.gearDisputed")} />}
+        {result?.advice && <section className="jcc-gear-step">
+          {result.observed_item && target && <div className="jcc-gear-why" role="status">
+            {t("tactics.gearObserved", { name: target.champion, item: result.observed_item })}
+          </div>}
+          <p className="jcc-equipment-lead">{result.advice}</p>
+          {first && <div className="jcc-gear-recipe">
+            {first.equipped_component && <span>{t("tactics.equipmentWornPart", { part: first.equipped_component })} ＋</span>}
+            {first.components_used?.map((name, index, parts) => <span key={index}>{icon(name)} {index === parts.length - 1 ? " →" : " ＋"}</span>)}
+            <strong>{icon(first.item, 38)}</strong>
+          </div>}
+          {(first || !inventory.length) && result.reason && <div className="jcc-gear-why">{result.reason}</div>}
+          {target && <div className="jcc-gear-record">
+            <span>{t("tactics.gearOn", { name: target.champion })}</span>
+            <strong>{worn.length ? worn.map((item, index) => <span key={index}>{icon(item.name, 24)}</span>)
+              : t(matches.length > 1 ? "tactics.gearMultiple"
+                : unit?.equipment_complete && (gearLive || confirmed) ? "tactics.gearEmpty" : "tactics.gearUnknown")}
+              {!!worn.length && !unit?.equipment_complete && <small>{t("tactics.gearPartial")}</small>}
+            </strong>
+            <span>{t("tactics.gearBag")}</span>
+            <strong>{inventory.length ? inventory.map((name, index) => <span key={index}>{icon(name, 24)}</span>)
+              : t(result.components || result.items ? "tactics.gearNone" : "tactics.gearBagUnknown")}</strong>
+          </div>}
+          {first && result.confirm_token && unit && (gearLive || confirmed) && <>
+            {result.conflict && <small>{t("tactics.gearConflict", { name: result.conflict.item, part: result.conflict.part })}</small>}
+            <div className="jcc-gear-confirm">
+              <ActionButton action={action} tone="primary" values={{ confirm_token: result.confirm_token }}
+                onResult={onResult} onError={onError}>
+                {result.confirm_worn ? t("tactics.gearConfirmKnown", { names: result.confirm_worn.join("、") })
+                  : t("tactics.gearConfirm")}
+              </ActionButton>
+              <span>{t(first.availability === "craft" ? "tactics.gearLeft" : "tactics.gearReadyLeft",
+                { names: result.remaining?.join(" · ") || t("tactics.gearNone") })}</span>
+            </div>
+          </>}
+          {first && !result.confirm_token && <small>{t("tactics.gearCheck")}</small>}
+          {confirmed && !first && <small role="status">{t("tactics.gearRecorded")}</small>}
+        </section>}
+        {result?.request?.champion && (comparisons.length > 0 || result.status === "disputed") ? (
+          <details className="jcc-equipment-query">
+            <summary>{t("tactics.equipmentEditComparison", { name: result.request.champion })}</summary>
+            {fields}
+          </details>
+        ) : fields}
         {result?.status === "updated" && <Text>{t("tactics.equipmentUpdated")}</Text>}
         {result?.status === "catalogue_refreshing" && <Text>{t("tactics.equipmentRefreshing")}</Text>}
         {result?.status === "catalogue_unavailable" && <Text>{t("tactics.equipmentUnavailable")}</Text>}
         {result?.stale && <Alert tone="warning" message={t("tactics.equipmentCache")} />}
-        {result?.version && <Text>{t("tactics.equipmentVersion", { version: result.version })}</Text>}
-        {result?.advice && <Text>{result.advice}</Text>}
-        <Explain details={explain} topic="equipment" />
+        {result && <Explain details={explain} topic="equipment" />}
         {result?.reason && !choices.length && <Text>{result.reason}</Text>}
         {result?.question && <Text>{result.question}</Text>}
         {!!result?.unmatched_items?.length && (
           <Text>{t("tactics.equipmentUnmatched", { items: result.unmatched_items.join(" · ") })}</Text>
         )}
-        {comparisons.length > 0 && plan.length > 0 && (
+        {!!choices.length && <details className="jcc-equipment-query">
+        <summary>{t("tactics.gearDetails")}</summary>
+        {comparisons.length > 0 && plan.length > 1 && (
           <Stack gap={4}>
             <Text>{t("tactics.equipmentPlan")}</Text>
             <ol>
@@ -83,6 +152,8 @@ export function EquipmentCard({ action, result, t, onResult, onError, explain }:
                 parts: choice.components_used?.join(" · ") ?? "",
               })}</Text>
               {choice.equipped_component && <Text>{t("tactics.equipmentWornPart", { part: choice.equipped_component })}</Text>}
+              {!!choice.missing_parts?.length && result?.components && !result.stale &&
+                <Text>{t("tactics.gearMissing", { names: choice.missing_parts.join(" · ") })}</Text>}
               {!choice.wearable && <Text>{t("tactics.equipmentBlocked")}</Text>}
               {choice.wearable && choice.free_slots == null && choice.additional_slots > 0 && (
                 <Text>{t("tactics.equipmentSlots", { count: choice.additional_slots })}</Text>
@@ -95,6 +166,8 @@ export function EquipmentCard({ action, result, t, onResult, onError, explain }:
             </Stack>
           </Card>
         ))}
+        </details>}
+        {result?.version && <Text>{t("tactics.equipmentVersion", { version: result.version })}</Text>}
         {!choices.length && result?.builds?.map((build) => (
           <Stack key={`${build.champion}-${build.form}`} gap={4}>
             {build.builds.map((option, index) => option.items.length > 0 && (

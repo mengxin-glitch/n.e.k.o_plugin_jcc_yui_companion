@@ -1,25 +1,46 @@
-import { useEffect, useState } from "@neko/plugin-ui"
+import { useState } from "@neko/plugin-ui"
 import { BoardGrid } from "./tactics-lineups"
+import { useReadingVisible } from "./tactics-kit"
 import type { BoardUnit, RosterGroup, TacticsState, Translate } from "./tactics-types"
+
+export function ArenaRow({ group, location, t, origin }: {
+  group: RosterGroup; location: "board" | "bench"; t: Translate; origin?: string
+}) {
+  const fresh = useReadingVisible(group.until_ms)
+  if (!fresh || !group.members.length) return null
+  return (
+    <span className="jcc-arena-row" data-location={location}>
+      <span className="jcc-arena-label">
+        {t(`tactics.roster.${location}`, { count: group.members.length })}
+        {location === "board" && !group.complete && <small>{t("tactics.roster.partial")}</small>}
+      </span>
+      <span className="jcc-arena-pieces">
+        {group.members.map((unit, index) => {
+          const name = [unit.form, unit.name].filter(Boolean).join(" ")
+          return (
+            <span className="jcc-piece" key={`${index}-${name}`} title={name}>
+              {unit.stars && <b>{"★".repeat(unit.stars)}</b>}
+              {unit.portrait_url && <img alt="" key={unit.portrait_url}
+                src={origin ? new URL(unit.portrait_url, origin).href : unit.portrait_url}
+                onError={event => { event.currentTarget.style.display = "none" }} />}
+              <span>{name}</span>
+            </span>
+          )
+        })}
+      </span>
+    </span>
+  )
+}
 
 export function UnitGroup({ group, location, t, origin }: {
   group: RosterGroup; location: "board" | "bench" | "guide"; t: Translate; origin?: string
 }) {
   const deadline = group.until_ms
-  const [expired, setExpired] = useState(0)
   const gearDeadline = group.gear_until_ms ?? deadline
-  const [gearExpired, setGearExpired] = useState(0)
-  useEffect(() => {
-    if (gearDeadline >= deadline || gearDeadline <= Date.now()) return
-    const timer = setTimeout(() => setGearExpired(gearDeadline), gearDeadline - Date.now())
-    return () => clearTimeout(timer)
-  }, [gearDeadline, deadline])
-  const showGear = gearDeadline > Date.now() && gearExpired !== gearDeadline
-  useEffect(() => {
-    const timer = setTimeout(() => setExpired(deadline), Math.max(0, deadline - Date.now()))
-    return () => clearTimeout(timer)
-  }, [deadline])
-  if (!group.members.length || deadline <= Date.now() || expired === deadline) return null
+  const showGroup = useReadingVisible(deadline)
+  const separateGear = useReadingVisible(gearDeadline < deadline ? gearDeadline : 0)
+  const showGear = gearDeadline >= deadline ? showGroup : separateGear
+  if (!group.members.length || !showGroup) return null
   const source = (url: string) => origin ? new URL(url, origin).href : url
   return (
     <div className="jcc-unit-group" data-location={location} style={{ marginTop: "12px" }}>
@@ -79,13 +100,8 @@ export function GuideReading({ guide, t, origin }: {
   guide: NonNullable<TacticsState["guide"]>; t: Translate; origin?: string
 }) {
   const [row, setRow] = useState(0)
-  const [expired, setExpired] = useState(0)
-  const deadline = guide.until_ms
-  useEffect(() => {
-    const timer = setTimeout(() => setExpired(deadline), Math.max(0, deadline - Date.now()))
-    return () => clearTimeout(timer)
-  }, [deadline])
-  if (deadline <= Date.now() || expired === deadline) return null
+  const fresh = useReadingVisible(guide.until_ms)
+  if (!fresh) return null
   const options = guide.options ?? []
   const current = options.find(option => option.row === row) ?? options[0] ?? guide
   const source = (url: string) => origin ? new URL(url, origin).href : url

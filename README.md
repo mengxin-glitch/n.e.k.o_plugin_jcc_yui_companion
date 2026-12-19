@@ -2,9 +2,15 @@
 
 这是一个面向 Windows 上的金铲铲之战 PC 版和猫娘计划 N.E.K.O. v0.9.1 的陪伴插件。看棋盘需要在猫娘计划中配置可用的视觉模型。Yui 的回复和语音沿用你在猫娘计划里的角色与语音设置。
 
-**0.10.21 本地候选版 · 2026-12-17**。「本局」里，金色标出优先拿的牌，绿色标出还有余钱时再考虑的牌。每张牌旁边写出价格、升星或暂缓的理由。看到同名牌时按标出的买价核对。画面可能漏读，牌的顺序仅供对照。
+**0.10.26 本地候选版**。接受游戏邀请时会同时请求打开金铲铲专属面板，不论你是在浮窗、陪伴页还是桌面战术面板里点击接受。装备反馈会在「本局」记录买牌后，按同一张我方棋盘核对新穿的一件成装和背包消耗，再重算剩余推荐。画面装备读数有效期为 6 秒。
 
-在游戏里买完后点「按这单买了」，填实际余钱或等新画面。只买了部分牌时，直接告诉 Yui 实际持牌和余钱。点「这排先跳过」会暂缓同一排提醒。打完可点「还在掉血」或「稳住了」，点「更正」能改操作、战况或当前余钱。反馈保存在本局复盘里，最近一次报告影响当前回合和紧接的一回合。展开「查看棋盘、备战席和装备」可核对记录。
+背包和穿戴对不上时，合成建议会暂停。等下一张清晰棋盘，或告诉 Yui「金克丝穿的是羊刀和无尽，手里还剩一把弓」。手动记录时，在游戏里操作后点「告诉 Yui，我已装备」。看到「其余格子待核对」时，请按按钮列出的装备逐件确认。
+
+「本局」里，粉色标出「先拿」，青色标出「再看」，金色描边表示你选中的牌。每张牌旁边写出价格、升星或暂缓的理由。看到同名牌时按标出的买价核对。画面可能漏读，牌的顺序仅供对照。
+
+在游戏里买完后，点实际买到的牌再点「告诉 Yui：我买了这些」。按建议全买可直接点「告诉 Yui：按建议买了」。牌没买或认错了可以更正，战斗完也能报告「还在掉血」或「稳住了」。问 Yui「上轮我买了什么」可查本局的确认记录。进入下一回合后仍可更正最近一次报告，当前商店和金币以本轮观测为准。
+
+用「修正金币、留钱或备战席」重算当前商店。买完补上实际余钱，或等下一次读盘核对。已选目标阵容时，反馈下方可查看主 C 的攻略推荐与已确认穿戴，也可直接按本局比较装备，或跳到目标阵容。
 
 「这轮怎么买」按顺序扣同一笔金币，优先看场上升星，再看已确认的其他升星和目标缺牌。可以说「这轮留 30 金，备战席只剩一个空格」。没有报空格时，会提示照买前需要确认的数量。只把核对到的实际买价计入总价。看到的商店最多使用 6 秒，口述商店最多 20 秒。买完或换牌后说「我刷新了，现在还有 32 金」，再让 Yui 看一次。未核对到的棋子只在确实缺牌时考虑补一张。
 
@@ -26,7 +32,9 @@
 
 **English.** Yui JCC Companion is a Windows plugin for N.E.K.O. and Golden Spatula PC (金铲铲之战). Use **Chat only** for build, trait and augment questions, or **Watch and chat** to have your companion check the foreground game window. The **Yui Tactics Panel** groups match facts, lineup recommendations, equipment, matchups, videos and the searchable catalogue. Its matchup analysis uses the opponents you report and the same season data used by the chat adviser. Scores are rule-based estimates, not win-rate statistics. Use **Open tactics in browser** from the companion panel to view the same match in a browser. N.E.K.O. processes screenshots with your configured vision model. Third-party cloud providers receive the images when you use their service. Both panels follow the language selected in N.E.K.O.
 
-**0.10.21 local candidate.** On the Match tab, gold marks the first purchase and green marks a follow-up. Check the names and prices against your shop. After buying in game, report the purchase and actual balance, or skip the row. Update the result after combat. “Still losing HP” prioritizes immediate upgrades through the next round. Use “Correct” to change your report. Shop plans expire after six seconds for a screen observation or twenty seconds for a spoken report.
+**0.10.26 local candidate.** Accepting a game invitation requests the dedicated tactics panel from the floating card, companion page, or desktop tactics page. Open the carry comparison after recording a purchase. If one new equipped item and the exact inventory cost agree on the same view of your board, Yui updates the comparison using the remaining items. Screen evidence expires after six seconds. Conflicting evidence pauses crafting advice. You can tell Yui which items are equipped and what’s left, or select “Tell Yui I equipped it” after equipping the item in game.
+
+On the Match tab, pink marks the first purchase, cyan marks a follow-up, and a gold outline marks your selection. After buying in game, select the cards you actually took and tell Yui to record them, or tell her you bought the full recommendation. These controls only record what you did. They do not click the game. While a card is selected, the main balance shows only that purchase and the full-plan budget stays in its collapsed details. Correct the gold, reserve or free bench slots to recalculate. “Still losing HP” prioritizes immediate upgrades through the next round. Shop plans expire after six seconds for a screen observation or twenty seconds for a spoken report.
 
 **0.10.19 local full build.** In Watch and chat, the Match tab compares visible augment names with their icons and keeps left, middle and right slots in place. Missing cards stay unverified. Ask which choice fits the current board and why. Refreshing the offer retires the previous recommendation. Screen options expire after six seconds. The reader has been tested with synthetic choice panels. Live layouts and voice responses still need a full match test.
 

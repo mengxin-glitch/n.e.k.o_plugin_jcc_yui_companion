@@ -90,6 +90,10 @@ def test_duplicate_shop_cards_keep_both_prices_for_a_three_star_purchase():
     values = {"shop": ["金克丝", "金克丝"], "shop_prices": [4, 3], "gold": 26}
     cards = checked_offers(values, ({"name": "金克丝"},) * 2)
     assert cards == ({"name": "金克丝", "cost": 4}, {"name": "金克丝", "cost": 3})
+    assert checked_offers(values, cards[::-1]) == cards
+    assert checked_offers(values, ({"name": "金克丝"}, cards[0])) == cards
+    partial = {"shop": ["金克丝"] * 3, "shop_prices": [4, 3, 2]}
+    assert checked_offers(partial, ({"name": "金克丝"}, cards[0])) == (cards[0], {"name": "金克丝"})
     facts = {"gold": 26, "health": 6, "shop": cards,
              "chase": {"champion": "金克丝", "own": 7, "target_stars": 3, "match_gold_floor": 20}}
     offer, = shop_upgrades(facts, values, HEROES, normalize)

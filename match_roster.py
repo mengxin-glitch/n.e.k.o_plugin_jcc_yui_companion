@@ -28,6 +28,17 @@ def recorded_roster(facts: dict, provenance: dict) -> dict:
     return roster
 
 
+def equipment_icons(catalogue, names: set[str]) -> dict[str, str]:
+    pack = catalogue.pack
+    if not isinstance(pack, ReferencePack) or not catalogue.pack_compatible():
+        return {}
+    name_key = name_key_for(pack.season)
+    rows = catalogue.cached_rows("equipurl") or pack.tables["equipurl"]
+    urls = {name_key(row["name"]): url for row in rows.values()
+            if row.get("name") and (url := pack.images.get(row.get("picture")))}
+    return {name: url for name in names if (url := urls.get(name_key(name)))}
+
+
 def _image_indexes(catalogue, *, guide=False):
     pack = catalogue.pack
     if not isinstance(pack, ReferencePack) or not catalogue.pack_compatible():

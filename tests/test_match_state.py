@@ -224,6 +224,24 @@ def test_reordered_screen_cannot_revert_player_fields_or_freeze_other_champions(
     assert match.view(190)[0]["board"] == [{"name": "甲", "stars": 3}]
 
 
+def test_next_round_only_keeps_recent_report_for_one_reobserved_holder():
+    for units, expected in (
+        (({"name": "甲", "stars": 2},), ["羊刀"]),
+        (({"name": "甲", "equipment": ["青龙刀"]},), ["青龙刀"]),
+        (({"name": "甲"}, {"name": "甲"}), None),
+        (({"name": "乙"},), None),
+    ):
+        match = MatchContext()
+        match.update({"round": "4-1", "board": ({"name": "甲", "stars": 1},)}, "screen", 10)
+        match.update_equipment(({"name": "甲", "equipment": ["羊刀"]},), carry_reported=False, now=11)
+        match.update({"round": "4-2", "board": units}, "screen", 12)
+        current = match.view(12)[0]["board"]
+        assert current[0].get("equipment") == expected
+        assert current[0].get("stars") == units[0].get("stars")
+        assert len(current) == len(units)
+        assert not match.update({"round": "4-1", "board": ({"name": "甲"},)}, "screen", 10)
+
+
 def test_same_name_or_changed_location_never_inherits_an_unrelated_correction():
     for replacement in (
         {"board": ({"name": "甲"}, {"name": "甲"})},

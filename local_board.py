@@ -125,7 +125,7 @@ class LocalBoardReader:
             self.test_status = "failed"
             self.session.host.logger.warning(f"金铲铲本地识别自检失败（{type(error).__name__}）")
 
-    def view(self, now: float, *, for_chat: bool = False) -> dict | None:
+    def view(self, now: float, *, for_chat: bool = False, for_panel: bool = False) -> dict | None:
         """Caller holds the session lock. Do not return pixels or unrestricted OCR text."""
         if not self._active(self._context(), now):
             return None
@@ -175,13 +175,14 @@ class LocalBoardReader:
         if self.session.match.shop_changed_since(reading.observed_at):
             for field in ("gold", "shop", "shop_prices"):
                 result.pop(field, None)
-        if stale_inventory or (observation and observation.screen and observation.screen["view"] != "own_board"):
+        foreign = observation and observation.screen and observation.screen["view"] != "own_board"
+        if stale_inventory or foreign:
             result.pop("worn_groups", None)
-        if "shop" in result and (stale_inventory or (
-            observation and observation.screen and observation.screen["view"] != "own_board"
-        )):
-            result.pop("shop")
+            result.pop("shop", None)
             result.pop("shop_prices", None)
+        if (for_panel and stale_inventory) or foreign or self.session.match.equipment_changed_since(reading.observed_at):
+            for key in ("item_bar", "equipment", "worn_groups"):
+                result.pop(key, None)
         return result
 
     def augment_frame(self, observation, now: float) -> dict | None:
@@ -231,6 +232,8 @@ class LocalBoardReader:
         return values
 
     def chat_recipes(self, now: float) -> list[dict]:
+        if self.session.match.inventory_disputed:
+            return []
         slots = self._own_values(now).get("item_bar")
         return possible_recipes(slots, self.catalogue.cached_rows("equipurl")) if slots else []
 
@@ -304,11 +307,11 @@ class LocalBoardReader:
             # A slow scan can still veto an inventory guess on this exact image.
             # Never extend the lifetime of gold, health, shop or round readings.
             if observation is not None and reading.fingerprint == fingerprint:
-                return {key: reading.values[key] for key in ("item_bar", "worn_groups") if key in reading.values}
+                return {key: state[key] for key in ("item_bar", "worn_groups") if key in state}
             return {}
-        if reading.fingerprint != fingerprint and "worn_groups" in reading.values:
-            return {key: value for key, value in reading.values.items() if key != "worn_groups"}
-        return reading.values
+        if reading.fingerprint != fingerprint:
+            state.pop("worn_groups", None)
+        return {key: state[key] for key in reading.values if key in state}
 
     def schedule(self, frame: Frame | None = None, *, captured_at: float | None = None, requested: bool = False):
         """Keep one OCR worker and at most the latest explicitly requested frame."""
@@ -324,8 +327,14 @@ class LocalBoardReader:
                 and now - observation.observed_at <= SCREEN_OBSERVATION_SECONDS
                 and (frame is None or captured_at == observation.observed_at)):
             return
-        if captured_at is not None and not 0 <= now - captured_at <= READING_TTL:
-            return
+        if captured_at is not None:
+            if not 0 <= now - captured_at <= READING_TTL:
+                return
+            # A delayed shared frame must not evict a more recent scan, even during a player question.
+            if observation and captured_at < observation.observed_at:
+                return
+            if self.reading and self.reading.context == context and captured_at < self.reading.observed_at:
+                return
         if (not requested and now < self.next_scan) or (frame is None and self.session.match_board_pid is None):
             return
         if self.task and not self.task.done():

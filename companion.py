@@ -109,7 +109,6 @@ class ScreenObservation:
     fingerprint: bytes = b""
     local_read_blocked: bool = False
     shared_retry: bool = False
-    inventory_disputed: bool = False
 
 
 class CompanionSession:
@@ -240,7 +239,7 @@ class CompanionSession:
         latest = self.last_decision
         if not latest or latest.decision.topic != "equipment":
             return
-        if (snapshot.get("equipment_changed") or snapshot.get("equipment_updates")
+        if (self.match.inventory_disputed or snapshot.get("equipment_changed") or snapshot.get("equipment_updates")
                 or latest.context != self._follow_up_context(latest.decision, now)):
             self.last_decision = None
 
@@ -790,7 +789,7 @@ class CompanionSession:
                 match_round = clean_round(round)
                 if round not in (None, "") and match_round is None:
                     return {"status": "invalid_round", "question": "你想回看哪个回合？可以说 4-2。"}
-                topic = review_topic if review_topic in ("augment", "equipment") else ""
+                topic = review_topic if review_topic in ("augment", "equipment", "shop") else ""
                 records = self.match.review.entries(match_round, topic)
                 return {
                     "mode": self.mode,

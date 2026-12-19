@@ -16,7 +16,7 @@ import time
 from collections import deque
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Literal
 
 READ_ONLY_BUDGET_SECONDS = 2.0
 FINISHED_RESULT_SECONDS = 90.0
@@ -39,6 +39,9 @@ AT_CAPACITY = {
 }
 
 
+TurnOrigin = Literal["player", "automatic", "stale"]
+
+
 @dataclass
 class Turn:
     tool: str
@@ -46,6 +49,7 @@ class Turn:
     seconds: float | None = None
     status: str = "running"
     observation_issue: str = ""
+    origin: TurnOrigin = "player"
 
 
 def _request_key(tool: str, arguments: dict, fields: frozenset[str], context: Any = None) -> str:
@@ -107,13 +111,14 @@ class LiveDialogue:
     def wrap(self, tool: str, handler: Callable[..., Awaitable[Any]], *, budget: float | None = None,
              parameters: dict | None = None, cache_context: Callable[[dict], Any | None] | None = None,
              cache_version: Callable[[dict], Any] | None = None,
+             classify_turn: Callable[[dict], TurnOrigin] | None = None,
              on_answer: Callable[[dict, dict], None] | None = None):
         """Record each call; with a budget, answer in time and finish the lookup in the background."""
 
         fields = frozenset((parameters or {}).get("properties", {}))
 
         async def call(**arguments):
-            turn = self._start(tool)
+            turn = self._start(tool, classify_turn(arguments) if classify_turn else "player")
             number = self.total
             status = "ok"
             try:
@@ -195,15 +200,17 @@ class LiveDialogue:
             self._finished.pop(next(iter(self._finished)))
         self._finished[key] = (self.clock(), answer, version)
 
-    def _start(self, tool: str) -> Turn:
+    def _start(self, tool: str, origin: TurnOrigin) -> Turn:
         now = self.clock()
-        self.last_heard = now
+        # Count automatic reads while running, but reserve the speaking floor only for player turns.
+        if origin == "player":
+            self.last_heard = now
         self.total += 1
         # A simultaneous status or catalogue lookup must not break a tactical follow-up.
-        if tool in ("jcc_coach", "jcc_advisor"):
+        if origin != "stale" and tool in ("jcc_coach", "jcc_advisor"):
             self.latest_analysis = self.total
         self._running += 1
-        turn = Turn(tool, now)
+        turn = Turn(tool, now, origin=origin)
         self.turns.append(turn)
         return turn
 
@@ -212,7 +219,7 @@ class LiveDialogue:
         now = self.clock()
         turn.seconds = round(now - turn.started, 1)
         turn.status = status
-        if status not in ("cancelled", "error"):
+        if turn.origin == "player" and status not in ("cancelled", "error"):
             self._reply_until = now + REPLY_GRACE_SECONDS
         if turn.seconds >= SLOW_SECONDS or status == "still_working":
             self.slow += 1
@@ -231,7 +238,7 @@ class LiveDialogue:
             "turns": self.total,
             "in_progress": self._running,
             "background_queries": len(self._pending),
-            "last_tool_call_seconds_ago": None if self.last_heard is None else round(now - self.last_heard),
+            "last_tool_call_seconds_ago": round(now - self.turns[-1].started) if self.turns else None,
             "last_reply_seconds": finished[-1].seconds if finished else None,
             "slow_turns": self.slow,
             "deferred_watch_cues": self.deferred,

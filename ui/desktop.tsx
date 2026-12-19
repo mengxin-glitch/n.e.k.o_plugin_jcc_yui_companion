@@ -1,6 +1,7 @@
 import { ActionButton, Alert, Button, SegmentedControl, useEffect, useState } from "@neko/plugin-ui"
 import Panel from "./panel"
 import Tactics from "./tactics"
+import { sectionAction, sections } from "./tactics-types"
 
 type CompanionProps = Parameters<typeof Panel>[0]
 type TacticsProps = Parameters<typeof Tactics>[0]
@@ -17,8 +18,6 @@ type DesktopClient = {
   subscribe: (listener: (state: Snapshot) => void) => () => void
   refresh: () => Promise<unknown>
 }
-
-const sections: Section[] = ["match", "lineup", "equipment", "matchup", "videos", "library", "companion"]
 
 function MatchControls({ companion, ended }: { companion: CompanionProps; ended?: boolean }) {
   const { state, actions, t } = companion
@@ -40,10 +39,10 @@ function MatchControls({ companion, ended }: { companion: CompanionProps; ended?
   if (invitation && answer) {
     return (
       <>
-        <ActionButton action={answer} values={{ token: invitation, decision: "watch" }} confirm={t("panel.watchConfirm")}>
+        <ActionButton action={answer} values={{ token: invitation, decision: "watch", show_panel: true }}>
           {t("panel.acceptAndWatch")}
         </ActionButton>
-        <ActionButton action={answer} values={{ token: invitation, decision: "accept" }} tone="default">
+        <ActionButton action={answer} values={{ token: invitation, decision: "accept", show_panel: true }} tone="default">
           {t("panel.acceptQuietly")}
         </ActionButton>
         <ActionButton action={answer} values={{ token: invitation, decision: "skip" }} tone="default">
@@ -88,11 +87,16 @@ function MatchControls({ companion, ended }: { companion: CompanionProps; ended?
 
 export default function Desktop({ client }: { client: DesktopClient }) {
   const [snapshot, setSnapshot] = useState(client.snapshot)
-  const [section, setSection] = useState<Section>("match")
+  const [selected, setSection] = useState<Section>("match")
   const [refreshing, setRefreshing] = useState(false)
   const [savingMouse, setSavingMouse] = useState(false)
   const [mouseError, setMouseError] = useState("")
   const { companion, tactics, connected, error } = snapshot
+  const navigation: Section[] = [
+    ...sections.filter(id => !connected || tactics.actions.some(action => action.id === sectionAction[id])),
+    "companion",
+  ]
+  const section = navigation.includes(selected) ? selected : navigation[0]
   const t = tactics.t
   const role = companion.state?.role ?? "Yui"
   const mode = companion.state?.mode ?? "idle"
@@ -115,7 +119,7 @@ export default function Desktop({ client }: { client: DesktopClient }) {
     pending?.look_pending || pending?.look_status === "sent" || pending?.launch_invitation || pending?.position_seconds
     || voice?.connection === "connected" || voice?.connection === "connecting" || (voice && voice.activity !== "idle")
     || pending?.match_needs_confirmation || pending?.waiting_for_board || pending?.event_narration?.pending_count
-    || (mode === "watching" && section === "match"),
+    || (mode === "watching" && (section === "match" || section === "equipment")),
   )
 
   useEffect(() => client.subscribe(setSnapshot), [client])
@@ -164,14 +168,14 @@ export default function Desktop({ client }: { client: DesktopClient }) {
     <div className="jcc-workspace" data-section={section}>
       <header className="jcc-topbar">
         <div className="jcc-brand">
-          <img className="jcc-brand-mark" src="./favicon.svg" width={42} height={42} alt="" />
+          <img className="jcc-brand-mark" src="./spark-idol.webp" width={42} height={42} alt="" />
           <div>
             <strong>{t("desktop.title")}</strong>
             <span>{t("desktop.subtitle", { role })}</span>
           </div>
         </div>
         <nav className="jcc-navigation" aria-label={t("desktop.navigation")}>
-          {sections.map(id => (
+          {navigation.map(id => (
             <button
               key={id}
               type="button"

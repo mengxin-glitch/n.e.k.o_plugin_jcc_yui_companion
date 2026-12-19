@@ -76,6 +76,7 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
       page.setDefaultTimeout(5000);
       const errors = [];
       const submitted = [];
+      const acceptedInvitations = [];
       const states = { main: context("main", locale, messages), tactics: context("tactics", locale, messages) };
       page.on("pageerror", error => errors.push(error.message));
       await page.route("**/*", async route => {
@@ -93,9 +94,12 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
             errors.push("Unexpected surface or missing token");
           }
           if (isInvitation) {
-            if (body.args.token !== states.main.state.launch_invitation || body.args.decision !== "skip") {
-              errors.push("Unexpected launch response");
+            if (body.args.token !== states.main.state.launch_invitation || body.args.show_panel !== true
+                || !["watch", "accept"].includes(body.args.decision)) {
+              errors.push("Invitation response did not request the dedicated panel");
             }
+            acceptedInvitations.push(body.args.decision);
+            states.main.state.mode = body.args.decision === "watch" ? "watching" : "quiet";
             delete states.main.state.launch_invitation;
           } else if (action === "companion_control") {
             if (body.args.action === "adjust_position") states.main.state.position_seconds = 20;
@@ -133,13 +137,14 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
           return route.fulfill({ json: states[url.searchParams.get("id")] });
         }
         const asset = url.pathname.slice(`${pluginPath}ui/`.length) || "index.html";
-        if (!/^[\w.-]+\.(html|js|css|svg)$/.test(asset)) return route.abort();
+        if (!/^[\w.-]+\.(html|js|css|svg|webp)$/.test(asset)) return route.abort();
         return route.fulfill({ body: await readFile(new URL(`../static/${asset}`, import.meta.url)),
-          contentType: { html: "text/html; charset=utf-8", js: "text/javascript", css: "text/css", svg: "image/svg+xml" }[asset.split(".").at(-1)] });
+          contentType: { html: "text/html; charset=utf-8", js: "text/javascript", css: "text/css", svg: "image/svg+xml", webp: "image/webp" }[asset.split(".").at(-1)] });
       });
       await page.goto(`${pageUrl}?locale=${locale}`);
       await page.locator(".jcc-local-reading").getByText(messages["tactics.localReading"].replace("{age}", "4")).waitFor();
       assert.equal(await page.title(), `${messages["desktop.windowTitle"]} [${port}]`);
+      await page.locator(".jcc-brand-mark").evaluate(image => image.decode());
       const shop = page.locator(".jcc-shop-reading");
       const cards = await shop.locator("span").allTextContents();
       assert.equal(cards[0], "金克丝" + messages["tactics.shopPrice"].replace("{price}", "4"));
@@ -278,7 +283,7 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
       await direct.click();
       await page.getByRole("tab", { name: messages["panel.directMouse"], selected: true }).waitFor();
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
-      await page.locator(".jcc-urgent").getByRole("button", { name: messages["panel.skipInvite"] }).click();
+      await page.locator(".jcc-urgent").getByRole("button", { name: messages["panel.acceptAndWatch"] }).click();
       await page.locator(".jcc-urgent").waitFor({ state: "hidden" });
       await page.getByText(messages["panel.voiceConnection.connected"], { exact: true }).first().waitFor();
       await page.getByText(messages["panel.voiceActivity.analyzing"], { exact: true }).first().waitFor();
@@ -326,7 +331,8 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
       await page.getByText(messages["tactics.iconRetry"]).waitFor();
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
       await page.locator(".jcc-nav-button").filter({ hasText: messages["desktop.companion"] }).click();
-      await page.getByText(messages["panel.noPlaybackReceipt"]).waitFor();
+      assert.deepEqual(acceptedInvitations, ["watch"]);
+      await page.getByText(messages["panel.voiceWatchHelp"]).waitFor();
       await passMouse.click();
       await adjustPosition();
       await autoMouse.click();

@@ -281,18 +281,29 @@ class MatchCoach:
             elif snapshot and not match.update(
                 snapshot, source, observed_at,
                 confirm_augment_round=focus == "augment_observation", preserve_board=preserve_board,
+                gear_change=screen.get("gear_change") if first_screen_read else None,
             ):
                 return {"status": "expired", "message": "已有更新的对局信息。请按最近一轮继续聊。"}
             elif snapshot and not example:
                 session.match_revision += 1
             inventory_removed = False
             if first_screen_read and screen["view"] == "own_board" and session.local_board:
+                if (disputed_bar and not match.equipment_changed_since(observed_at)
+                        and not match.round_recorded_after(observed_at) and 0 <= now - observed_at <= SCREEN_INVENTORY_TTL):
+                    match.inventory_disputed = True
+                elif local_values.get("item_bar") and {"items", "components"}.intersection(snapshot):
+                    match.inventory_disputed = False
                 inventory_removed = match.discard_screen_inventory(observed_at, snapshot)
                 if inventory_removed and not snapshot:
                     session.match_revision += 1
             board_updated = not example and (bool(snapshot) or inventory_removed or (disputed_bar and first_screen_read))
             if board_updated:
                 session.retire_tips()
+                if source == "player" and session.screen_observation and snapshot.keys() & {
+                    "components", "items", "equipment_changed", "equipment_updates",
+                }:
+                    if session.screen_observation.screen:
+                        session.screen_observation.screen.pop("gear_change", None)
                 if source == "player" and session.pending_look and session.pending_look.shared_retry:
                     session.pending_look = None
                 if session.local_board and (source == "player" or (
@@ -310,7 +321,7 @@ class MatchCoach:
                 equipment_question = match.update_equipment(
                     snapshot["equipment_updates"], carry_reported="carry_items" in snapshot, now=now,
                 )
-            facts, provenance = match.view(now)
+            facts, provenance = match.advice_view(now)
             if screen is not None and screen.get("visible_board"):
                 board_origin = provenance.get("board", {})
                 if board_origin.get("player_updates") or board_origin.get("source") == "player":
@@ -343,7 +354,6 @@ class MatchCoach:
                     session.local_board.gear_reading = prepared.gear
                 observation.screen = screen
                 observation.match_round = match.current_round
-                observation.inventory_disputed = disputed_bar
             conflicts = match.number_conflicts()
             if not example and facts.get("shop") and not current_shop(session, now, facts, provenance):
                 facts.pop("shop")
@@ -430,6 +440,9 @@ class MatchCoach:
         if focus == "augment_observation":
             return {**result, "rules": self._augment_observation(snapshot, facts)}
         if focus == "equipment":
+            if match.inventory_disputed:
+                result["rules"] = {"priority": "equipment_clarify", "question": "装备栏没核对齐，能报一下穿戴和剩余物品吗？"}
+                return result
             result["answer_guide"] = reply_guide + EQUIPMENT_GUIDE + (SCREEN_ANSWER_GUIDE if screen else "")
             result["equipment_request"] = equipment_request
             if clarification:

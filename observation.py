@@ -88,7 +88,7 @@ class BoardObservation:
             return now < request.expires_at
         if session.mode != "watching" or session.waiting_for_analysis(now):
             return False
-        # A new player turn can start while the capture or image upload is in flight.
+        # A player turn can start while preparing a message or uploading a frame.
         if session.conversation_busy(now):
             self._postpone_automatic_watch(now)
             return False
@@ -176,9 +176,10 @@ class BoardObservation:
                 match_needs_confirmation=session.match_needs_confirmation,
                 match_generation=session.match_generation,
             )
-            if narration_decision.action == "ready" and session.event_narration.settings.preview:
+            narrating = narration_decision.action == "ready"
+            if narrating and session.event_narration.settings.preview:
                 session.event_narration.mark_previewed(narration_decision, now)
-            narrating = session.event_narration.begin_submission(narration_decision)
+                narrating = False
             early = request is None and now < session.next_watch
             if not narrating and request is None:
                 if session.mode != "watching":
@@ -200,10 +201,18 @@ class BoardObservation:
         if narrating:
             try:
                 text = self._narration_text(narration_decision)
-                submitted = self._send(role, text, "jcc-event-narration")
             except Exception as error:
                 self.host.logger.warning(f"金铲铲播报准备失败（{type(error).__name__}）")
                 submitted = False
+            else:
+                # Keep the batch revocable while formatting, then claim it just before the host call.
+                with session.lock:
+                    if role != session.role or not self._still_wanted(key, request):
+                        return
+                    session.expire_tip(time.monotonic())
+                    if not session.event_narration.begin_submission(narration_decision):
+                        return
+                submitted = self._send(role, text, "jcc-event-narration")
             submitted_at = time.monotonic()
             with session.lock:
                 session.event_narration.mark_submitted(narration_decision, submitted, submitted_at)

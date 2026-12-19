@@ -335,8 +335,8 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
               {watchAction && (
                 <ActionButton
                   action={watchAction}
-                  values={inviteToken ? { token: inviteToken, decision: "watch" } : { action: "watch", token: state?.vision_tokens?.watch }}
-                  confirm={t("panel.watchConfirm")}
+                  values={inviteToken ? { token: inviteToken, decision: "watch", show_panel: true } : { action: "watch", token: state?.vision_tokens?.watch }}
+                  confirm={inviteToken ? undefined : t("panel.watchConfirm")}
                   tone="primary"
                   onResult={clearError}
                   onError={showError}
@@ -348,7 +348,7 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
                 <>
                   <ActionButton
                     action={answerInvitation}
-                    values={{ token: inviteToken, decision: "accept" }}
+                    values={{ token: inviteToken, decision: "accept", show_panel: true }}
                     onResult={clearError}
                     onError={showError}
                   >

@@ -13,11 +13,12 @@ from .augment_pool import TOOL_PARAMETERS as AUGMENT_POOL_PARAMETERS
 from .chat_results import chat_result
 from .game_chat import CHAT_GAME_PARAMETER, CHAT_MODE_PARAMETER
 from .knowledge import TOOL_PARAMETERS as KNOWLEDGE_PARAMETERS
-from .live_dialogue import READ_ONLY_BUDGET_SECONDS
+from .live_dialogue import READ_ONLY_BUDGET_SECONDS, TurnOrigin
 from .match_input import TOOL_PARAMETERS as COACH_PARAMETERS
 from .personas import PERSONA_PARAMETER
 from .pool import TOOL_PARAMETERS as POOL_PARAMETERS
 from .reactions import OUTCOME_PARAMETER
+from .screen_context import is_current_observation
 from .tactical_dialogue import FOLLOW_UPS
 from .tool_copy import (
     ADVISOR_TOOL_DESCRIPTION,
@@ -77,7 +78,7 @@ TOOL_PARAMETERS = {
         },
         "review_topic": {
             "type": "string",
-            "enum": ["augment", "equipment"],
+            "enum": ["augment", "equipment", "shop"],
             "description": COMPANION_REVIEW_TOPIC_DESCRIPTION,
         },
         "persona": PERSONA_PARAMETER,
@@ -124,6 +125,19 @@ def register_tools(
     def reference_version(_arguments: dict):
         return session.persona_id, references.catalogue.answer_version()
 
+    def coach_turn(arguments: dict) -> TurnOrigin:
+        # A shared-screen question and a second question about the same frame are player turns.
+        token = arguments.get("observation_id")
+        if not token or arguments.get("source") not in (None, "screen"):
+            return "player"
+        with session.lock:
+            frame = session.screen_observation
+            if not is_current_observation(frame, token, live.clock()):
+                return "stale"
+            if session.mode == "watching" and not frame.requested and frame.screen is None:
+                return "automatic"
+            return "player"
+
     @wraps(match_coach.coach)
     async def coach_reply(**arguments):
         result = await match_coach.coach(**arguments)
@@ -160,7 +174,7 @@ def register_tools(
         name=COACH_TOOL,
         description=COACH_TOOL_DESCRIPTION,
         parameters=COACH_PARAMETERS,
-        handler=live.wrap(COACH_TOOL, coach_reply),
+        handler=live.wrap(COACH_TOOL, coach_reply, classify_turn=coach_turn),
         timeout=14,
         role=session.role,
     )

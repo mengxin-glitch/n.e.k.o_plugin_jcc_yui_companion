@@ -1,24 +1,16 @@
 import { ActionButton, Alert, Button, Inline, Page, RefreshButton, Stack, StatusBadge, Switch, Text, useEffect, useState } from "@neko/plugin-ui"
 import type { PluginSurfaceProps } from "@neko/plugin-ui"
-import { metrics, outcomes, sections } from "./tactics-types"
+import { metrics, outcomes, sectionAction, sections } from "./tactics-types"
 import type { DisplayMode, Section, TacticsState, AdvisorResult, Translate, EquipmentAction, LineupActions, ExplainProps } from "./tactics-types"
-import { needIcons, Pane, Tile, Chip, ScoreBar, TabBar } from "./tactics-kit"
+import { needIcons, Pane, Tile, Chip, ScoreBar, TabBar, useReadingVisible } from "./tactics-kit"
 import { EquipmentCard, SearchCard, CatalogueCard, VideoSection } from "./tactics-library"
 import { SeasonPicks, TargetLineupCard, LineupSection } from "./tactics-lineups"
 import { MatchupSection, AdvisorSection } from "./tactics-advisor"
-import { PurchasePlan, TargetMembers, shopReportText } from "./tactics-shop"
+import { PurchasePlan, TargetMembers } from "./tactics-shop"
+import { shopReportText } from "./tactics-shop-feedback"
+import { NextMove } from "./tactics-next"
 import { AugmentReading } from "./tactics-augments"
-import { GuideReading, MatchRoster } from "./tactics-roster"
-
-function useReadingVisible(deadline: number) {
-  const [expired, setExpired] = useState(0)
-  useEffect(() => {
-    if (deadline <= Date.now()) return
-    const timer = setTimeout(() => setExpired(deadline), deadline - Date.now())
-    return () => clearTimeout(timer)
-  }, [deadline])
-  return deadline > Date.now() && expired !== deadline
-}
+import { ArenaRow, GuideReading, MatchRoster } from "./tactics-roster"
 
 function ShopReading({ state, t }: { state: TacticsState; t: Translate }) {
   const fresh = useReadingVisible(state.shop_until_ms ?? 0)
@@ -74,7 +66,7 @@ function RecipeOptions({ state, t }: { state: TacticsState; t: Translate }) {
 function LocalReading({ reading, state, t, origin }: {
   reading: NonNullable<TacticsState["local_board"]>; state: TacticsState; t: Translate; origin?: string
 }) {
-  const visible = useReadingVisible(state.worn_until_ms ?? 0)
+  const visible = useReadingVisible(state.worn_until_ms ?? state.recipes_until_ms ?? 0)
   const numbers = (["round", "gold", "health"] as const)
     .filter(key => reading[key] != null)
     .map(key => `${t(`tactics.metricLabel.${key}`)} ${reading[key]}`)
@@ -90,8 +82,8 @@ function LocalReading({ reading, state, t, origin }: {
             {!!numbers.length && <div>{numbers.join(" · ")}</div>}
             <ShopReading state={state} t={t} />
           </>}
-          {reading.item_bar?.length && <div>{t("tactics.itemBar", { names: reading.item_bar.join(" · ") })}</div>}
-          {reading.equipment?.length && <div>{t("tactics.localEquipment", { names: reading.equipment.join(" · ") })}</div>}
+          {visible && !!reading.item_bar?.length && <div>{t("tactics.itemBar", { names: reading.item_bar.join(" · ") })}</div>}
+          {visible && !!reading.equipment?.length && <div>{t("tactics.localEquipment", { names: reading.equipment.join(" · ") })}</div>}
           {visible && !!reading.worn_groups?.length && (
             <div className="jcc-gear-groups" style={{ marginTop: "6px" }}>
               <strong style={{ color: "#ffdb91" }}>{t("tactics.gearGroups")}</strong>
@@ -121,9 +113,13 @@ function LocalReading({ reading, state, t, origin }: {
   )
 }
 
-function HeroHeader({ state, role, t, extra, origin, explain, shopFeedbackAction }: {
+function HeroHeader({ state, role, t, extra, origin, explain, shopFeedbackAction, equipment, onEquipment, onLineup, inPlay }: {
+  inPlay: boolean
   explain: ExplainProps
   shopFeedbackAction?: EquipmentAction
+  equipment?: EquipmentAction
+  onEquipment: () => void
+  onLineup: () => void
   state?: TacticsState | null; role: string; t: Translate; extra?: any; origin?: string
 }) {
   const facts = state?.facts ?? {}
@@ -161,8 +157,12 @@ function HeroHeader({ state, role, t, extra, origin, explain, shopFeedbackAction
           {extra}
         </div>
       </div>
-      {!checking && !ended && state && (state.shop_plan || state.shop_feedback) && (
-        <PurchasePlan state={state} action={shopFeedbackAction} explain={explain} origin={origin} />
+      {!checking && !ended && state && (
+        <>
+          <PurchasePlan state={state} action={shopFeedbackAction} explain={explain} origin={origin} />
+          <NextMove state={state} explain={explain} origin={origin} equipment={equipment}
+            onEquipment={onEquipment} onLineup={onLineup} />
+        </>
       )}
       {!checking && !ended && state?.local_board && (
         <LocalReading reading={state.local_board} state={state} t={t} origin={origin} />
@@ -200,7 +200,11 @@ function HeroHeader({ state, role, t, extra, origin, explain, shopFeedbackAction
       )}
       {!checking && !ended && state && (hasRoster || state.target_progress?.has_records) && (
         <details className="jcc-roster-detail" open={!state.shop_plan && !state.shop_feedback}>
-          <summary>{t("tactics.rosterDetail")}</summary>
+          <summary>
+            {inPlay && state.roster?.board && <ArenaRow group={state.roster.board} location="board" origin={origin} t={t} />}
+            {inPlay && state.roster?.bench && <ArenaRow group={state.roster.bench} location="bench" origin={origin} t={t} />}
+            <span className="jcc-roster-link">{t("tactics.rosterDetail")}</span>
+          </summary>
           {state.target_progress && <TargetMembers progress={state.target_progress} t={t} />}
           {state.roster && hasRoster && <MatchRoster roster={state.roster} t={t} origin={origin} />}
         </details>
@@ -369,16 +373,8 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState> & {
   }
   const hasBoard = Boolean(visibleMetrics.length || state?.has_lineup_facts || target)
   const inPlay = Boolean(props.workspace && section === "match" && !ended && !checkingMatch && hasBoard)
-  const available: Record<Section, boolean> = {
-    match: enabled,
-    lineup: Boolean(findLineups),
-    equipment: Boolean(loadEquipment),
-    matchup: Boolean(analyze),
-    videos: Boolean(findVideos),
-    library: enabled,
-  }
-  const visibleSections = sections.filter((option) => available[option])
-  const current = available[section] ? section : visibleSections[0]
+  const visibleSections = sections.filter(option => actions.some(action => action.id === sectionAction[option]))
+  const current = visibleSections.includes(section) ? section : visibleSections[0]
 
   async function toggleExplain(enabled: boolean) {
     if (!autoExplain || savingExplain) return
@@ -449,8 +445,12 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState> & {
         {!enabled && <Alert tone="warning" message={t("panel.startPlugin")} />}
         {enabled && (!props.workspace || (current === "match" && !checkingMatch)) && (
           <HeroHeader
+            inPlay={inPlay}
             explain={explain}
             shopFeedbackAction={shopFeedbackAction}
+            equipment={loadEquipment}
+            onEquipment={() => setSection("equipment")}
+            onLineup={() => setSection("lineup")}
             origin={props.host?.origin}
             state={state}
             role={role}
@@ -620,7 +620,8 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState> & {
           <Stack gap={12}>
             {checkingMatch
               ? <Text>{t("tactics.confirmMatch")}</Text>
-              : <EquipmentCard action={loadEquipment} result={state?.equipment} t={t} onResult={clearError} onError={showError} explain={explain} />
+              : <EquipmentCard action={loadEquipment} result={state?.equipment} origin={props.host?.origin}
+                  t={t} onResult={clearError} onError={showError} explain={explain} />
             }
             <AdvisorSection
               explain={explain}

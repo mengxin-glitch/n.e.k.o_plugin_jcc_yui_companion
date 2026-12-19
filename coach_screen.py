@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from .board_augments import panel_options
-from .board_equipment import SCREEN_INVENTORY_TTL
+from .board_equipment import SCREEN_INVENTORY_TTL, observed_assignment
 from .board_guides import GUIDE_FIELDS
 from .event_cues import atmosphere_hint
 from .local_board import supplement
@@ -145,13 +145,11 @@ def prepare_screen(session: CompanionSession, logger, screen: dict, snapshot: di
                 snapshot, local_values, observation, now, name_key,
             )):
                 disputed_bar = True
-                snapshot.pop("components", None)
-                snapshot.pop("items", None)
                 if snapshot.get("round") and local_values.get("round") not in (None, snapshot["round"]):
                     snapshot = {}
                     local_values = {}
         elif focus == "equipment":
-            disputed_bar = observation.inventory_disputed
+            disputed_bar = match.inventory_disputed
         if focus == "equipment" and screen["view"] == "own_board" and "item_bar" not in local_values:
             if slots := session.local_board.pending_item_bar(observation, now):
                 local_values = {**local_values, "item_bar": slots}
@@ -161,6 +159,10 @@ def prepare_screen(session: CompanionSession, logger, screen: dict, snapshot: di
             reader = session.local_board
             heroes = reader.catalogue.cached_rows("herourl")
             current_round = snapshot.get("round", match.current_round)
+            verified_frame = (not disputed_bar and local_values.get("item_bar") and local_values.get("worn_groups")
+                              and reader.reading and reader.reading.fingerprint == observation.fingerprint
+                              and local_values.get("round") == current_round and current_round == remembered.get("round")
+                              and bool({"components", "items"}.intersection(snapshot)))
             if "worn_groups" not in local_values and (groups := reader.pending_values(observation, now).get("worn_groups")):
                 local_values = {**local_values, "worn_groups": groups}
             if current_round and local_values.get("round") not in (None, current_round):
@@ -168,6 +170,16 @@ def prepare_screen(session: CompanionSession, logger, screen: dict, snapshot: di
             context = (session.match_generation, session.watch_revision, current_round, reader.icon_version)
             gear = check_wearers(snapshot, screen, local_values, heroes, name_key,
                                  reader.gear_reading, context, observation.observed_at)
+            if verified_frame and not screen.get("unverified_wearers"):
+                change = observed_assignment(remembered, snapshot, reader.catalogue.cached_rows("equipurl"), name_key)
+                if change:
+                    screen["gear_change"] = change
+                    snapshot.setdefault(change["field"], ())
+            if not screen.get("gear_change") and not disputed_bar:
+                disputed_bar = match.inventory_conflict(local_values.get("item_bar", []), snapshot, observation.observed_at)
+            if disputed_bar:
+                snapshot.pop("items", None)
+                snapshot.pop("components", None)
         snapshot, preserve_board = screen_facts(screen, snapshot, remembered, name_key=name_key)
         if screen.get("unverified_wearers"):
             preserve_board = False

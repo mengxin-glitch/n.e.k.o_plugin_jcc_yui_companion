@@ -134,11 +134,13 @@ def _candidates(facts: dict, target: dict, heroes: dict, name_key: NameKey, pend
         else:
             row["reason"] = "held" if held or label in lineup else "other"
             continue
-        known = sorted(offer["cost"] for _, offer in group if "cost" in offer)
-        if len(known) < row["count"]:
+        priced_slots = sorted((price, slot) for slot, price in row["slots"] if price is not None)
+        if len(priced_slots) < row["count"]:
             row["reason"] = "price"
             continue
-        row["prices"] = known[:row["count"]]
+        cheapest = priced_slots[:row["count"]]
+        row["buy_slots"] = [slot for _, slot in cheapest]
+        row["prices"] = [price for price, _ in cheapest]
         row["cost"] = sum(row["prices"])
     return rows
 

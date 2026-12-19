@@ -1,5 +1,15 @@
-import { ActionButton, Inline } from "@neko/plugin-ui"
+import { ActionButton, Inline, useEffect, useState } from "@neko/plugin-ui"
 import type { Section, Translate, ExplainProps } from "./tactics-types"
+
+export function useReadingVisible(deadline: number) {
+  const [expired, setExpired] = useState(0)
+  useEffect(() => {
+    if (deadline <= Date.now()) return
+    const timer = setTimeout(() => setExpired(deadline), Math.max(0, deadline - Date.now()))
+    return () => clearTimeout(timer)
+  }, [deadline])
+  return deadline > Date.now() && expired !== deadline
+}
 
 export function Explain({ details, topic }: { details: ExplainProps; topic: string }) {
   const { action, state, t, onResult, onError } = details

@@ -40,6 +40,22 @@ class RosterFact(Fact):
         stars = {i: {"stars": times["stars"]} for i, times in self.confirmed.items() if "stars" in times}
         return replace(self, value=members, confirmed=stars)
 
+    def release_wearer(self, name: str, name_key: NameKey) -> RosterFact:
+        """Let the next verified frame replace only this holder's equipment."""
+        confirmed = {}
+        for index, member in enumerate(self.value):
+            times = self.confirmed.get(index, {}).copy()
+            if self.source == "player":
+                for key in ("stars", "equipment", "emblems"):
+                    if key in member or (key == "equipment" and member.get("equipment_complete")):
+                        times.setdefault(key, self.observed_at)
+            if name_key(member["name"]) == name_key(name):
+                times.pop("equipment", None)
+                times.pop("emblems", None)
+            if times:
+                confirmed[index] = times
+        return replace(self, confirmed=confirmed)
+
     def discard_screen_gear(self) -> RosterFact:
         if self.source != "screen":
             return self
@@ -95,13 +111,15 @@ class RosterFact(Fact):
         return info
 
     def from_screen(self, members: tuple[dict, ...], now: float, name_key: NameKey, *,
-                    partial: bool, elsewhere: set[str], limit: int) -> RosterFact:
+                    partial: bool, elsewhere: set[str], limit: int, new_round: bool = False) -> RosterFact:
         """Rebind only unique identities. Indexes can change as units move or get sold."""
         result = list(members)
         confirmed = {}
         for index, times in self.confirmed.items():
             previous = self.value[index]
             recent = {key: t for key, t in times.items() if now - t < PLAYER_PRIORITY}
+            if new_round:
+                recent.pop("stars", None)
             if not recent:
                 continue
             matches = [
@@ -109,7 +127,7 @@ class RosterFact(Fact):
                 if name_key(member["name"]) == name_key(previous["name"])
                 and normalize(member.get("form", "")) == normalize(previous.get("form", ""))
             ]
-            if not matches and partial and len(result) < limit:
+            if not matches and partial and not new_round and len(result) < limit:
                 identity = name_key(previous["name"])
                 if identity in elsewhere or any(name_key(unit["name"]) == identity for unit in members):
                     continue
@@ -119,6 +137,8 @@ class RosterFact(Fact):
                 continue
             target = matches[0]
             merged = result[target].copy()
+            if new_round and (any(key in merged for key in WORN_FIELDS) or index in self.unseen):
+                continue
             for key in ("stars", *WORN_FIELDS):
                 clock = "equipment" if key == "equipment_complete" else key
                 if clock in recent:

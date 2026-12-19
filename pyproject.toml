@@ -1,6 +1,6 @@
 [project]
 name = "jcc-yui-companion"
-version = "0.10.21"
+version = "0.10.26"
 description = "A N.E.K.O. companion plugin for the Windows PC version of 金铲铲之战."
 readme = "README.md"
 license = "Apache-2.0"
@@ -16,5 +16,5 @@ dependencies = [
 ]
 
 [tool.neko.build]
-exclude_dirs = ["N.E.K.O", "pytest-of-*", "outputs"]
+exclude_dirs = ["N.E.K.O", "pytest-of-*", "outputs", ".amp"]
 exclude_files = ["*.log", ".env", ".env.*", "*.neko-plugin"]

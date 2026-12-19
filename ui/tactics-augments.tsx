@@ -1,16 +1,10 @@
-import { useEffect, useState } from "@neko/plugin-ui"
+import { useReadingVisible } from "./tactics-kit"
 import type { TacticsState, Translate } from "./tactics-types"
 
 export function AugmentReading({ panel, t, origin }: {
   panel: NonNullable<TacticsState["augment_panel"]>; t: Translate; origin?: string
 }) {
-  const [expired, setExpired] = useState(0)
-  const until = panel.until_ms
-  useEffect(() => {
-    const timer = setTimeout(() => setExpired(until), Math.max(0, until - Date.now()))
-    return () => clearTimeout(timer)
-  }, [until])
-  if (until <= Date.now() || expired === until) return null
+  if (!useReadingVisible(panel.until_ms)) return null
   const rules = panel.rules
   const labels = ["tactics.hexLeft", "tactics.hexMiddle", "tactics.hexRight"]
   return (

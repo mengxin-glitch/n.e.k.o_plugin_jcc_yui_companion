@@ -8,18 +8,20 @@
     }
   },
   "sources": {
-    "ui/panel.tsx": "72c63d3fe2be360348c6a537458d3393f08ba2ba7bb3c9c879b249784901725c",
-    "ui/tactics-types.tsx": "fff305ddd3f74ddbd95ea5b1e84df8a967e808760a5e4b056b4c415482e6b1cc",
-    "ui/tactics-kit.tsx": "90c6a3e3004b6136cc1116d024a8280abe63a542378a08a7eec4905a9db6da4c",
-    "ui/tactics-library.tsx": "5f555c09bb147e93b992a1e98aa956abb1b90eadd52c45fe52fc8d3599bb54b7",
+    "ui/panel.tsx": "5f490f780f9cbc93e6064de03d28f3797813f9197bdb106d5ffad154afd336e7",
+    "ui/tactics-types.tsx": "100b5ecb09a96fd42498a01a797ac7ec33909bf0c995c25e1f7930cf0fa9fc9a",
+    "ui/tactics-kit.tsx": "9cc8ebd27283a61472cfa6abdc119245e11a9cbfc4c9ce307757111e3cbdae9a",
+    "ui/tactics-library.tsx": "88e8f11e5fde66dbb259f1e7ad66690ff9ae91198b19eee2afc5219218b9115d",
     "ui/tactics-lineups.tsx": "b603855773356352dcdbb3084013e6972341305d6313461055b529266f2c5f8f",
     "ui/tactics-advisor.tsx": "d4ce80ba1206ec1139ea67f3abcacaf543fdc266ba1b92ca63c25a7374f40a8c",
-    "ui/tactics-roster.tsx": "f904d5ba284c187d1de8653b00d6fdbae653205f979c2f24b664e05cb7e90c4e",
-    "ui/tactics-augments.tsx": "0afdad55aae879a0e9ec9b6740d0cf437cea546d3db858cb5697275de8519fa5",
-    "ui/tactics-shop.tsx": "31ff8761eb181dc6e8491248083c513a2754346faaef2d1de2b2e1fa397604c6",
-    "ui/tactics.tsx": "61481df01b9227c988343d945006719adb6bf11c18cad11777e77d6b89a9676c",
-    "ui/desktop.tsx": "fed8e97da6f3e579b921b66571c0bdea746e2de6b9000b23261df6ea82d30433",
-    "i18n/en.json": "7e4536563c6d4a0ed397ec5a75e9382263df2dabd15146b56151e3147301a4e4",
-    "i18n/zh-CN.json": "ba80edaba5d9250f49ffc3b0a7e0357eb4712ebdf11c75fb92880d6b5f248f87"
+    "ui/tactics-roster.tsx": "307702191fa5ac1e9f6af57107ecc7f20fbe8f58fa2fb0aba88cf4461fb69940",
+    "ui/tactics-augments.tsx": "dd8b0b951d83228cfb361e13102109530bf5a66e25d3c567681c2e2f36253fd1",
+    "ui/tactics-shop-feedback.tsx": "af17ccefc894498793edc279f9b2fe292c525b5ea2a5da522929426979871960",
+    "ui/tactics-shop.tsx": "5ea78a4974fd61b2b8d3f4d76e3e8296b2b0297468f98cd863c8de0d05fca32d",
+    "ui/tactics-next.tsx": "0b07ae5d567cc95941850e25d08b50c38abf9f3a29092e81ab6c8767005be77b",
+    "ui/tactics.tsx": "6c4b19416fd05ee3a8804cc3ed5cc3b751a924335a54cace448551ef05f02672",
+    "ui/desktop.tsx": "098c1967fc606a9a9d737d133765db22b6f9630039982ad841e32b47f3405166",
+    "i18n/en.json": "189dc80ce8033607ab08403d4263c7873005c60da964dd6df479ce6a5dfc9939",
+    "i18n/zh-CN.json": "73caae9fad2447f732e6022ef5fae6df72708b2100349aad7579774d9006d2b1"
   }
 }

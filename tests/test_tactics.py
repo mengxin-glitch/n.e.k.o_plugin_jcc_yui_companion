@@ -46,6 +46,49 @@ def gear_versions():
                            request={"champion": "前排甲", "options": ["测试战甲"]})
 
 
+def test_equipment_confirmation_is_bound_to_one_board_and_one_inventory(gear_versions):
+    game = gear_versions
+    match = game.session.match
+
+    async def check():
+        await game.panel.load_equipment(game.request)
+        token = game.panel.state()["equipment"]["confirm_token"]
+        game.tables["equipurl"]["status"] = "stale"
+        assert await game.panel.confirm_equipment(token) == {"status": "updated"}
+        game.tables["equipurl"]["status"] = "current"
+        assert await game.panel.confirm_equipment(token) == {"status": "recorded"}
+        assert await game.panel.confirm_equipment(token) == {"status": "updated"}
+        facts, _ = match.view(time.monotonic())
+        assert facts["items"] == []
+        assert facts["board"][0]["equipment"] == ["测试战甲"]
+        assert "confirm_token" not in game.panel.state()["equipment"]
+
+        match.update({"board": ({"name": "前排甲", "equipment": ["羊刀"]},),
+                      "items": ("测试战甲",)}, "player", time.monotonic())
+        await game.panel.load_equipment(game.request)
+        partial = game.panel.state()["equipment"]
+        assert partial["confirm_worn"] == ["羊刀", "测试战甲"]
+        assert await game.panel.confirm_equipment(partial["confirm_token"]) == {"status": "recorded"}
+        assert "equipment_complete" not in match.view(time.monotonic())[0]["board"][0]
+
+        units = ({"name": "前排甲", "equipment_complete": True},) * 2
+        match.update({"items": ("测试战甲",), "board": units}, "player", time.monotonic())
+        await game.panel.load_equipment(game.request)
+        result = game.panel.state()["equipment"]
+        assert "confirm_token" not in result and "多只" in result["question"]
+        match.update({"board": units[:1]}, "player", time.monotonic())
+        await game.panel.load_equipment(game.request)
+        token = game.panel.state()["equipment"]["confirm_token"]
+        match.update({"round": "3-3", "board": units[:1]}, "player", time.monotonic())
+        assert await game.panel.confirm_equipment(token) == {"status": "updated"}
+        assert game.panel.state()["equipment"] is None
+        assert match.view(time.monotonic())[0]["items"] == ["测试战甲"]
+        game.session.reset_match()
+        assert await game.panel.confirm_equipment(token) == {"status": "updated"}
+
+    asyncio.run(check())
+
+
 @pytest.mark.parametrize("change", ["stale", "replaced"])
 def test_equipment_followups_expire_when_a_contributing_table_changes(gear_versions, change):
     game = gear_versions

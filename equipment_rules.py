@@ -308,6 +308,12 @@ def suggestion(champion: Champion, item: Item, names: dict[str, list[Item]], wor
         **item.result(), "availability": availability,
         "wearable": wearable, "reasons": reasons[:4], "guide_count": guides,
     }
+    if availability == "reference" and item.kind == NORMAL and item.recipe:
+        needed = Counter(item.recipe)
+        loose_on_unit = [piece.name for piece in equipped if piece.kind == BASIC]
+        if len(loose_on_unit) == 1:
+            needed.subtract(loose_on_unit)
+        result["missing_parts"] = list((needed - components).elements())
     if availability == "craft":
         result.update(recipe=item.recipe, components_used=components_used)
     if equipped_component:

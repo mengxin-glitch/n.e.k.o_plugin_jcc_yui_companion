@@ -17,6 +17,7 @@ store.db
 /data/
 /cache/
 *.neko-plugin
+/outputs/
 *.log
 .env
 .env.*

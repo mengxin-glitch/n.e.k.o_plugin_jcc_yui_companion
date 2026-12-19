@@ -198,13 +198,14 @@ def test_capture_is_visible_during_host_delivery_and_failed_delivery_restores_th
 
 @pytest.mark.parametrize("setting", ["normal", "preview", "muted", "reported_first", "reported_after", "mute_after"])
 def test_first_place_is_delivered_once_per_match_and_respects_player_controls(monkeypatch, setting):
-    from plugin.plugins.jcc_yui_companion import coach
+    from plugin.plugins.jcc_yui_companion import coach, tactics
     from plugin.plugins.jcc_yui_companion.event_narration import NarrationSettings
     from plugin.plugins.jcc_yui_companion.tactics import TacticsPanel
 
     captures = Mock()
     clock, host, session, board = setup_observation(monkeypatch, captures)
     monkeypatch.setattr(coach, "time", observation.time)
+    monkeypatch.setattr(tactics, "time", observation.time)
     reviewer = MatchCoach(session, ReferenceQueries(session), host.logger)
     panel = TacticsPanel(session, reviewer.references)
     screen = {"view": "own_result", "evidence": "本人整局结算页", "placement_text": "#1", "result_owner": "personal_summary"}
@@ -466,17 +467,27 @@ def test_stalled_upload_releases_capture_and_only_the_retry_reaches_the_host(mon
     asyncio.run(check())
 
 
-def test_voice_playback_defers_capture_and_narration_until_the_player_can_hear(monkeypatch):
+@pytest.mark.parametrize("playback_starts", ["before_observation", "during_preparation"])
+def test_voice_playback_defers_capture_and_narration_until_the_player_can_hear(monkeypatch, playback_starts):
     captures = Mock()
     clock, host, session, board = setup_observation(monkeypatch, captures)
-    busy = Mock(return_value=True)
+    busy = Mock(return_value=playback_starts == "before_observation")
     monkeypatch.setattr(session.voice, "busy", busy)
+    prepare = board._narration_text
+
+    def prepare_during_playback(decision):
+        text = prepare(decision)
+        busy.return_value = True
+        return text
 
     async def check():
         await session.companion(action="watch", from_panel=True)
         session.record_events([{"type": "star_up", "priority": "critical", "summary": "甲升到 3 星。"}],
                               clock.now, narrate=True)
-        await board.observe_board()
+        with monkeypatch.context() as patch:
+            if playback_starts == "during_preparation":
+                patch.setattr(board, "_narration_text", prepare_during_playback)
+            await board.observe_board()
         captures.assert_not_called()
         host.push_message.assert_not_called()
         assert session.event_narration.view()["pending_count"] == 1

@@ -178,26 +178,27 @@ def checked_offers(values: dict, reported: tuple[dict, ...] | None) -> tuple[dic
     def identity(card):
         return card["name"], card.get("form")
 
-    # The model may repeat the whole row without reporting any prices. Keep
-    # each physical slot when the per-champion counts match exactly.
-    if (all("cost" not in card for card in reported)
-            and Counter(map(identity, reported)) == Counter(map(identity, cards))):
-        return cards
-    remaining = list(cards)
-    accepted = []
+    # Match explicit prices first, even if the model described the cheaper copy first.
+    remaining = dict(enumerate(cards))
+    accepted = {}
+    unpriced = Counter()
     for offer in reported:
-        matches = [card for card in remaining if identity(card) == identity(offer)]
-        if "cost" in offer:
-            matches = [card for card in matches if card.get("cost", offer["cost"]) == offer["cost"]]
-        if not matches:
+        key = identity(offer)
+        if "cost" not in offer:
+            unpriced[key] += 1
             continue
-        card = next((candidate for candidate in matches if candidate.get("cost") == offer.get("cost")), matches[0])
-        remaining.remove(card)
-        # A partial report can omit which of two same-name prices it meant.
-        if "cost" not in offer and len({match.get("cost") for match in matches}) > 1:
-            card = {key: value for key, value in card.items() if key != "cost"}
-        accepted.append(card)
-    return tuple(accepted)
+        for price in (offer["cost"], None):
+            slot = next((i for i, card in remaining.items()
+                         if identity(card) == key and card.get("cost") == price), None)
+            if slot is not None:
+                accepted[slot] = remaining.pop(slot)
+                break
+    for key, count in unpriced.items():
+        slots = [i for i, card in remaining.items() if identity(card) == key]
+        ambiguous = count < len(slots) and len({cards[i].get("cost") for i in slots}) > 1
+        for i in slots[:count]:
+            accepted[i] = {k: v for k, v in cards[i].items() if k != "cost"} if ambiguous else cards[i]
+    return tuple(accepted[i] for i in sorted(accepted))
 
 
 def shop_upgrades(facts: dict, values: dict, heroes: dict, name_key) -> list[dict]:
