@@ -19,12 +19,14 @@ def current_shop(session, now: float, facts: dict, provenance: dict) -> bool:
     at = window[0]
     if session.pending_look and now < session.pending_look.expires_at:
         return False
-    reader = session.local_board
-    if reader and reader.reading and reader.reading.observed_at > at:
-        return False
     if observation and observation.observed_at > at:
         return False
-    if provenance["shop"]["source"] == "player":
+    reading = session.local_board.reading if session.local_board else None
+    reported = provenance["shop"]["source"] == "player"
+    if reading and reading.observed_at > at:
+        # An empty scan cannot verify an old screenshot or contradict a player report.
+        return reported and not reading.values
+    if reported:
         return True
     return bool(observation and observation.observed_at == at and observation.screen
                 and observation.screen["view"] == "own_board" and observation.match_round == session.match.current_round)

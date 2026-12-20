@@ -41,6 +41,8 @@ type EventNarrationState = {
 type ChatMode = typeof chatModes[number]
 type CatalogueIssue = { resource: string; status: "stale" | "unavailable"; checked_at?: string }
 type DisplayMode = "normal" | "focus" | "fullscreen"
+type DiagnosticTone = "default" | "info" | "success" | "warning"
+type RuntimeDiagnostic = { key: string; label: string; status: string; detail: string; note?: string; tone: DiagnosticTone }
 type CompanionState = {
   voice?: { connection: string; activity: string; receipts: boolean }
   live?: {
@@ -56,9 +58,19 @@ type CompanionState = {
   look_failed?: boolean
   look_feedback?: string
   vision_acknowledged?: boolean
-  sharing_supported?: boolean
   local_test?: string
-  local_board?: { status: string }
+  figure_model?: string
+  local_board?: {
+    status: string
+    age?: number
+    round?: string
+    gold?: number
+    health?: number
+    shop?: string[]
+    item_bar?: string[]
+    equipment?: string[]
+    worn_groups?: { equipment: string[] }[]
+  }
   last_board_source?: "shared" | "window"
   last_board_age?: number
   vision_tokens?: { look: string; watch: string }
@@ -93,11 +105,66 @@ type CompanionState = {
   equipment_catalogue?: { status: "checking" | "current" | "stale" | "unavailable"; version?: string; checked_at?: string }
 }
 
+function boardReadingStatus({ state, t }: PluginSurfaceProps<CompanionState>): RuntimeDiagnostic {
+  const local = state?.local_board
+  const age = state?.last_board_age
+  const image = typeof age === "number"
+    ? t(state?.last_board_source === "shared" ? "panel.sharedBoard" : "panel.windowBoard", { seconds: age })
+    : undefined
+  const status = (tone: DiagnosticTone, title: string, detail: string, note?: string) => ({
+    key: "board", label: t("panel.diagnostic.board"), tone, status: t(`panel.diagnostic.board.${title}`), detail, note,
+  })
+  // Local OCR and the last frame shared with the model have independent clocks.
+  if (local?.status === "backend_missing" || state?.local_test === "backend_missing") {
+    return status("warning", "backendMissing", t("panel.diagnostic.board.backendMissingHint"))
+  }
+  if (local?.status === "unavailable") {
+    return status("warning", "failed", t("panel.diagnostic.board.localUnavailable"))
+  }
+  if (local?.status === "lobby") return status("info", "lobby", t("panel.lobby"))
+  if (local?.status === "reference") return status("info", "reference", t("tactics.referencePage"))
+  if (local?.status === "augments") return status("success", "augments", t("panel.diagnostic.board.augmentHint"))
+  if (local?.status === "unclear") return status("info", "unclear", t("tactics.localUnclear"), image)
+  if (local?.status === "read" && typeof local.age === "number") {
+    const facts = [
+      local.round && t("panel.diagnostic.board.round", { round: local.round }),
+      typeof local.gold === "number" && t("panel.diagnostic.board.gold", { gold: local.gold }),
+      typeof local.health === "number" && t("panel.diagnostic.board.health", { health: local.health }),
+      local.shop?.length && t("panel.diagnostic.board.shopCount", { count: local.shop.length }),
+      (local.item_bar?.length || local.equipment?.length || local.worn_groups?.length) && t("panel.diagnostic.board.gear"),
+    ].filter(Boolean)
+    if (facts.length) {
+      return status("success", "ready", t("panel.diagnostic.board.readSummary", {
+        age: local.age, facts: facts.join(" · "),
+      }), image)
+    }
+    return status("info", "unclear", t("panel.diagnostic.board.readEmpty", { age: local.age }), image)
+  }
+  if (state?.look_pending || local?.status === "reading") {
+    return status("info", "reading", t("panel.diagnostic.board.readingHint"))
+  }
+  if (state?.look_failed) {
+    return status("warning", "failed", image
+      ? t("panel.diagnostic.board.failedDetail", { evidence: image })
+      : t("panel.diagnostic.board.failedHint"))
+  }
+  if (image && typeof age === "number" && age > 15) {
+    return status("warning", "stale", t("panel.diagnostic.board.staleDetail", { evidence: image }))
+  }
+  if (state?.waiting_for_board || state?.mode === "watching") {
+    return status("info", "waiting", image
+      ? t("panel.diagnostic.board.waitingLocalHint", { evidence: image })
+      : t("panel.diagnostic.board.waitingHint"))
+  }
+  return status("default", "noData", t("panel.diagnostic.board.noDataHint"))
+}
+
 export default function Panel(props: PluginSurfaceProps<CompanionState> & { desktop?: boolean }) {
   const { state, actions, t } = props
   const [error, setError] = useState("")
   const [displayMode, setDisplayMode] = useState<DisplayMode>("normal")
   const control = actions.find((action) => action.id === "companion_control")
+  const floating = actions.find((action) => action.id === "tactics_window")
   const localTest = actions.find((action) => action.id === "test_local_board")
   const vision = actions.find((action) => action.id === "companion_vision")
   const invitation = actions.find((action) => action.id === "set_launch_invitation")
@@ -203,6 +270,123 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
     || Boolean(state?.look_status) || equipment?.status === "checking" || matchNeedsConfirmation
     || gameChat?.preference === "auto"
   )
+  const installationStatus = state?.game_installation?.status
+  const gameDiagnostic: RuntimeDiagnostic = state?.board_window_available
+    ? {
+        key: "game", label: t("panel.diagnostic.game"), tone: "success",
+        status: t("panel.diagnostic.game.boardReady"), detail: t("panel.diagnostic.game.boardReadyHint"),
+      }
+    : state?.game_detected
+      ? {
+          key: "game", label: t("panel.diagnostic.game"), tone: "info",
+          status: t("panel.diagnostic.game.launcher"), detail: t("panel.diagnostic.game.enterMatch"),
+        }
+      : installationStatus === "configured_missing"
+        ? {
+            key: "game", label: t("panel.diagnostic.game"), tone: "warning",
+            status: t("panel.installation.configured_missing"), detail: t("panel.installationHint.configured_missing"),
+          }
+        : installationStatus === "launcher_only"
+          ? {
+              key: "game", label: t("panel.diagnostic.game"), tone: "warning",
+              status: t("panel.installation.launcher_only"), detail: t("panel.installationHint.launcher_only"),
+            }
+          : installationStatus === "checking"
+            ? {
+                key: "game", label: t("panel.diagnostic.game"), tone: "info",
+                status: t("panel.installation.checking"), detail: t("panel.diagnostic.game.checkingHint"),
+              }
+            : {
+                key: "game", label: t("panel.diagnostic.game"),
+                tone: installationStatus === "not_found" ? "warning" : "default",
+                status: installationStatus === "not_found"
+                  ? t("panel.installation.not_found")
+                  : t("panel.diagnostic.game.notRunning"),
+                detail: installationStatus === "not_found"
+                  ? t("panel.diagnostic.game.installHint")
+                  : t("panel.diagnostic.game.startHint"),
+              }
+  const boardDiagnostic = boardReadingStatus(props)
+  const voiceConnection = state?.voice?.connection
+  const voiceActivity = state?.voice?.activity && state.voice.activity !== "idle"
+    ? t(`panel.voiceActivity.${state.voice.activity}`, { defaultValue: t("panel.diagnostic.voice.noActivity") })
+    : undefined
+  const voiceDiagnostic: RuntimeDiagnostic = {
+    key: "voice",
+    label: t("panel.diagnostic.voice"),
+    tone: voiceConnection === "connected" ? "success" : voiceConnection === "connecting" ? "info" : voiceConnection === "off" || voiceConnection === "other_role" ? "warning" : "default",
+    status: voiceConnection
+      ? t(`panel.voiceConnection.${voiceConnection}`, { defaultValue: t("panel.voiceConnection.unknown") })
+      : t("panel.voiceConnection.unknown"),
+    detail: voiceConnection === "off"
+      ? t("panel.diagnostic.voice.offHint")
+      : voiceConnection === "other_role"
+        ? t("panel.diagnostic.voice.otherRoleHint")
+        : voiceConnection === "connecting"
+          ? t("panel.diagnostic.voice.connectingHint")
+          : voiceConnection === "unknown" || !voiceConnection
+            ? t("panel.diagnostic.voice.unknownHint")
+            : voiceActivity ?? t("panel.diagnostic.voice.noActivity"),
+    note: state?.voice?.receipts === false && !(state.mode === "watching" && voiceConnection === "connected")
+      ? t("panel.diagnostic.voice.receiptsMissingShort")
+      : undefined,
+  }
+  const tacticalTipsMuted = narrationSettings?.muted_events.includes("tactical_tip") ?? false
+  const narrationDiagnostic: RuntimeDiagnostic = mode !== "watching"
+    ? {
+        key: "narration", label: t("panel.diagnostic.narration"), tone: "info",
+        status: t("panel.diagnostic.narration.notWatching"),
+        detail: t("panel.diagnostic.narration.notWatchingHint"),
+      }
+    : narrationSettings?.preview
+      ? {
+          key: "narration", label: t("panel.diagnostic.narration"), tone: "info",
+          status: t("panel.diagnostic.narration.preview"),
+          detail: t("panel.diagnostic.narration.previewHint"),
+        }
+      : !narrationSettings
+        ? {
+            key: "narration", label: t("panel.diagnostic.narration"), tone: "default",
+            status: t("panel.diagnostic.narration.unknown"),
+            detail: t("panel.diagnostic.narration.unknownHint"),
+          }
+      : tacticalTipsMuted
+        ? {
+            key: "narration", label: t("panel.diagnostic.narration"), tone: "warning",
+            status: t("panel.diagnostic.narration.muted"),
+            detail: t("panel.diagnostic.narration.mutedHint"),
+          }
+        : voiceConnection === "connected" && state?.voice?.receipts !== true
+          ? {
+              key: "narration", label: t("panel.diagnostic.narration"), tone: "warning",
+              status: t("panel.diagnostic.narration.receiptsMissing"),
+              detail: t("panel.diagnostic.narration.receiptsMissingHint"),
+            }
+          : voiceConnection !== "connected"
+            ? {
+                key: "narration", label: t("panel.diagnostic.narration"), tone: "info",
+                status: t("panel.diagnostic.narration.voiceOff"),
+                detail: t("panel.diagnostic.narration.voiceOffHint"),
+              }
+            : {
+                key: "narration", label: t("panel.diagnostic.narration"), tone: "success",
+                status: t("panel.diagnostic.narration.ready"),
+                detail: t("panel.diagnostic.narration.readyHint"),
+              }
+  const dedicatedPanelDiagnostic: RuntimeDiagnostic = {
+    key: "panel",
+    label: t("panel.diagnostic.panel"),
+    tone: state?.dedicated_panel_available ? "success" : state?.dedicated_panel_available === false ? "warning" : "default",
+    status: state?.dedicated_panel_available
+      ? t("panel.diagnostic.panel.registered")
+      : state?.dedicated_panel_available === false
+        ? t("panel.diagnostic.panel.unavailable")
+        : t("panel.diagnostic.panel.unknown"),
+    detail: state?.dedicated_panel_available
+      ? t("panel.diagnostic.panel.registeredHint")
+      : t("panel.diagnostic.panel.unavailableHint"),
+  }
+  const runtimeDiagnostics = [gameDiagnostic, boardDiagnostic, voiceDiagnostic, narrationDiagnostic, dedicatedPanelDiagnostic]
   const showError = (problem: Error) => setError(problem.message || t("panel.actionFailed"))
   const clearError = () => setError("")
   const personaLabel = (persona: PersonaOption) => t(`persona.${persona.id}.label`, { defaultValue: persona.label })
@@ -299,6 +483,9 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
                 {state?.role && <Text>{t("panel.role", { role: state.role })}</Text>}
               </Inline>
               <Inline gap={8} wrap>
+                {dedicatedUrl && floating && <ActionButton action={floating} values={{ action: "open" }} onResult={clearError} onError={showError}>
+                  {t("desktop.overlay")}
+                </ActionButton>}
                 {dedicatedUrl && <FileDownload href={dedicatedUrl.href} label={t("panel.openTacticsBrowser")} tone="default" />}
                 {!props.desktop && <Button tone={displayMode !== "normal" ? "success" : "default"} onClick={toggleFocusMode}>
                   {t(displayMode === "normal" ? "panel.openFocus" : "panel.exitFocus")}
@@ -314,15 +501,21 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
             ) : (
               <Text>{statusMessage}</Text>
             )}
+            <section className="jcc-runtime-diagnostics" aria-label={t("panel.diagnostic.title")}>
+              <Heading>{t("panel.diagnostic.title")}</Heading>
+              <div className="jcc-diagnostics-grid">
+                {runtimeDiagnostics.map((diagnostic) => (
+                  <div className="jcc-diagnostic" data-tone={diagnostic.tone} key={diagnostic.key}>
+                    <span>{diagnostic.label}</span>
+                    <strong>{diagnostic.status}</strong>
+                    <small>{diagnostic.detail}</small>
+                    {diagnostic.note && <small className="jcc-diagnostic-note">{diagnostic.note}</small>}
+                  </div>
+                ))}
+              </div>
+            </section>
             {state?.watch_expired && mode === "quiet" && (
               <Alert tone="info" message={t("panel.watchExpired")} />
-            )}
-            {state?.last_board_source ? (
-              <Text>{t(state.last_board_source === "shared" ? "panel.sharedBoard" : "panel.windowBoard", {
-                seconds: state.last_board_age ?? 0,
-              })}</Text>
-            ) : mode === "watching" && (
-              <Text>{t(state?.sharing_supported === false ? "panel.windowOnly" : "panel.awaitBoard")}</Text>
             )}
             {state?.mouse_passthrough_issue && (
               <Alert tone="warning" message={t(`mouse.${state.mouse_passthrough_issue}`)} />
@@ -493,19 +686,9 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
           </Card>
         )}
 
-        {state?.voice && (
+        {state?.voice && !state.voice.receipts && state.mode === "watching" && state.voice.connection === "connected" && (
           <div className="jcc-voice-status" role="status">
-            <Inline gap={8} wrap align="center">
-              <StatusBadge tone={state.voice.connection === "connected" ? "success" : "default"}>
-                {t(`panel.voiceConnection.${state.voice.connection}`)}
-              </StatusBadge>
-              {state.voice.activity !== "idle" && <strong>{t(`panel.voiceActivity.${state.voice.activity}`)}</strong>}
-              {!state.voice.receipts && (
-                <Text>{state.mode === "watching" && state.voice.connection === "connected"
-                  ? t("panel.voiceWatchHelp")
-                  : t("panel.noPlaybackReceipt")}</Text>
-              )}
-            </Inline>
+            <Text>{t("panel.voiceWatchHelp")}</Text>
           </div>
         )}
         {localTest && (
@@ -514,7 +697,10 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
               {t("panel.localTest")}
             </ActionButton>
             {state?.local_test === "ready" && <StatusBadge tone="success">{t("panel.localReady")}</StatusBadge>}
+            {state?.figure_model === "ready" && <StatusBadge tone="success">{t("panel.figureReady")}</StatusBadge>}
+            {state?.figure_model === "unavailable" && <StatusBadge tone="warning">{t("panel.figureFailed")}</StatusBadge>}
             {state?.local_test === "failed" && <StatusBadge tone="warning">{t("panel.localFailed")}</StatusBadge>}
+            {state?.local_test === "backend_missing" && <StatusBadge tone="warning">{t("panel.localBackendMissing")}</StatusBadge>}
             {state?.local_test === "checking" && <Text>{t("panel.localChecking")}</Text>}
           </Inline>
         )}
@@ -593,13 +779,15 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
                   )}
                 </StatusBadge>
               </Inline>
-              <Text>
-                {t("panel.eventNarrationSummary", {
-                  pending: narration.pending_count,
-                  deferred: narration.deferred_count,
-                  duplicates: narration.dropped_duplicates,
-                })}
-              </Text>
+              {[narration.pending_count, narration.deferred_count, narration.dropped_duplicates].every(Number.isFinite) && (
+                <Text>
+                  {t("panel.eventNarrationSummary", {
+                    pending: narration.pending_count,
+                    deferred: narration.deferred_count,
+                    duplicates: narration.dropped_duplicates,
+                  })}
+                </Text>
+              )}
               {narration.last_outcome && (
                 <Stack gap={4}>
                   <Text>{t(`panel.narrationOutcome.${narration.last_outcome.status}`)}</Text>

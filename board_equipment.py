@@ -27,7 +27,7 @@ def verified_inventory(snapshot: dict, slots: list[str], equipment: dict, name_k
 
 
 def observed_assignment(previous: dict, snapshot: dict, equipment: dict, name_key: NameKey) -> dict | None:
-    """Match one new worn item to the exact loose slots lost on a verified own-board frame."""
+    """Account for one new item using the bag and, for a craft, the same holder's component."""
     if not previous.get("round") or snapshot.get("round") != previous["round"]:
         return None
     spent = {}
@@ -57,18 +57,29 @@ def observed_assignment(previous: dict, snapshot: dict, equipment: dict, name_ke
         after = Counter(map(name_key, member["equipment"]))
         if before == after:
             continue
-        if not (before or old.get("equipment_complete")) or before - after or (after - before).total() != 1:
+        added = after - before
+        if not (before or old.get("equipment_complete")) or added.total() != 1:
             return None
-        changes.append((member["name"], next(iter(after - before))))
+        removed = before - after
+        if removed:
+            # Completing a worn component replaces it in place. A missing finished
+            # item or an ambiguous set of worn parts cannot explain that change.
+            if field != "components" or used.total() != 1 or removed.total() != 1:
+                return None
+            basics = {name_key(row["name"]) for row in equipment.values()
+                      if row.get("type") == BASIC and row.get("name")}
+            if Counter(part for part in before.elements() if part in basics) != removed:
+                return None
+        changes.append((member["name"], next(iter(added)), removed))
     if len(changes) != 1:
         return None
-    champion, added = changes[0]
+    champion, added, worn_part = changes[0]
     candidates = [row for row in equipment.values() if row.get("type") == NORMAL and name_key(row.get("name", "")) == added]
     if len(candidates) != 1:
         return None
     item = candidates[0]
     recipe = equipment_recipe(item, equipment) if field == "components" else [item["name"]]
-    if Counter(map(name_key, recipe)) != used:
+    if Counter(map(name_key, recipe)) != used + worn_part:
         return None
     return {"champion": champion, "item": item["name"], "field": field}
 

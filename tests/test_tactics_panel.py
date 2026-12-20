@@ -118,6 +118,17 @@ def test_guides_with_coordinates_get_a_board_and_unreadable_ones_do_not():
     assert board_positions([({"location": "1,1"}, {"hero": "甲"}), ({"location": "1,1"}, {"hero": "乙"})]) == []
 
 
+def test_guide_pet_without_catalogue_entry_reserves_a_tile_but_cannot_be_bought():
+    rows = {"1": {"detail": {"line_name": "测试", "hero_location": [
+        {"hero_id": "100", "location": "1,1"}, {"hero_id": "999", "location": "1,2", "chess_type": "pet"},
+        {"hero_id": "101", "location": "1,3", "chess_type": "pet"},
+    ]}}}
+    guide = lineup_records(rows, {"100": {"name": "安妮"}, "101": {"name": "魔像"}}, {}, SEASON)[0].result()
+    assert guide["units"] == ["安妮"]
+    assert [u["hero"] for u in guide["board"]] == ["安妮", "召唤物", "魔像"]
+    assert guide["board"][1]["unlisted_pet"]
+
+
 def test_large_guide_includes_the_thirteenth_position_and_its_items():
     heroes = {str(100 + n): {"name": f"弈子{n}"} for n in range(13)}
     positions = [

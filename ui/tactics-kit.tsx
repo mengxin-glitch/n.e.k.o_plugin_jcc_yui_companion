@@ -1,5 +1,19 @@
 import { ActionButton, Inline, useEffect, useState } from "@neko/plugin-ui"
-import type { Section, Translate, ExplainProps } from "./tactics-types"
+import type { Section, Translate, ExplainProps, TacticsState } from "./tactics-types"
+
+export function scanHint(state: TacticsState, t: Translate) {
+  const info = state.scan
+  if (!info?.reason) return ""
+  const why = info.reason
+  const message = why === "window" ? t("tactics.scanForeground")
+    : why === "perspective" ? t("tactics.scanPerspective")
+    : why === "request" ? t("panel.diagnostic.board.reading")
+    : why === "unclear" ? t("tactics.localUnclear")
+    : why === "unreadable_choices" ? t("tactics.hexMissing")
+    : why === "ocr_error" ? t("tactics.localUnavailable")
+    : t(`look.${why}`, { defaultValue: t("tactics.localWaiting") })
+  return info.last_success == null ? message : message + " · " + t("tactics.scanLast", { age: info.last_success })
+}
 
 export function useReadingVisible(deadline: number) {
   const [expired, setExpired] = useState(0)

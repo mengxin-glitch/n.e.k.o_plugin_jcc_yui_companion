@@ -42,6 +42,7 @@ def check_wearers(snapshot: dict, screen: dict, values: dict, heroes: dict, name
                   previous: GearReading | None, context: tuple, observed_at: float) -> GearReading:
     """Use an exact-frame location or a second, independently observed unique loadout."""
     markers = screen.pop("wearers", [])
+    located = {name_key(marker["name"]) for marker in markers}
     groups = values.get("worn_groups", [])
     names = [champion_name_and_form(row["name"]) for row in heroes.values() if row.get("name")]
     known = {name_key(name) for name, _ in names}
@@ -86,10 +87,17 @@ def check_wearers(snapshot: dict, screen: dict, values: dict, heroes: dict, name
                 if _claims(group, name_key) != gear:
                     uncertain.append(unit["name"])
                     continue
+                if snapshot.get("round"):
+                    claims[identity] = group
             else:
+                # A marker for another unit doesn't disqualify this one. Never
+                # override a conflicting position or borrow a marked health bar.
+                if name in located or loadouts[gear] != 1 or not snapshot.get("round"):
+                    uncertain.append(unit["name"])
+                    continue
                 matches = [row for row in groups if _claims(row, name_key) == gear]
-                if (markers or len(matches) != 1 or matches[0].get("crowded")
-                        or loadouts[gear] != 1 or not snapshot.get("round")):
+                if (len(matches) != 1 or matches[0].get("crowded")
+                        or any(_near(marker, matches[0]) for marker in markers)):
                     uncertain.append(unit["name"])
                     continue
                 candidate = matches[0]

@@ -185,6 +185,12 @@ class CompanionSession:
         self.event_narration.retire_tips()
         self.recent_events = tuple(event for event in self.recent_events if event["type"] != "tactical_tip")
 
+    def retire_shop_decisions(self):
+        if self.pending_tip and self.pending_tip.decision.topic == "upgrade":
+            self.retire_tips()
+        if self.last_decision and self.last_decision.decision.topic in ("shop", "upgrade"):
+            self.last_decision = None
+
     def offer_tip(self, decision: Decision, observation: ScreenObservation, now: float, *,
                   pressure: bool = False, current=None) -> dict | None:
         lifetime = SCREEN_INVENTORY_TTL if decision.topic == "upgrade" else SCREEN_OBSERVATION_SECONDS
@@ -291,6 +297,8 @@ class CompanionSession:
             role = settings.get("role_name", "YUI")
             if not valid_role_name(role):
                 return False
+            if self.role != role.strip() and self.local_board:
+                self.local_board.clear()
             self.role = role.strip()
             interval = settings.get("watch_interval_seconds")
             if type(interval) is int:
@@ -418,6 +426,8 @@ class CompanionSession:
         for event in events:
             if event.get("type") in MATCH_OUTCOMES:
                 self.match_outcome = "zero_health" if event["type"] == "match_loss" else event["type"]
+                if self.local_board:
+                    self.local_board.clear()
                 self.event_narration.settle_match()
                 self.recent_events = ()
                 events = [event]
@@ -863,7 +873,9 @@ class CompanionSession:
                 invitation = self.invitation
                 if from_panel and not self.match_needs_confirmation:
                     result["vision_tokens"] = self._panel_tokens.copy()
-                if self.local_board and (reading := self.local_board.view(now, for_chat=not from_panel)):
+                if self.local_board and (reading := self.local_board.view(
+                    now, for_chat=not from_panel, for_panel=from_panel,
+                )):
                     result["local_board"] = reading
                     if not from_panel and any(reading.get(field) for field in ("guide_units", "guide_options", "worn_groups", "item_bar")):
                         result["chat_names"] = chat_names_for(self.local_board.catalogue.cached_season())

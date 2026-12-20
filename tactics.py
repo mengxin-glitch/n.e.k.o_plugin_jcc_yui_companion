@@ -18,6 +18,7 @@ from .catalogue_art import illustrated_entries
 from .catalogue_entries import NameKey, canonical_name, name_key_for
 from .equipment import cached_equipment, clean_request, equipment_facts
 from .equipment_feedback import assignment, can_report, panel_equipment
+from .knowledge import OfficialKnowledge
 from .match_roster import equipment_icons, guide_cards, local_lineups, recorded_roster, roster_cards
 from .personas import PERSONAS
 from .prompts import EXPLANATION_GUIDE
@@ -404,7 +405,7 @@ class TacticsPanel:
             result = report_shop(self.session, self.references.catalogue, time.monotonic(), token, status, gold,
                                  slots=slots, reserve_gold=reserve_gold, bench_slots=bench_slots)
             if result == "ok":
-                self._retire_shop_decisions()
+                self.session.retire_shop_decisions()
             return {"status": result}
 
     def state(self) -> dict:
@@ -467,6 +468,8 @@ class TacticsPanel:
                 **session.match_status(now, provenance),
                 "role": session.role,
                 "local_board": reading,
+                "scan": reader.diagnostics(now) if reader and reading else None,
+                "figures": reader.figure_panel(now, wall_time()) if reader and show_roster else None,
                 "guide": guide,
                 "augment_panel": augment_panel,
                 "worn_until_ms": deadline if has_gear else 0,
@@ -525,7 +528,7 @@ class TacticsPanel:
                 "reaction_delivery": self._current_delivery(),
             }
 
-    async def load_lineups(self, mode: str, query: str = "") -> dict:
+    async def load_lineups(self, mode: str, query: str = "", page: int = 1) -> dict:
         session = self.session
         query = " ".join(query.split())[:LINEUP_QUERY_LIMIT] if isinstance(query, str) else ""
         if mode == "search" and not query:
@@ -545,6 +548,7 @@ class TacticsPanel:
             async with asyncio.timeout(10):
                 result = await self.references.catalogue.lookup(
                     "lineup", [query] if mode == "search" else [], board=board if mode == "fit" else None,
+                    page=page if type(page) is int and page > 0 else 1,
                 )
         except TimeoutError:
             result = {"status": "unavailable"}
@@ -557,6 +561,9 @@ class TacticsPanel:
             "query": query,
             "status": status,
             "entries": local_lineups(entries, self.references.catalogue),
+            "total": result.get("total", len(entries)),
+            "page": result.get("page", 1),
+            "pages": result.get("pages", 1),
             "bundled": result.get("bundled", False),
             "season": result.get("season"),
             "version": result.get("version"),
@@ -574,7 +581,7 @@ class TacticsPanel:
             self._fit_basis = (generation, board) if mode == "fit" else None
             self.lineups = lineups
             self._lineup_revisions = self._preview_stamp() if entries and not lineups["stale"] else {}
-        if mode == "fit" and status == "ok" and session.auto_explain:
+        if mode == "fit" and status == "ok" and session.auto_explain and page == 1:
             self.explain("lineup", automatic=True)
         return {"status": status}
 
@@ -689,6 +696,8 @@ class TacticsPanel:
             search_number = self._search_number
         if not query:
             result = {"status": "query_required"}
+        elif category == "augment" and isinstance(self.references.catalogue, OfficialKnowledge):
+            result = self.references.catalogue.local_augments(query) or {"status": "unavailable"}
         else:
             result = await self.references.knowledge(category=category, names=[query])
         entries = [
@@ -848,23 +857,16 @@ class TacticsPanel:
             if entry is None:
                 return {"status": "not_found"}
             if not target or target.get("lineup_id") != lineup_id:
-                self._retire_shop_decisions()
+                self.session.retire_shop_decisions()
                 self._target_stale = bool(current.get("stale") and entry in entries)
             self.target = (session.match_id, entry)
             self._target_version = version
             self._target_revisions = revisions
         return {"status": "ok", "name": entry.get("name")}
 
-    def _retire_shop_decisions(self):
-        session = self.session
-        if session.pending_tip and session.pending_tip.decision.topic == "upgrade":
-            session.retire_tips()
-        if session.last_decision and session.last_decision.decision.topic in ("shop", "upgrade"):
-            session.last_decision = None
-
     def clear_target(self) -> dict:
         with self.session.lock:
-            self._retire_shop_decisions()
+            self.session.retire_shop_decisions()
             self._target_stale = False
             self.target = None
             self._target_version = ""

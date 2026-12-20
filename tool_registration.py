@@ -10,6 +10,7 @@ from .advisor import MATCH_FACT_TOPICS, advice_facts, topic_facts
 from .advisor import TOOL_PARAMETERS as ADVISOR_PARAMETERS
 from .advisor import clean_request as clean_advisor_request
 from .augment_pool import TOOL_PARAMETERS as AUGMENT_POOL_PARAMETERS
+from .bilibili import BilibiliSearch
 from .chat_results import chat_result
 from .game_chat import CHAT_GAME_PARAMETER, CHAT_MODE_PARAMETER
 from .knowledge import TOOL_PARAMETERS as KNOWLEDGE_PARAMETERS
@@ -31,6 +32,7 @@ from .tool_copy import (
     COMPANION_TOOL_DESCRIPTION,
     KNOWLEDGE_TOOL_DESCRIPTION,
     POOL_TOOL_DESCRIPTION,
+    VIDEOS_TOOL_DESCRIPTION,
 )
 
 if TYPE_CHECKING:
@@ -46,6 +48,19 @@ COACH_TOOL = "jcc_coach"
 POOL_TOOL = "jcc_pool"
 AUGMENT_POOL_TOOL = "jcc_augment_pool"
 ADVISOR_TOOL = "jcc_advisor"
+VIDEOS_TOOL = "jcc_videos"
+
+VIDEOS_PARAMETERS = {
+    "type": "object",
+    "properties": {
+        "query": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "要找的阵容、主 C、弈子或实战问题。已经看过棋盘时可省略，沿用当前目标。",
+        },
+    },
+    "additionalProperties": False,
+}
 
 TOOL_PARAMETERS = {
     "type": "object",
@@ -95,6 +110,7 @@ def register_tools(
     plugin: NekoPluginBase, session: CompanionSession, references: ReferenceQueries, match_coach: MatchCoach,
 ):
     live = session.live
+    video_search = BilibiliSearch()
 
     @wraps(session.companion)
     async def chat_companion(**arguments):
@@ -150,6 +166,33 @@ def register_tools(
     @wraps(references.advise)
     async def advisor_reply(**arguments):
         return chat_result(await references.advise(**arguments))
+
+    async def videos_reply(query: str = "", **_):
+        query = " ".join(query.split())[:40] if isinstance(query, str) else ""
+        if not query:
+            with session.lock:
+                facts, _ = session.match.advice_view(time.monotonic())
+                targets = list(facts.get("targets", ()))
+                board = [
+                    member.get("name", "")
+                    for member in facts.get("board", ())
+                    if isinstance(member, dict) and member.get("name")
+                ]
+            query = " ".join(dict.fromkeys(targets + board)[:3])
+        if not query:
+            return {
+                "status": "query_required",
+                "message": "先让我看一眼当前棋盘，或者说出想找的阵容、主 C 或弈子。",
+                "answer_guide": session.reply_guide(live=True),
+            }
+        result = await video_search.search(query)
+        return {
+            **result,
+            "answer_guide": (
+                session.reply_guide(live=True)
+                + "先说明视频对应的阵容或问题，再列出少量标题和链接。视频只作参考，不能替代当前局面的判断。"
+            ),
+        }
 
     plugin.register_llm_tool(
         name=TOOL_NAME,
@@ -207,6 +250,17 @@ def register_tools(
             ADVISOR_TOOL, advisor_reply, budget=READ_ONLY_BUDGET_SECONDS,
             parameters=ADVISOR_PARAMETERS, cache_context=advisor_cache_context, cache_version=reference_version,
             on_answer=references.remember_advice,
+        ),
+        timeout=14,
+        role=session.role,
+    )
+    plugin.register_llm_tool(
+        name=VIDEOS_TOOL,
+        description=VIDEOS_TOOL_DESCRIPTION,
+        parameters=VIDEOS_PARAMETERS,
+        handler=live.wrap(
+            VIDEOS_TOOL, videos_reply, budget=READ_ONLY_BUDGET_SECONDS,
+            parameters=VIDEOS_PARAMETERS, cache_version=reference_version,
         ),
         timeout=14,
         role=session.role,

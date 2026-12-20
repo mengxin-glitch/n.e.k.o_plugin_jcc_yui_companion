@@ -20,6 +20,7 @@ from .prompts import (
     OBSERVATION_GUIDE,
     OBSERVATION_HEADER,
     SHARED_OBSERVATION_GUIDE,
+    WEARER_POSITION_GUIDE,
 )
 from .shared_screen import CHECK_INTERVAL, MIN_COMMENT_INTERVAL, major_change, read_shared_board
 
@@ -165,7 +166,7 @@ class BoardObservation:
                 return
             player_busy = session.conversation_busy(now)
             if request is None and session.waiting_for_analysis(now):
-                if session.mode == "watching" and session.local_board and not player_busy:
+                if session.mode == "watching" and session.local_board:
                     session.local_board.schedule()
                 return
             session.expire_tip(now)
@@ -184,17 +185,16 @@ class BoardObservation:
             if not narrating and request is None:
                 if session.mode != "watching":
                     return
-                if not allow_reply:
-                    if session.local_board and not player_busy:
+                if not allow_reply or player_busy:
+                    if session.local_board:
                         session.local_board.schedule()
+                    if player_busy and allow_reply and not early:
+                        self._postpone_automatic_watch(now)
                     return
-                if early and now < session.next_shared_check and session.local_board and not player_busy:
+                if early and session.local_board and (now < session.next_shared_check or not session.last_frame
+                                                       or not session.vision_acknowledged):
                     session.local_board.schedule()
                 if early and (now < session.next_shared_check or not session.last_frame or not session.vision_acknowledged):
-                    return
-                if player_busy:
-                    if not early:
-                        self._postpone_automatic_watch(now)
                     return
                 if early:
                     session.next_shared_check = now + CHECK_INTERVAL
@@ -248,6 +248,9 @@ class BoardObservation:
                     return
             frame = shared or await asyncio.to_thread(capture_game, session.game_executable)
             if frame is None:
+                with session.lock:
+                    if session.local_board and self._still_wanted(key, request):
+                        session.local_board.capture_missed("window")
                 return
             captured_at = shared.observed_at if shared else time.monotonic()
             scan = None
@@ -313,6 +316,10 @@ class BoardObservation:
                 prompt += SHARED_OBSERVATION_GUIDE if shared else "这是刚取得的游戏窗口快照。"
                 prompt += OBSERVATION_GUIDE
                 if request is None:
+                    if reader and shared is None and scan is not None:
+                        positions = reader.wearer_positions(observation, time.monotonic())
+                        if positions:
+                            prompt += WEARER_POSITION_GUIDE.format(positions="、".join(f"({x},{y})" for x, y in positions))
                     prompt += AUTOMATIC_OBSERVATION_GUIDE
                 elif request.question:
                     prompt += f"玩家想确认的棋盘问题是「{request.question}」。请先回答这个问题。"
@@ -353,11 +360,16 @@ class BoardObservation:
                         session.next_watch = time.monotonic() + AUTOMATIC_RETRY_SECONDS
         except MouseBusy:
             with session.lock:
-                if request and self._still_wanted(key, request):
-                    request.status = LookStatus.MOUSE_BUSY
+                if self._still_wanted(key, request):
+                    if session.local_board:
+                        session.local_board.capture_missed("mouse_busy")
+                    if request:
+                        request.status = LookStatus.MOUSE_BUSY
         except CaptureUnavailable as error:
             with session.lock:
                 if self._still_wanted(key, request):
+                    if session.local_board:
+                        session.local_board.capture_missed(str(error.status))
                     if request:
                         request.status = error.status
                     else:

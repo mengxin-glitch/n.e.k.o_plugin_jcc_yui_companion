@@ -150,6 +150,7 @@ REFERENCE_GUIDE = (
 )
 
 WEARER_GUIDE = (
+    "unit_candidates 是本局棋子外观相似的候选，仅供复核。不能据此填写身份、星级、阵营或装备，也不要当作持牌依据。"
     "worn_groups 是同一血条下读到的装备图标，位置按左上角起算的百分数表示。单凭图标不能确定敌我或归属。"
     "crowded 表示相邻血条太近，穿戴者待确认。unverified_wearers 中的穿戴者待核对，装备依据 facts 中的记录和玩家刚才的更正。"
 )
@@ -269,7 +270,8 @@ OBSERVATION_GUIDE = (
     "即使只请你说一眼画面，也先用 jcc_coach 的 position 核对本次观察。"
     "战斗中棋子会走动，画面上下、距离和血条颜色不能单独确认敌我。"
     "阵容推荐、阵容详情或战绩回顾用 reference，省略 snapshot。"
-    "自己备战时，能看清穿装弈子的血条中心，就在 screen_context.wearers 按名字填写 x、y 百分数，同时报 board 里的装备。"
+    "自己备战时，能独立看清弈子身份和血条中心，就在 screen_context.wearers 按名字填写 x、y 百分数，"
+    "包括未穿装的弈子，并把同一弈子填入 board。只报看清的装备，不用旧候选猜名字。"
     "自己的备战棋盘用 own_board。有玩家参战的战斗用 own_combat，明确归属的棋子分别填 own_units 和 opponent_units。"
     "主动侦察其他玩家时用 opponent_board，所见对手棋子填 opponent_units，尽量带上能看清的星级和装备。"
     "返回 matchup 时按 threat_summary 和 next 回答，主力是推测。只描述能确认的站位，避免猜具体格子。"
@@ -293,6 +295,11 @@ OBSERVATION_GUIDE = (
     "明确指前一次配装问题时用 equipment.follow_up。最新确认的名字优先。"
     "追牌时只能更新确实在图中看清的张数，追哪张和目标星级由玩家决定。"
     "要查某条羁绊的效果或其他赛季资料时，用 jcc_knowledge 核对。"
+)
+
+WEARER_POSITION_GUIDE = (
+    "本图独立血条的候选中心（x%,y%）为{positions}。仅在确认我方备战后用它们定位，"
+    "逐个核对附近的弈子和装备，看不清的跳过。坐标本身不能证明身份或阵营。"
 )
 
 AUTOMATIC_OBSERVATION_GUIDE = (

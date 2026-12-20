@@ -13,6 +13,16 @@ https://github.com/Project-N-E-K-O/N.E.K.O
 The dedicated panel reuses the plugin's ui/panel.tsx and ui/tactics.tsx.
 Generated frontend assets can be reproduced with scripts/build-desktop.mjs.
 
+The local test package includes DINOv2 Small, a vision feature encoder by
+Meta AI, in the quantized ONNX conversion provided by Xenova.
+Upstream model https://huggingface.co/facebook/dinov2-small
+Upstream license https://github.com/facebookresearch/dinov2/blob/main/LICENSE
+The upstream card specifies Apache-2.0. A copy is included in LICENSE.
+Conversion https://huggingface.co/Xenova/dinov2-small/blob/c2bb04a51fab207c420665f1946016107bffc701/onnx/model_quantized.onnx
+The conversion card names the upstream model and has no separate license field.
+The file is renamed to models/dinov2-small-int8.onnx without changing its bytes.
+SHA-256 3afdc8bc63b50558d6e5770f5b799bb82455c2311183a2de43803f343a29d917
+
 The navigation icons in static/navigation.css are from Element Plus Icons.
 The MIT License (MIT)
 

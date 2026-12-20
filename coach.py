@@ -233,6 +233,9 @@ class MatchCoach:
             remember_topic = requested
             first_screen_read = False
             if screen is not None:
+                # The gear verifier consumes the markers. Keep the independent labels
+                # only until the perspective, board and round have passed validation.
+                figure_markers = screen.get("wearers", [])
                 prepared = prepare_screen(
                     session, self.logger, screen, snapshot, observation_id=observation_id,
                     shared_question=shared_question, focus=focus, remembered=remembered, now=now, reply_guide=reply_guide,
@@ -310,7 +313,7 @@ class MatchCoach:
                     last_round and reported_round and reported_round != last_round
                     and not local_values
                 )):
-                    session.local_board.clear()
+                    session.local_board.clear(keep_figures=True)
             if resolving_round:
                 session.clear_match_confirmation()
             if source != "screen" and snapshot.get("star_updates") and purchase_status not in ("already_recorded", "recount"):
@@ -354,6 +357,16 @@ class MatchCoach:
                     session.local_board.gear_reading = prepared.gear
                 observation.screen = screen
                 observation.match_round = match.current_round
+                if (session.local_board and screen["view"] == "own_board" and not disputed_bar
+                        and not screen.get("unverified_wearers") and not screen.get("board_basis")
+                        and provenance.get("board", {}).get("source") != "player"):
+                    session.local_board.locate_figures(
+                        observation, figure_markers, snapshot.get("board"), snapshot.get("round"), now,
+                    )
+            if screen is not None and screen["view"] == "own_board" and session.local_board:
+                local = session.local_board.view(now, for_chat=True)
+                if local and local.get("unit_candidates"):
+                    local_values = {**local_values, "unit_candidates": local["unit_candidates"]}
             conflicts = match.number_conflicts()
             if not example and facts.get("shop") and not current_shop(session, now, facts, provenance):
                 facts.pop("shop")
@@ -391,6 +404,8 @@ class MatchCoach:
             result["atmosphere"] = hint
         if screen is not None:
             result["screen"] = screen
+            if local_values.get("unit_candidates"):
+                result["unit_candidates"] = local_values["unit_candidates"]
             if local_values.get("augment_cards"):
                 result["augment_cards"] = local_values["augment_cards"]
             if local_values.get("worn_groups"):

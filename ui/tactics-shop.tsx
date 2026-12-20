@@ -6,7 +6,7 @@ import type { EquipmentAction, ExplainProps, TacticsState, Translate } from "./t
 type Plan = NonNullable<TacticsState["shop_plan"]>
 type ShopProps = { state: TacticsState; action?: EquipmentAction; explain: ExplainProps; origin?: string }
 
-function orderTitle(plan: Plan, t: Translate) {
+export function orderTitle(plan: Plan, t: Translate) {
   if (plan.gold == null) return t("tactics.planGold")
   const first = plan.buys[0]
   if (!first) return t("tactics.shopHold")

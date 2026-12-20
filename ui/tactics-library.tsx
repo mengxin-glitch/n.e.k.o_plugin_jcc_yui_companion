@@ -38,8 +38,8 @@ export function EquipmentCard({ action, result: current, origin, t, onResult, on
   const unit = matches.length === 1 ? matches[0] : undefined
   const confirmed = unit?.confirmed_fields?.includes("equipment")
   const worn = unit && (gearLive || confirmed) ? unit.items : []
-  const icon = (name: string, size = 28) => {
-    const url = result?.icons?.[name]
+  const icon = (name: string, size = 28, wornUrl?: string | null) => {
+    const url = wornUrl || result?.icons?.[name]
     return <span className="jcc-gear-piece">
       {url && <img src={origin ? new URL(url, origin).href : url} width={size} height={size} alt=""
         onError={event => { event.currentTarget.hidden = true }} />}{name}
@@ -87,7 +87,7 @@ export function EquipmentCard({ action, result: current, origin, t, onResult, on
           {(first || !inventory.length) && result.reason && <div className="jcc-gear-why">{result.reason}</div>}
           {target && <div className="jcc-gear-record">
             <span>{t("tactics.gearOn", { name: target.champion })}</span>
-            <strong>{worn.length ? worn.map((item, index) => <span key={index}>{icon(item.name, 24)}</span>)
+            <strong>{worn.length ? worn.map((item, index) => <span key={index}>{icon(item.name, 24, item.url)}</span>)
               : t(matches.length > 1 ? "tactics.gearMultiple"
                 : unit?.equipment_complete && (gearLive || confirmed) ? "tactics.gearEmpty" : "tactics.gearUnknown")}
               {!!worn.length && !unit?.equipment_complete && <small>{t("tactics.gearPartial")}</small>}

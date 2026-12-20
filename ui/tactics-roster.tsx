@@ -3,11 +3,28 @@ import { BoardGrid } from "./tactics-lineups"
 import { useReadingVisible } from "./tactics-kit"
 import type { BoardUnit, RosterGroup, TacticsState, Translate } from "./tactics-types"
 
+function useRosterVisibility(group: RosterGroup) {
+  const deadline = group.until_ms
+  const gearDeadline = group.gear_until_ms ?? deadline
+  const showGroup = useReadingVisible(deadline)
+  const separateGear = useReadingVisible(gearDeadline < deadline ? gearDeadline : 0)
+  return { showGroup, showGear: gearDeadline >= deadline ? showGroup : separateGear }
+}
+
+function visibleGear(unit: RosterGroup["members"][number], showGear: boolean, t: Translate) {
+  const current = showGear || unit.confirmed_fields?.includes("equipment")
+  const items = current ? unit.items ?? [] : []
+  const label = items.length ? items.map(item => item.name).join(" · ")
+    : t(current && unit.equipment_complete ? "tactics.roster.empty" : "tactics.roster.unknown")
+  return { items, label }
+}
+
 export function ArenaRow({ group, location, t, origin }: {
   group: RosterGroup; location: "board" | "bench"; t: Translate; origin?: string
 }) {
-  const fresh = useReadingVisible(group.until_ms)
-  if (!fresh || !group.members.length) return null
+  const { showGroup, showGear } = useRosterVisibility(group)
+  if (!showGroup || !group.members.length) return null
+  const source = (url: string) => origin ? new URL(url, origin).href : url
   return (
     <span className="jcc-arena-row" data-location={location}>
       <span className="jcc-arena-label">
@@ -17,13 +34,20 @@ export function ArenaRow({ group, location, t, origin }: {
       <span className="jcc-arena-pieces">
         {group.members.map((unit, index) => {
           const name = [unit.form, unit.name].filter(Boolean).join(" ")
+          const { items, label } = visibleGear(unit, showGear, t)
           return (
-            <span className="jcc-piece" key={`${index}-${name}`} title={name}>
+            <span className="jcc-piece" key={`${index}-${name}`} title={`${name} · ${label}`}>
               {unit.stars && <b>{"★".repeat(unit.stars)}</b>}
               {unit.portrait_url && <img alt="" key={unit.portrait_url}
-                src={origin ? new URL(unit.portrait_url, origin).href : unit.portrait_url}
+                src={source(unit.portrait_url)}
                 onError={event => { event.currentTarget.style.display = "none" }} />}
               <span>{name}</span>
+              {!!items.length && <span className="jcc-piece-gear">
+                {items.map((item, slot) => item.url && (
+                  <img key={`${slot}-${item.url}`} src={source(item.url)} alt={item.name}
+                    onError={event => { event.currentTarget.style.display = "none" }} />
+                ))}
+              </span>}
             </span>
           )
         })}
@@ -35,11 +59,7 @@ export function ArenaRow({ group, location, t, origin }: {
 export function UnitGroup({ group, location, t, origin }: {
   group: RosterGroup; location: "board" | "bench" | "guide"; t: Translate; origin?: string
 }) {
-  const deadline = group.until_ms
-  const gearDeadline = group.gear_until_ms ?? deadline
-  const showGroup = useReadingVisible(deadline)
-  const separateGear = useReadingVisible(gearDeadline < deadline ? gearDeadline : 0)
-  const showGear = gearDeadline >= deadline ? showGroup : separateGear
+  const { showGroup, showGear } = useRosterVisibility(group)
   if (!group.members.length || !showGroup) return null
   const source = (url: string) => origin ? new URL(url, origin).href : url
   return (
@@ -55,8 +75,7 @@ export function UnitGroup({ group, location, t, origin }: {
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(172px, 100%), 1fr))", gap: "6px" }}>
         {group.members.map((unit, index) => {
-          const keepItems = showGear || unit.confirmed_fields?.includes("equipment")
-          const items = keepItems ? unit.items : []
+          const { items, label } = visibleGear(unit, showGear, t)
           return (
             <div key={`${index}-${unit.name}-${unit.form ?? ""}`} className="jcc-unit-card"
               style={{ display: "flex", gap: "9px", minWidth: 0, alignItems: "center", padding: "8px", background: "#18262e",
@@ -80,7 +99,7 @@ export function UnitGroup({ group, location, t, origin }: {
                       {item.name}
                     </span>
                   ))}
-                  {!items.length && t(keepItems && unit.equipment_complete ? "tactics.roster.empty" : "tactics.roster.unknown")}
+                  {!items.length && label}
                   {unit.confirmed_fields?.length && (
                     <span style={{ color: "#8ee3cf" }}>{t("tactics.playerConfirmed", {
                       fields: unit.confirmed_fields.map(field => t(`tactics.confirmed.${field}`)).join(" · "),

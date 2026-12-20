@@ -48,6 +48,9 @@ export type Lineup = {
 type LineupResult = {
   mode: "fit" | "browse" | "search"
   query?: string
+  page?: number
+  pages?: number
+  total?: number
   status: "ok" | "not_found" | "needs_board" | "unavailable" | "updated"
   entries: Lineup[]
   season?: string
@@ -86,6 +89,7 @@ type ShopReport = {
 }
 export type ShopInputs = Partial<Record<"gold" | "reserve_gold" | "bench_slots", number>>
 export type TacticsState = {
+  scan?: { reason: string; last_success: number | null; counts: Record<string, number> } | null
   roster?: { board?: RosterGroup; bench?: RosterGroup }
   guide?: (RosterGroup & {
     steps?: { step: number; level?: number; units: string[] }[]
@@ -98,8 +102,14 @@ export type TacticsState = {
       comparison?: { name: string; tags: string[]; notes: string[] }[] }
   } | null
   worn_until_ms?: number
+  figures?: {
+    status: "unavailable" | "ready" | "catalogue" | "bars" | "obscured"
+    token?: string; round?: string; known?: number; held?: boolean; learned?: string[]
+    names?: string[]; until_ms?: number; live_until_ms?: number
+    positions?: { x: number; y: number; name?: string; confirmed?: string }[]
+  } | null
   local_board?: {
-    status: "waiting" | "reading" | "unavailable" | "read" | "lobby" | "reference" | "augments"
+    status: "waiting" | "reading" | "unavailable" | "backend_missing" | "unclear" | "read" | "lobby" | "reference" | "augments"
     age?: number
     gold?: number
     health?: number

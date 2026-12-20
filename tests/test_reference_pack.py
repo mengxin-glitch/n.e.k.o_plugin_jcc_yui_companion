@@ -200,6 +200,70 @@ def test_roster_retains_duplicates_forms_and_known_empty_slots_without_inventing
     assert not panel.state()["roster"]
 
 
+def test_new_patch_uses_only_unchanged_augment_art_without_reusing_old_effects(setup):
+    _, client, _, _ = setup
+    pack = client.pack
+    row = {"name": "经济强化", "level": "2", "icon": "art", "desc": "获得1金币"}
+    pack.tables["hexurl"] = {"1": row}
+    pack.augment_tiles["art"] = b"image"
+    update = replace(pack.season, version="19.19.3")
+    live = {"1": {**row, "desc": "获得2金币"}}
+    assert pack.live_augment_tiles(update, live) == {"art": b"image"}
+    assert not pack.live_augment_tiles(replace(update, season_id="S21"), live)
+    assert not pack.live_augment_tiles(replace(update, mode="20"), live)
+    for field in ("name", "level", "icon"):
+        assert not pack.live_augment_tiles(update, {"1": {**row, field: "changed"}})
+    assert not pack.live_augment_tiles(update, {**live, "2": {**row, "name": "另一个强化"}})
+
+
+def test_offline_augment_search_finds_effects_and_keeps_tiers_separate(setup):
+    session, client, panel, _ = setup
+    client.pack.tables["hexurl"] = {
+        "1": {"name": "知识下载 I", "level": "1", "desc": "获得20点经验"},
+        "2": {"name": "知识下载 II", "level": "2", "desc": "获得30点经验"},
+    }
+    assert asyncio.run(panel.search_catalogue("30点经验", "augment"))["count"] == 1
+    assert panel.search["entries"][0]["name"] == "知识下载 II"
+    assert panel.search["bundled"] and panel.search["stale"]
+    assert asyncio.run(panel.search_catalogue("知识下载", "augment"))["count"] == 2
+    assert not session.match.view(time.monotonic())[0]
+    catalogue.download.assert_not_called()
+
+
+def test_paged_offline_library_covers_every_guide_and_combines_unit_trait_and_item(setup):
+    session, client, panel, _ = setup
+    data = client.pack.tables
+    data["herourl"]["101"]["species"] = "9"
+    data["raceurl"]["9"] = {"name": "摇滚乐"}
+    data["lineup"] = {
+        str(i): {"detail": {"line_name": f"攻略{i}", "hero_location": [
+            {"hero_id": "101", "is_carry_hero": True, "equipment_id": "3" if i > 5 else "1", "location": "1,1"},
+            {"hero_id": "102", "location": "2,2"},
+        ]}} for i in range(14)
+    }
+
+    async def check():
+        assert len((await client.lookup("lineup", []))["matches"][0]["entries"]) == 3
+        seen = []
+        for page in range(1, 4):
+            await panel.load_lineups("browse", page=page)
+            results = panel.state()["lineups"]
+            assert (results["total"], results["page"], results["pages"]) == (14, page, 3)
+            seen.extend(row["lineup_id"] for row in results["entries"])
+        assert seen == list(data["lineup"])
+        await panel.load_lineups("search", "阿卡丽 摇滚乐 鬼索", page=2)
+        assert panel.lineups["total"] == 8
+        assert [r["lineup_id"] for r in panel.lineups["entries"]] == ["12", "13"]
+        assert panel.pick_lineup("1")["status"] == "not_found"
+        assert panel.pick_lineup("13")["status"] == "ok"
+        await panel.load_lineups("browse", page=1)
+        assert panel.state()["target_lineup"]["lineup"]["lineup_id"] == "13"
+        session.host.push_message.assert_not_called()
+        catalogue.download.assert_not_called()
+
+    asyncio.run(check())
+
+
 def test_full_package_covers_all_guide_portraits_and_gear():
     pack = reference_pack.load_pack()
     if not pack:
@@ -214,7 +278,9 @@ def test_full_package_covers_all_guide_portraits_and_gear():
     assert all(len(tile) == 16 * 16 * 3 for tile in pack.augment_tiles.values())
     for key, field in (("raceurl", "picture"), ("joburl", "picture"), ("hexurl", "icon"), ("herourl", "skillIcon")):
         for row in pack.tables[key].values():
-            if key != "herourl" or str(row.get("showHeroTag")) == "1":
+            # Public tables also flag neutral monsters as visible. Only actual champion
+            # skills are served by hero_records. Guide summons are checked below.
+            if key != "herourl" or (str(row.get("showHeroTag")) == "1" and str(row.get("heroType")) == "0"):
                 assert row[field] in pack.images
     assert all(len(tile) == 8 * 8 * 3 for tile in pack.signatures.values())
     client = Mock(pack=pack)
@@ -231,7 +297,11 @@ def test_full_package_covers_all_guide_portraits_and_gear():
         row = record.result()
         positions = pack.tables["lineup"][row["lineup_id"]]["detail"]["hero_location"]
         assert len(row["board"]) == len(positions)
-        for unit in row["board"]:
+        for raw, unit in zip(positions, row["board"], strict=True):
+            if unit.get("unlisted_pet"):
+                assert raw.get("chess_type") == "pet" and str(raw["hero_id"]) not in pack.tables["herourl"]
+                assert unit["hero"] == "召唤物" and unit["hero"] not in row["units"] and not unit["carry"]
+                continue
             assert unit["portrait_url"] in pack.images
             assert all(icon["url"] in pack.images for icon in unit.get("item_icons", []))
 

@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import io
+import re
 from collections import defaultdict
+from dataclasses import replace
 
+from .catalogue import clean
 from .catalogue_entries import AUGMENT_RARITY, augment_name_key, normalize
 
 GRID = 16
-HEADINGS = {"强化符文", "选择强化符文", "选择一个强化符文", "选择你的强化符文", "选择强化", "选择海克斯强化"}
+HEADINGS = {"强化符文", "选择强化符文", "选择一个强化符文", "选择你的强化符文", "选择强化", "选择海克斯强化",
+            "选择一个强化", "选择你的强化", "请选择强化符文", "选择海克斯", "选择强化符文13", "选择强化符文23", "选择强化符文33"}
 
 
 def augment_tile(data: bytes) -> bytes:
@@ -97,27 +101,106 @@ def _verified_icon(image, box, candidates: list[dict], tiles: dict[str, bytes]):
     return y, size, {"name": name, "rarity": rarity}
 
 
+def _labels(boxes, by_name, h):
+    """OCR often breaks the name and a roman numeral or trailing '+' into separate boxes."""
+    ordered = sorted(boxes, key=lambda b: b.left)
+    used = set()
+    for i, box in enumerate(ordered):
+        if i in used:
+            continue
+        for j in range(i + 1, len(ordered)):
+            other = ordered[j]
+            if other.left - box.right > .04 * h:
+                break
+            if (other.left < box.right - .006 * h or abs(other.y - box.y) > .014 * h
+                    or min(box.score, other.score) < .91):
+                continue
+            combined = box.text + other.text
+            if augment_name_key(combined) in by_name:
+                box = replace(box, text=combined, right=other.right, score=min(box.score, other.score))
+                used.add(j)
+            elif re.fullmatch(r"[+ⅠⅡⅢiI1]+", other.text):
+                # An unknown suffix must not silently turn a variant into the base card.
+                box = replace(box, text="")
+            break
+        if box.text:
+            yield box
+
+
+def _family(key):
+    return re.sub(r"(?:i{1,3}|l{1,3})?\+*$", "", key)
+
+
+def _candidates(box, by_name, heading, families):
+    key = augment_name_key(box.text)
+    base = _family(key)
+    variants = families.get(base, ())
+    if heading and len(base) >= 3 and len(variants) > 1 and any(_family(k) != k for k in variants):
+        return [row for k in variants for row in by_name[k]]
+    if box.score < .91:
+        return []
+    if key in by_name:
+        return by_name[key]
+    if not heading or not 4 <= len(key) <= 12:
+        return []
+    # A single misread Chinese character is only a lead for icon verification.
+    # Keep I/II/III, numbers, +/++ and other identifying suffixes distinct.
+    choices = []
+    for name, rows in by_name.items():
+        if len(name) == len(key):
+            diff = [(a, b) for a, b in zip(name, key) if a != b]
+            if len(diff) == 1 and all("\u3400" <= c <= "\u9fff" for c in diff[0]):
+                choices.extend(rows)
+    return choices if len(choices) <= 3 else []
+
+
+def _description_match(box, options, boxes, width, height, descriptions):
+    """Corroborate a clean title with a distinctive line of effect text on the same card."""
+    if box.score < .78:
+        return None
+    lines = sorted((line for line in boxes if line.score >= .91 and abs(line.x - box.x) < width * .088
+                    and .018 * height < line.y - box.y < .25 * height), key=lambda line: line.y)
+    phrases = [normalize(line.text).replace("奔子", "弈子").replace("已方", "己方") for line in lines]
+    phrases += [a + b for a, b in zip(phrases, phrases[1:])]
+    hits = {}
+    for phrase in phrases:
+        matches = [row for row, desc in descriptions
+                   if (len(phrase) >= 8 and phrase in desc and not phrase[-1].isdigit())
+                   or (len(phrase) >= 6 and phrase == desc)]
+        if len(matches) == 1 and matches[0] in options:
+            hits[id(matches[0])] = matches[0]
+    if len(hits) == 1:
+        row = next(iter(hits.values()))
+        if rarity := AUGMENT_RARITY.get(str(row.get("level"))):
+            return row, {"name": row["name"], "rarity": rarity, "effect": clean(row["desc"])[:550]}
+    return None
+
+
 def read_augments(image, boxes: list, rows: dict, tiles: dict[str, bytes]) -> list[dict] | None:
     """Retain physical slot numbers on partial panels. Discard the raw OCR text."""
     w, h = image.size
-    if not tiles or not rows or h < 480 or not 1.45 <= w / h <= 2.45:
+    if not rows or h < 400 or not 1.45 <= w / h <= 2.45:
         return None
+    tiles = tiles or {}
     by_name = defaultdict(list)
     for row in rows.values():
-        if row.get("name") and row.get("icon") in tiles:
+        if row.get("name"):
             by_name[augment_name_key(row["name"])].append(row)
-    heading = any(box.y < h * .30 and abs(box.x - w * .5) < w * .19
+    families = defaultdict(list)
+    for key in by_name:
+        families[_family(key)].append(key)
+    heading = any(box.y < h * .30 and abs(box.x - w * .5) < w * .19 and box.score >= .91
                   and normalize(box.text) in HEADINGS for box in boxes)
     candidates = []
-    for box in boxes:
-        if not (.27 * h < box.y < .70 * h and .12 * w < box.x < .88 * w and box.score >= .91):
-            continue
-        if options := by_name.get(augment_name_key(box.text)):
+    names = [b for b in boxes if .25 * h < b.y < .72 * h and .11 * w < b.x < .89 * w and b.score >= .78]
+    for box in _labels(names, by_name, h):
+        if options := _candidates(box, by_name, heading, families):
             candidates.append((box, options))
-    if not 2 <= len(candidates) <= 6:
-        return None
     # An empty list explicitly vetoes guesses on a detected but unreadable panel.
     unclear = [] if heading else None
+    if not 1 <= len(candidates) <= 6:
+        return unclear
+    descriptions = [(r, normalize(clean(r["desc"]))) for r in rows.values() if r.get("desc")] if heading else []
     matched = {}
     for box, options in candidates:
         if abs(box.x / w - .5) <= .046:
@@ -126,16 +209,32 @@ def read_augments(image, boxes: list, rows: dict, tiles: dict[str, bytes]) -> li
             slot = 1 if box.x < w / 2 else 3
         else:
             continue
-        verified = _verified_icon(image, box, options, tiles)
-        if verified:
+        key = augment_name_key(box.text)
+        corroborated = _description_match(box, options, boxes, w, h, descriptions) if descriptions else None
+        description = corroborated[1] if corroborated else None
+        exact = by_name.get(key, [])
+        choices = [corroborated[0]] if corroborated else (exact or options)
+        verified = _verified_icon(image, box, choices, tiles)
+        if box.score < .91 or (description and augment_name_key(description["name"]) != key):
+            if not (description and verified):
+                continue
+        if not verified and (not description or box.score < .95):
+            continue
+        if verified or description:
             if slot in matched:
                 return unclear
-            matched[slot] = (box, *verified)
-    if len(matched) < (2 if heading else 3):
+            if verified and description and verified[-1]["rarity"] != description["rarity"]:
+                continue
+            if verified and not description and not exact and len(options) != 1:
+                continue
+            matched[slot] = (box, *(verified[:2] if verified else (None, None)), description or verified[-1])
+    if not matched or (not heading and len(matched) < 3) or (len(matched) == 1 and len(candidates) >= 3):
         return unclear
     labels, centers, sizes, entries = zip(*matched.values())
+    centers = [y for y in centers if y is not None]
+    sizes = [s for s in sizes if s is not None]
     if (max(label.y for label in labels) - min(label.y for label in labels) > h * .035
-            or max(centers) - min(centers) > h * .04 or max(sizes) > min(sizes) * 1.4
+            or (centers and max(centers) - min(centers) > h * .04) or (sizes and max(sizes) > min(sizes) * 1.4)
             or len({augment_name_key(entry["name"]) for entry in entries}) != len(matched)):
         return unclear
     if 1 in matched and 3 in matched and abs(matched[1][0].x + matched[3][0].x - w) > .065 * w:
@@ -144,4 +243,4 @@ def read_augments(image, boxes: list, rows: dict, tiles: dict[str, bytes]) -> li
 
 
 def panel_options(panel: dict) -> tuple[dict, ...]:
-    return tuple({"name": card["name"], "rarity": card["rarity"]} for card in panel["augment_cards"])
+    return tuple({k: card[k] for k in ("name", "rarity", "effect") if k in card} for card in panel["augment_cards"])

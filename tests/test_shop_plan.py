@@ -5,7 +5,8 @@ import time
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from plugin.plugins.jcc_yui_companion import observation
+from plugin.plugins.jcc_yui_companion import local_board, observation
+from plugin.plugins.jcc_yui_companion.capture import Frame, Window
 from plugin.plugins.jcc_yui_companion.coach import MatchCoach
 from plugin.plugins.jcc_yui_companion.companion import CompanionSession, ScreenObservation
 from plugin.plugins.jcc_yui_companion.local_board import BoardReading, LocalBoardReader
@@ -470,6 +471,42 @@ def test_mismatched_screen_money_is_not_a_fresh_budget(old_gold, local_gold):
     assert answer["rules"]["priority"] == "clarify"
     assert not panel.state()["shop_plan"]["buys"]
     assert not session.pending_tip
+
+
+def test_unclear_local_scan_retires_screen_shop_before_narration(monkeypatch):
+    session, panel, tools = setup()
+    reader = session.local_board
+    window = Window(1, 123)
+    frame = Frame(b"transition", bytes(336), window)
+    monkeypatch.setattr(local_board, "foreground_board", lambda *_: window)
+    reader.ocr.read = Mock(return_value={})
+    now = time.monotonic() - .2
+    session.start_watching(now)
+    session.match_board_pid = window.process_id
+    session.screen_observation = ScreenObservation("own", now, fingerprint=frame.fingerprint)
+
+    async def check():
+        await tools["jcc_coach"](
+            source="screen", focus="auto", observation_id="own",
+            screen_context={"view": "own_board", "evidence": "我方标识"}, snapshot=FACTS,
+        )
+        token = panel.state()["shop_token"]
+        assert session.pending_tip
+        await reader.schedule(frame, captured_at=now + .1)
+        assert not session.pending_tip
+        assert not any(event["type"] == "tactical_tip" for event in session.recent_events)
+        paused = panel.state()
+        assert paused["local_board"]["status"] == "unclear" and "shop_plan" not in paused
+        assert "shop_plan" not in await tools["jcc_companion"](action="status")
+        assert panel.record_shop_feedback(token, "bought")["status"] == "updated"
+        assert reader.schedule(frame, captured_at=now, requested=True) is None
+        assert "shop_plan" not in await tools["jcc_coach"](focus="shop")
+        await tools["jcc_coach"](source="player", focus="shop", snapshot=FACTS)
+        await reader.schedule(frame, captured_at=time.monotonic(), requested=True)
+        assert panel.state()["shop_plan"]["remaining"] == 31
+        await reader.close()
+
+    asyncio.run(check())
 
 
 def test_replacing_target_removes_queued_shop_voice_and_stale_catalogue_is_reference_only():

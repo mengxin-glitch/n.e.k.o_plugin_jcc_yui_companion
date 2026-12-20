@@ -114,7 +114,7 @@ def prepare_screen(session: CompanionSession, logger, screen: dict, snapshot: di
                 "answer_guide": "保留本地候选，等下一张棋盘确认视角。本轮跳过大厅判断和操作建议。",
             }
         elif observation.local_read_blocked:
-            session.local_board.clear()
+            session.local_board.clear(keep_figures=True)
     response = _screen_reply(session, logger, observation, screen, focus, remembered, now, reply_guide, requested=requested)
     if response is not None:
         return response

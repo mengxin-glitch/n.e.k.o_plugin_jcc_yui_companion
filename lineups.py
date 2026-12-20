@@ -28,6 +28,18 @@ from .season_rules import rules_for
 class LineupRecord(Record):
     roster: dict[str, str] = field(kw_only=True)
     carry_loadouts: dict[str, dict] = field(kw_only=True)
+    keywords: tuple[str, ...] = field(default=(), kw_only=True)
+
+    def library_score(self, terms: list[str]) -> int:
+        """Require each token, preferring the guide title and named carries."""
+        keywords = [normalize(word) for word in self.keywords]
+        score = 1
+        for term in terms:
+            ranking = self.score(term)
+            if not ranking and not any(term in word for word in keywords):
+                return 0
+            score += ranking
+        return score
 
 
 BOARD_ROWS = 4
@@ -132,6 +144,11 @@ def lineup_records(
                 continue
             hero_id = clean(unit.get("hero_id"))
             hero_name, suffix = champion_name_and_form(heroes.get(hero_id, {}).get("name"))
+            pet = unit.get("chess_type") == "pet"
+            if pet and not hero_name and len(placed) < BOARD_CAPACITY:
+                # The published guide can include a summon that has no entry in this patch.
+                # Keep its hex occupied without inventing an identity or a purchasable unit.
+                placed.append((unit, {"hero": "召唤物", "carry": False, "items": [], "unlisted_pet": True}))
             if not hero_name:
                 continue
             form = forms.get(hero_id, suffix)
@@ -141,6 +158,8 @@ def lineup_records(
             shop_id = hero_id
             if hero_id not in roster and str(heroes[hero_id].get("showHeroTag")) == "0":
                 shop_id = unique_ids.get(name_key(hero_name))
+            if pet:
+                shop_id = None
             if shop_id and len(lineup_units) < BOARD_CAPACITY:
                 lineup_units[shop_id] = label
             equipment_rows = [
@@ -189,6 +208,9 @@ def lineup_records(
             if form := carry.get("form"):
                 carry_names.append(f"{form} {hero}")
             carry_names.extend((hero, *aliases.get(hero, ())))
+        keywords = [*lineup_units.values(), *(trait for key in lineup_units for trait in traits.get(key, ()))]
+        keywords.extend(item for _, unit in placed for item in unit["items"])
+        keywords.extend(alias for word in tuple(keywords) for alias in aliases.get(word, ()))
         records.append(LineupRecord("lineup", name, season.urls["lineup"], {
             "reference_url": WEBSITE + "#/lineup",
             "published": clean(row.get("rel_time")),
@@ -198,7 +220,8 @@ def lineup_records(
             "carries": list(carries.values()),
             "board": board_positions(placed),
             **strategy,
-        }, tuple(dict.fromkeys(carry_names)), roster=lineup_units, carry_loadouts=carries))
+        }, tuple(dict.fromkeys(carry_names)), roster=lineup_units, carry_loadouts=carries,
+            keywords=tuple(dict.fromkeys(keywords))))
     return records
 
 
@@ -252,6 +275,7 @@ def fit_carry_items(
 
 def fit_lineups(
     records: list[LineupRecord], equipment: dict, board: dict, *, heroes: dict, affiliations: dict, name_key: NameKey,
+    limit: int | None = 2,
 ) -> list[dict]:
     """Find published guides with concrete matches to the reported board."""
     roster = catalogue_roster(heroes)
@@ -309,7 +333,7 @@ def fit_lineups(
                 },
             }))
     ranked.sort(key=lambda scored: scored[0], reverse=True)
-    return [entry for _, entry in ranked[:2]]
+    return [entry for _, entry in ranked[:limit]]
 
 
 def coach_lineups(reference: dict) -> dict:

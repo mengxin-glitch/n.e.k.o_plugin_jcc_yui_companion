@@ -146,6 +146,26 @@ def test_one_loadout_cannot_supply_two_wearers_and_invalid_coordinates_are_rejec
     assert "wearers" not in clean_screen_context({"view": "opponent_board", "evidence": "对手", "wearers": markers})
 
 
+def test_partial_positions_pair_each_wearer_without_borrowing_another_units_bar():
+    other = {"name": "乙", "x": 61, "y": 35}
+    groups = [GROUP, {"equipment": ["剑"], "x": 60, "y": 36}]
+
+    def read(stamp, markers, previous=None):
+        snapshot = {"round": "3-2", "board": ({"name": "甲", "equipment": ["弓"]},
+                                              {"name": "乙", "equipment": ["剑"]})}
+        reading = check_wearers(snapshot, {"wearers": markers}, {"worn_groups": groups},
+                                {}, normalize, previous, CONTEXT, stamp)
+        return [unit.get("equipment") for unit in snapshot["board"]], reading
+
+    initial, partial = read(100, [other])
+    assert initial == [None, ["剑"]]
+    assert read(105, [other], partial)[0] == [["弓"], ["剑"]]
+    _, complete = read(100, [MARKER, other])
+    assert read(105, [other], complete)[0] == [["弓"], ["剑"]]
+    assert read(105, [{**MARKER, "name": "乙"}], complete)[0] == [None, None]
+    assert read(105, [{**MARKER, "x": 90}, other], complete)[0] == [None, ["剑"]]
+
+
 def test_grid_binds_only_one_matching_hex_per_summary_portrait(atlas):
     from plugin.plugins.jcc_yui_companion.board_guides import _positions, _steps
 

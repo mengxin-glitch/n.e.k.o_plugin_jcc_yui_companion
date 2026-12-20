@@ -39,7 +39,11 @@ COMPANION_TOOL_DESCRIPTION = (
     "只有明确表示要结束或复盘时才用 finish，已知整局结果可以一并填写 outcome。"
     "只做切换时不执行 start 或其他对局操作。"
     "问「刚才推荐了哪个强化」「我在 4-2 选了什么」「刚才是谁建议搜多少金」时用 review。"
-    "需要看画面时按玩家指示选 look 或 watch。观察结果会另行送达，等实际收到画面再评论。"
+    "玩家说「看对位」「看看对面怎么站」「看我装备」「散件怎么合」或「找这套阵容的视频」时，"
+    "不要先让玩家手填棋子和装备清单。优先用 look 抓当前棋盘，把这些要求写进 details。"
+    "已经开启 watch 时直接沿用最新画面，等观察结果送达后继续调用 jcc_coach 或 jcc_videos。"
+    "首次使用 look 或 watch 需要按返回提示取得一次明确同意。"
+    "其他需要看画面时按玩家指示选 look 或 watch。观察结果会另行送达，等实际收到画面再评论。"
     "问当前装备、商店、金币、回合先用 status 查 local_board。age 是秒数，item_bar 是左侧栏候选。"
     "问谁在场上、备战席、几星或谁穿了什么时用 status 查 roster，缺少记录再请玩家确认或重新看棋盘。"
     "问攻略站位、主C或出装用 status 查 local_board.guide_units，几级上什么看 guide_steps，比较各行看 guide_options。"
@@ -65,6 +69,7 @@ ADVISOR_TOOL_DESCRIPTION = (
     "craft 按手里散件列出能合什么、合给谁、先合哪件。loadout 给已穿装备打适配分。"
     "strength 给装备或强化打强度分。augments 看已选强化和候选能不能搭。"
     "matchup 按玩家报的对手棋子分析伤害类型和针对装备。问刚侦察的对手时省略 opponent，使用仍有效的画面。"
+    "玩家说找视频时用 jcc_videos。"
     "emblems 看补哪个纹章能开下一档羁绊。"
     "单个条目的效果用 jcc_knowledge，这轮三选一选哪个用 jcc_coach 的 augment。"
 )
@@ -113,7 +118,17 @@ COACH_TOOL_DESCRIPTION = (
     "在 snapshot.chase 填本次新确认的追牌信息。追这张牌期间的留钱底线填 match_gold_floor，仅本轮填 gold_floor。"
     "假设题用 example，口述用 player。带编号看图用 screen，附观察编号。实时语音刚看到的无编号共享棋盘用 source=shared，"
     "填写 screen_context 和刚看清的 snapshot。遇到 shared_unavailable 按提示处理，禁止把画面当成玩家口述。"
+    "玩家说「看对位」「看看对面」「看装备」时，先让 jcc_companion 用 look 抓当前棋盘，"
+    "收到画面后用 source=screen 或 source=shared 分析，不要先要求玩家逐个输入棋子。"
     "玩家刚补充信息或更正数字时重算，缺重要信息只问一个最关键的问题。"
+)
+
+VIDEOS_TOOL_DESCRIPTION = (
+    "按当前金铲铲阵容、主 C、弈子或问题找 Bilibili 实战视频。"
+    "玩家说「找这套阵容的视频」「有没有这个主 C 的教学」时调用。"
+    "如果刚看过棋盘并且已经有目标，query 可以省略。"
+    "如果还不知道阵容，先用 jcc_companion 的 look 看一眼，再把看清的阵容或主 C 填入 query。"
+    "只返回少量标题、作者和链接，并说明视频只是参考。"
 )
 
 POOL_TOOL_DESCRIPTION = (

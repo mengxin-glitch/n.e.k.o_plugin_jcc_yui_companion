@@ -41,7 +41,7 @@ SCREEN_CONTEXT_SCHEMA = {
         },
         "wearers": {
             "type": "array", "maxItems": MEMBER_LIMITS["board"],
-            "description": "仅我方备战画面。穿装弈子的名字和血条中心位置。x、y 分别为从左、从上算的百分数，位置不明就省略。",
+            "description": "仅我方备战画面。已认出弈子的名字和血条中心，含无装备者。x、y 分别为从左、从上算的百分数，位置不明就省略。",
             "items": {
                 "type": "object", "additionalProperties": False, "required": ["name", "x", "y"],
                 "properties": {

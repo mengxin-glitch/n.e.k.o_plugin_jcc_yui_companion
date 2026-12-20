@@ -87,6 +87,15 @@ def test_only_missing_shop_round_gets_one_header_read():
     assert read(shop + [detected("4-2", 630, 20, 0.89)]) is None
     assert read(shop + [detected("阵容详情", 44, 42)]) is None
     assert read(shop[:1]) is None
+    three = [*shop[1:], detected("扎克", 630, 674)]
+    assert read(three, [detected("阶段：4−1", 380, 20)]) == "4-1"
+    assert read(three, [stage, other]) is None
+    assert read(three + [detected("推荐阵容", 60, 36)]) is None
+    with Image.new("RGB", (960, 540)) as small:
+        reader.engine = Mock(return_value=([stage], None))
+        assert reader._missing_round(small, []) == "4-1"
+        reader.engine.assert_called_once()
+        assert reader.engine.call_args.args[0].height >= 120
 
 
 def test_shop_prices_and_streak_never_replace_the_pc_coin_counter():
@@ -214,7 +223,10 @@ def test_automatic_scan_keeps_the_same_frame_when_ocr_takes_two_seconds(board, m
     monkeypatch.setattr(observation, "read_shared_board", AsyncMock(return_value=None))
     monkeypatch.setattr(observation, "capture_game", lambda _: FRAME)
     monkeypatch.setattr(observation, "is_current_board_window", lambda *_: True)
-    reader.ocr.read = Mock(return_value={"round": "3-2", "item_bar": ["反曲之弓"]})
+    reader.ocr.read = Mock(return_value={"round": "3-2", "item_bar": ["反曲之弓"], "worn_groups": [
+        {"x": 36, "y": 47, "equipment": ["羊刀"]},
+        {"x": 62, "y": 37, "equipment": ["狂徒"], "crowded": True},
+    ]})
     read = reader._run
 
     async def scan(*args):
@@ -227,6 +239,12 @@ def test_automatic_scan_keeps_the_same_frame_when_ocr_takes_two_seconds(board, m
     host.ctx.images.upload.assert_awaited_once()
     assert session.screen_observation.observed_at == reader.reading.observed_at
     assert session.screen_observation.fingerprint == reader.reading.fingerprint
+    text = host.push_message.call_args.kwargs["parts"][0]["text"]
+    assert "(36,47)" in text and "(62,37)" not in text
+    stamp = reader.reading.observed_at
+    later = ScreenObservation("later", stamp + 1, fingerprint=FRAME.fingerprint)
+    assert not reader.wearer_positions(later, stamp + 1)
+    assert not reader.wearer_positions(session.screen_observation, stamp + local_board.MATCH_TTL + .1)
 
 
 @pytest.mark.parametrize("action", ["quiet", "request", "timeout"])
@@ -523,6 +541,40 @@ def test_chat_status_does_not_recycle_old_items_while_waiting_for_a_new_read(boa
     assert board.panel.state()["local_board"]["age"] >= 1
 
 
+def test_companion_panel_shows_recognition_fields_without_stale_inventory(board, monkeypatch):
+    reader, session = board.reader, board.session
+    captured_at = time.monotonic() - local_board.SCREEN_INVENTORY_TTL - 1
+    session.screen_observation = ScreenObservation("captured", captured_at, fingerprint=FRAME.fingerprint)
+    reader.reading = BoardReading(
+        {
+            "round": "4-1",
+            "gold": 38,
+            "health": 63,
+            "shop": ["金克丝"],
+            "shop_prices": [3],
+            "item_bar": ["反曲之弓"],
+            "equipment": ["羊刀"],
+            "worn_groups": [{"equipment": ["羊刀"], "x": 50, "y": 25}],
+        },
+        captured_at, FRAME.fingerprint, reader._context(), "",
+    )
+    monkeypatch.setattr(session.voice, "refresh", AsyncMock())
+
+    async def check():
+        panel_state = await session.companion(action="status", from_panel=True)
+        panel_reading = panel_state["local_board"]
+        assert panel_reading["status"] == "read"
+        assert panel_reading["age"] >= local_board.SCREEN_INVENTORY_TTL
+        assert {key: panel_reading[key] for key in ("round", "gold", "health")} == {
+            "round": "4-1", "gold": 38, "health": 63,
+        }
+        assert not ({"shop", "shop_prices", "item_bar", "equipment", "worn_groups"} & panel_reading.keys())
+        chat_state = await session.companion(action="status")
+        assert chat_state["local_board"] == {"status": "waiting"}
+
+    asyncio.run(check())
+
+
 @pytest.mark.parametrize("view", ["own_board", "opponent_board", "unknown", None])
 def test_chat_only_offers_conditional_recipes_for_the_same_own_board(board, monkeypatch, view):
     session, reader = board.session, board.reader
@@ -752,6 +804,53 @@ def board(monkeypatch):
                            panel=TacticsPanel(session, refs))
 
 
+def test_voice_busy_keeps_authorized_local_scans_but_never_uploads(board, monkeypatch):
+    session, reader = board.session, board.reader
+    monkeypatch.setattr(observation, "check_launch_invitation", AsyncMock())
+    monkeypatch.setattr(session.voice, "busy", lambda _: True)
+    capture = Mock(return_value=FRAME)
+    monkeypatch.setattr(local_board, "capture_game", capture)
+    reader.ocr.read = Mock(return_value={"round": "3-2", "gold": 54})
+
+    async def check():
+        await observation.BoardObservation(session.host, session).observe_board()
+        await reader.finish_timer_scan()
+        assert reader.view(time.monotonic())["round"] == "3-2"
+        assert board.panel.state()["scan"]["counts"] == {"read": 1}
+        assert reader.next_scan - reader.reading.observed_at < local_board.SCREEN_INVENTORY_TTL
+        session.host.ctx.images.upload.assert_not_called()
+        session.host.push_message.assert_not_called()
+        session.vision_acknowledged = False
+        reader.next_scan = 0
+        reader.schedule()
+        capture.assert_called_once()
+        await reader.close()
+
+    asyncio.run(check())
+
+
+def test_capture_diagnostics_retry_and_clear_without_exposing_text(board, monkeypatch):
+    reader = board.reader
+    monkeypatch.setattr(local_board, "capture_game", Mock(side_effect=[
+        local_board.CaptureUnavailable(LookStatus.MOUSE_BUSY), None, FRAME, FRAME]))
+    reader.ocr.read = Mock(side_effect=[{}, {"round": "3-2", "shop": ["安妮"]}])
+
+    async def check():
+        for reason in ("mouse_busy", "window", "unclear", ""):
+            reader.next_scan = 0
+            await reader.schedule()
+            assert board.panel.state()["scan"]["reason"] == reason
+            if reason == "mouse_busy":
+                assert reader.next_scan <= time.monotonic() + local_board.RETRY_INTERVAL
+        scan = board.panel.state()["scan"]
+        assert scan["last_success"] == 0 and "安妮" not in str(scan)
+        reader.clear()
+        assert reader.diagnostics(time.monotonic())["counts"] == {}
+        await reader.close()
+
+    asyncio.run(check())
+
+
 def test_local_values_supplement_only_verified_own_board_and_never_guess_inventory(board):
     values = {"round": "3-2", "gold": 54, "health": 67, "shop": ["安妮", "安妮"], "equipment": ["反曲之弓"]}
     assert supplement({}, values, "opponent_board") == {}
@@ -958,6 +1057,43 @@ def test_self_test_uses_only_a_fixture_and_recovers_from_an_unavailable_engine(b
     asyncio.run(check())
 
 
+def test_self_test_reports_a_missing_ocr_backend_separately(board):
+    reader = board.reader
+    error = ModuleNotFoundError("No module named 'rapidocr_onnxruntime'")
+    error.name = "rapidocr_onnxruntime"
+    reader.ocr.self_test = Mock(side_effect=error)
+
+    assert asyncio.run(reader.self_test()) == "backend_missing"
+
+
+def test_local_board_view_reports_a_missing_ocr_backend(board):
+    board.reader.status = "backend_missing"
+
+    assert board.reader.view(time.monotonic()) == {"status": "backend_missing"}
+
+
+def test_automatic_read_reports_missing_ocr_backend_and_backs_off(board):
+    reader = board.reader
+    error = ModuleNotFoundError("No module named 'rapidocr_onnxruntime'")
+    error.name = "rapidocr_onnxruntime"
+    reader.ocr.read = Mock(side_effect=error)
+
+    async def check():
+        reader.schedule(FRAME)
+        await reader.task
+
+    asyncio.run(check())
+
+    assert reader.status == "backend_missing"
+    assert reader.view(time.monotonic()) == {"status": "backend_missing"}
+    assert reader.next_scan >= time.monotonic() + 59
+    reader.ocr.read.assert_called_once()
+    reader.ocr.self_test = Mock(return_value=True)
+    assert asyncio.run(reader.self_test()) == "ready"
+    assert reader.view(time.monotonic()) == {"status": "waiting"}
+    assert reader.next_scan <= time.monotonic()
+
+
 def test_detail_page_overrides_misreported_perspective_without_changing_the_match(board):
     reader, session = board.reader, board.session
     now = time.monotonic()
@@ -1020,7 +1156,8 @@ def test_binding_requires_a_current_own_capture_and_independent_local_icons(boar
         assert not board.panel.state()["worn_equipment"]
 
 
-def test_new_worn_item_needs_the_matching_spend_before_retiring_a_report(board, monkeypatch):
+@pytest.mark.parametrize("bow_on_unit", [False, True], ids=["both-in-bag", "bow-on-jinx"])
+def test_new_worn_item_needs_the_matching_spend_before_retiring_a_report(board, monkeypatch, bow_on_unit):
     session, reader = board.session, board.reader
     now = time.monotonic()
     season = Season("测试", "19", "S20", "19.19.2", "", {})
@@ -1030,9 +1167,10 @@ def test_new_worn_item_needs_the_matching_spend_before_retiring_a_report(board, 
     monkeypatch.setattr(reader.catalogue, "cached_rows", lambda key: HEROES if key == "herourl" else pieces)
     match = session.match
     match.update({"round": "4-1", "board": ({"name": "金克丝"},), "gold": 32}, "screen", now - 4)
-    original = ("弓", "拳套", "大剑")
+    original = ("拳套", "大剑") if bow_on_unit else ("弓", "拳套", "大剑")
+    worn = ["羊刀", "弓"] if bow_on_unit else ["羊刀"]
     match.update({"components": original}, "player", now - 3)
-    match.update_equipment(({"name": "金克丝", "equipment": ["羊刀"], "equipment_complete": True},),
+    match.update_equipment(({"name": "金克丝", "equipment": worn, "equipment_complete": True},),
                            carry_reported=False, now=now - 3)
     match.update_stars(({"name": "金克丝", "stars": 2},), now - 3)
     session.screen_observation = ScreenObservation("old", now - 2)
@@ -1053,7 +1191,8 @@ def test_new_worn_item_needs_the_matching_spend_before_retiring_a_report(board, 
                       "components": remaining},
         ))
 
-    unchanged = frame("unchanged", now - 1.5, ["反曲之弓", "拳套", "暴风之剑"])
+    slots = ["拳套", "暴风之剑"] if bow_on_unit else ["反曲之弓", "拳套", "暴风之剑"]
+    unchanged = frame("unchanged", now - 1.5, slots)
     assert unchanged["rules"]["priority"] == "equipment_clarify" and match.inventory_disputed
     unclear = frame("wrong-recipe", now - 1, ["拳套"])
     assert unclear["rules"]["priority"] == "equipment_clarify" and match.inventory_disputed
@@ -1070,6 +1209,7 @@ def test_new_worn_item_needs_the_matching_spend_before_retiring_a_report(board, 
         assert "components" not in advice.await_args.args[0]
     result = frame("new", now, ["暴风之剑"])
     assert not match.inventory_disputed
+    assert result["screen"]["gear_change"] == {"champion": "金克丝", "item": "最后的轻语", "field": "components"}
     assert result["facts"]["board"] == [{"name": "金克丝", "stars": 2, "equipment": ["羊刀", "最后的轻语"]}]
     assert result["facts"]["gold"] == 32 and result["facts"]["components"] == ["暴风之剑"]
     assert result["observations"]["components"]["source"] == "screen"

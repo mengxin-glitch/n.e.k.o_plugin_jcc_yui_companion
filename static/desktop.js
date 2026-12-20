@@ -3,9 +3,10 @@ import { createDesktopClient, desktopLocale, startupText, supportedLocale } from
 const kit = window.NekoUiKit;
 const root = document.getElementById("root");
 const page = new URL(window.location.href);
+const overlay = page.hash === "#overlay" && window.top === window;
 
 function windowTitle(label) {
-  return `${label} [${page.port || "80"}]`;
+  return `${label} [${page.port || "80"}]${overlay ? " · HUD" : ""}`;
 }
 
 function showLoading(locale) {
@@ -62,14 +63,14 @@ async function start() {
     document.title = windowTitle(client.translate("desktop.windowTitle"));
     document.body.classList.remove("jcc-loading");
     root.replaceChildren();
-    kit.render(kit.h(window.JccPanels.Desktop, { client }), root);
+    kit.render(kit.h(window.JccPanels.Desktop, { client, overlay }), root);
   } catch (problem) {
     root.replaceChildren();
     const box = document.createElement("div");
     box.className = "jcc-startup";
     const heading = document.createElement("h1");
-    document.title = client.translate("desktop.windowTitle");
-    heading.textContent = document.title;
+    heading.textContent = client.translate("desktop.windowTitle");
+    document.title = windowTitle(heading.textContent);
     const message = document.createElement("p");
     message.textContent = client.snapshot().error || problem.message;
     const retry = document.createElement("button");

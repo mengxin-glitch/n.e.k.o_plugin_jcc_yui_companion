@@ -32,6 +32,18 @@ class ReferencePack:
     def matches(self, season: Season) -> bool:
         return icon_set_id(self.season) == icon_set_id(season)
 
+    def live_augment_tiles(self, season: Season, rows: dict) -> dict[str, bytes]:
+        """Only reuse unchanged artwork in the same mode and season. Effects always come from live rows."""
+        if (season.mode, season.season_id) != (self.season.mode, self.season.season_id):
+            return {}
+        old = self.tables.get("hexurl", {})
+        if self.matches(season):
+            return self.augment_tiles
+        excluded = {row.get("icon") for key, row in rows.items()
+                    if key not in old or any(row.get(f) != old[key].get(f) for f in ("icon", "name", "level"))}
+        return {row["icon"]: self.augment_tiles[row["icon"]] for row in rows.values()
+                if row.get("icon") in self.augment_tiles and row["icon"] not in excluded}
+
     def status(self):
         return {
             "season": self.season.name, "version": self.season.version, "checked_at": self.checked,

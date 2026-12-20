@@ -19,7 +19,7 @@ from plugin.plugins.jcc_yui_companion.live_dialogue import LiveDialogue
 from plugin.plugins.jcc_yui_companion.look_feedback import LOOK_TEXT, VISION_NOTICE, LookStatus
 from plugin.plugins.jcc_yui_companion.personas import PERSONAS
 from plugin.plugins.jcc_yui_companion.reactions import OUTCOMES
-from plugin.plugins.jcc_yui_companion.tactics import LINEUP_MODES, SEARCH_CATEGORIES
+from plugin.plugins.jcc_yui_companion.tactics import SEARCH_CATEGORIES
 from plugin.sdk.plugin import NekoPluginBase
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,7 +44,7 @@ def test_manifest_lists_panel_actions_when_the_host_falls_back_from_package_meta
     assert entries == {
         "companion_control", "companion_vision", "set_launch_invitation", "set_companion_persona", "answer_launch_invitation",
         "set_game_chat_mode", "set_event_narration", "test_local_board",
-        "tactics_explain", "tactics_auto_explain", "tactics_shop_feedback",
+        "tactics_window", "tactics_explain", "tactics_auto_explain", "tactics_shop_feedback", "tactics_identify", "tactics_figure_edit",
         "tactics_lineups", "tactics_equipment", "tactics_reaction", "tactics_ask_reaction",
         "tactics_search", "tactics_refresh_catalogue", "tactics_analyze",
         "tactics_pick_lineup", "tactics_ask_lineup", "tactics_videos", "tactics_matchup",
@@ -173,6 +173,12 @@ def test_all_surface_translation_keys_and_dynamic_key_families_exist():
         "mouse.{}": ("host_layout", "failed"),
         "panel.equipmentCatalogue.{}": ("checking", "current", "stale", "unavailable"),
         "panel.focusResult.{}": ("declined", "cancelled", "unsupported", "busy", "failed"),
+        "panel.diagnostic.board.{}": (
+            "reading", "readingHint", "failed", "failedHint", "failedDetail", "localUnavailable",
+            "backendMissing", "backendMissingHint", "stale", "staleDetail", "ready", "readSummary",
+            "readEmpty", "unclear", "reference", "augmentHint", "gear", "round", "gold", "health",
+            "shopCount", "waitingLocalHint", "lobby", "augments", "waiting", "waitingHint", "noData", "noDataHint",
+        ),
         "panel.installation.{}": ("board_available", "launcher_only", "not_found", "configured_missing", "checking", "unavailable"),
         "panel.metric.{}": metrics,
         "panel.tool.{}": ("jcc_companion", "jcc_knowledge", "jcc_coach", "jcc_pool", "jcc_augment_pool", "jcc_advisor"),
@@ -186,7 +192,6 @@ def test_all_surface_translation_keys_and_dynamic_key_families_exist():
         "tactics.{}": ("early_game", "leveling", "positioning", "augments"),
         "tactics.analysis.{}": ("craft", "loadout", "strength", "augments", "emblems", "stars"),
         "tactics.catalogueRefresh.{}": ("refreshing", "current", "stale", "unavailable"),
-        "tactics.consultPath.{}": LINEUP_MODES,
         "tactics.equipmentAvailability.{}": ("ready", "craft", "reference"),
         "tactics.lineupStatus.{}": ("not_found", "needs_board", "unavailable", "updated"),
         "tactics.location.{}": ("board", "bench"),

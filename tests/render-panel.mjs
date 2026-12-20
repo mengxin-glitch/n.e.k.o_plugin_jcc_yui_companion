@@ -1,12 +1,14 @@
 // Exercise the bundled UI in a browser with local fixtures and no running game or host.
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
 const hostRoot = process.argv[2];
 if (!hostRoot) throw new Error("Usage: node tests/render-panel.mjs <N.E.K.O source directory>");
+const screenshotDir = process.argv[3] ? resolve(process.argv[3]) : undefined;
+if (screenshotDir) await mkdir(screenshotDir, { recursive: true });
 const host = createRequire(resolve(hostRoot, "frontend/plugin-manager/package.json"));
 const { chromium } = host("playwright");
 const pluginPath = "/plugin/jcc_yui_companion/";
@@ -26,12 +28,18 @@ function context(id, locale, messages) {
   const actions = main
     ? ["companion_control", "companion_vision", "test_local_board", "set_event_narration", "set_game_chat_mode", "answer_launch_invitation"]
     : ["tactics_equipment", "tactics_analyze", "tactics_lineups", "tactics_search", "tactics_reaction",
-      "tactics_explain", "tactics_auto_explain"];
+      "tactics_window", "tactics_explain", "tactics_auto_explain", "tactics_identify", "tactics_figure_edit"];
   const state = main ? {
-    role: "YUI", mode: "quiet", mouse_assist: true, game_installation: { status: "checking" },
-    last_board_source: "shared", last_board_age: 3, sharing_supported: true,
+    role: "YUI", mode: "quiet", mouse_assist: true, game_installation: { status: "board_available" },
+    game_detected: true, board_window_available: true, dedicated_panel_available: true,
+    last_board_source: "shared", last_board_age: 3,
+    local_board: {
+      status: "read", age: 3, round: "4-1", gold: 38, health: 63,
+      shop: ["金克丝", "布隆", "梅尔", "扎克", "安妮"],
+    },
     launch_invitation: "1".repeat(24),
     voice: { connection: "connected", activity: "analyzing", receipts: false },
+    event_narration: { settings: { preview: false, muted_events: [] } },
     live: {
       in_progress: 0, background_queries: 1, last_tool_call_seconds_ago: 2,
       recent: [
@@ -77,6 +85,8 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
       const errors = [];
       const submitted = [];
       const acceptedInvitations = [];
+      const windowActions = [];
+      const dock = { layout: "compact", follow: true };
       const states = { main: context("main", locale, messages), tactics: context("tactics", locale, messages) };
       page.on("pageerror", error => errors.push(error.message));
       await page.route("**/*", async route => {
@@ -93,7 +103,13 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
           if (body.surface_id !== (isMain ? "main" : "tactics") || route.request().headers()["x-csrf-token"] !== "fixture") {
             errors.push("Unexpected surface or missing token");
           }
-          if (isInvitation) {
+          if (action === "tactics_window") {
+            const operation = body.args.action;
+            windowActions.push(operation);
+            if (["strip", "compact", "full"].includes(operation)) dock.layout = operation;
+            if (["pin", "unpin"].includes(operation)) dock.follow = operation === "pin";
+            return route.fulfill({ json: { result: dock } });
+          } else if (isInvitation) {
             if (body.args.token !== states.main.state.launch_invitation || body.args.show_panel !== true
                 || !["watch", "accept"].includes(body.args.decision)) {
               errors.push("Invitation response did not request the dedicated panel");
@@ -114,6 +130,45 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
             } else errors.push(`Unexpected mouse action ${body.args.action}`);
           } else if (action === "test_local_board") {
             states.main.state.local_test = "ready";
+            states.main.state.figure_model = "ready";
+          } else if (action === "tactics_figure_edit") {
+            const frame = states.tactics.state.figures;
+            const { token, operation, name } = body.args;
+            if (!frame || frame.token !== token) errors.push("Invalid hold token");
+            else if (operation === "hold") frame.held = true;
+            else if (operation === "release") frame.held = false;
+            else if (operation === "forget" && frame.held && frame.learned.includes(name)) {
+              frame.learned = frame.learned.filter(item => item !== name);
+              frame.known = frame.learned.length;
+              for (const point of frame.positions) {
+                if (point.confirmed === name) delete point.confirmed;
+                if (point.name === name) delete point.name;
+              }
+            } else errors.push("Invalid figure operation");
+          } else if (action === "tactics_identify") {
+            const frame = states.tactics.state.figures;
+            const { token, index, name } = body.args;
+            if (!frame?.held || frame.token !== token || index !== 1 || !frame.names.includes(name)) {
+              errors.push("Invalid frame or identity");
+            } else {
+              frame.positions[index].confirmed = name;
+              frame.learned = ["金克丝", "布隆", name];
+              frame.known = frame.learned.length;
+            }
+          } else if (action === "tactics_lineups") {
+            const { mode, query, page: number } = body.args;
+            if (mode === "search" && query !== "金克丝 爵士乐") errors.push("Search terms lost");
+            const names = ["爵士拼多多 · 金克丝", "五杀天使 · 凯尔", "爵士九五", "非主流 · 格雷福斯", "主宰 · 格雷福斯", "爵士拼多多 · 凯尔"];
+            states.tactics.state.lineups = { mode, query, status: "ok", season: "棱彩音乐盛典", version: "19.19.3",
+              page: number, total: query ? 1 : 44, pages: query ? 1 : 8,
+              entries: (query ? names.slice(0, 1) : number === 1 ? names : ["舞者 · 佛耶戈"]).map((name, i) => ({
+                lineup_id: `${number}-${i}`, name, carries: [], units: name.split(" · "), early_game: "保留前排和输出装",
+              })) };
+          } else if (action === "tactics_search") {
+            if (body.args.category !== "augment" || body.args.query !== "30点经验") errors.push("Bad local effect query");
+            states.tactics.state.search = { ...body.args, status: "ok", entries: [
+              { name: "知识下载 II", rarity: "金色", effect: "获得30点经验。" },
+            ] };
           } else if (action === "tactics_auto_explain") {
             states.tactics.state.auto_explain = body.args.enabled;
           } else if (action === "tactics_explain") {
@@ -207,6 +262,68 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
       assert.equal(await board.getByText("羊刀", { exact: true }).count(), 0);
       await board.getByText("★★", { exact: true }).waitFor();
       states.tactics.state.roster = {};
+      states.tactics.state.figures = {
+        status: "ready", round: "4-1", known: 2, token: "9".repeat(24), held: false, learned: ["布隆", "金克丝"],
+        until_ms: Date.now() + 24000, live_until_ms: Date.now() + 6000,
+        names: ["安妮", "金克丝", "布隆", "梅尔", "扎克"],
+        positions: [{ x: 37, y: 35, name: "布隆" }, { x: 58, y: 38 }, { x: 24, y: 61, confirmed: "金克丝" },
+          { x: 42, y: 63 }, { x: 72, y: 64 }],
+      };
+      await page.reload();
+      const figures = page.locator(".jcc-figures");
+      await figures.getByText(messages["tactics.figureMaybe"].replace("{name}", "布隆")).waitFor();
+      await figures.getByText(messages["tactics.figureUnknown"]).first().click();
+      const pick = figures.getByLabel(messages["tactics.figurePick"]);
+      const filter = figures.getByLabel(messages["tactics.figureFind"]);
+      const map = figures.getByRole("group", { name: messages["tactics.figureMap"] });
+      await map.getByRole("button").nth(0).click();
+      assert.equal(await pick.inputValue(), "布隆");
+      await map.getByRole("button").nth(1).click();
+      await filter.fill("不存在");
+      assert.equal(await pick.isDisabled(), true);
+      await filter.fill("安");
+      assert.equal(await pick.inputValue(), "安妮");
+      const confirm = figures.getByRole("button", { name: messages["tactics.figureConfirm"] });
+      await confirm.waitFor();
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+      await figures.getByRole("button", { name: "金克丝", exact: true }).click();
+      assert.equal(await pick.inputValue(), "金克丝");
+      await pick.selectOption("安妮");
+      if (screenshotDir) {
+        await figures.screenshot({ path: resolve(screenshotDir, `${locale}-${width}-figures.png`) });
+      }
+      await confirm.click();
+      await map.locator('button[aria-pressed="true"]').filter({ hasText: "4" }).waitFor();
+      assert.equal(await pick.inputValue(), "__empty__");
+      await figures.getByText("2 · ✓ 安妮").click();
+      await pick.selectOption("梅尔");
+      await confirm.click();
+      await figures.getByText("2 · ✓ 梅尔").click();
+      const forget = figures.getByRole("button", { name: messages["tactics.figureForget"].replace("{name}", "梅尔") });
+      await forget.click();
+      await figures.getByRole("button", { name: messages["tactics.figureCancel"] }).click();
+      assert.equal(states.tactics.state.figures.known, 3);
+      await forget.click();
+      await figures.getByRole("button", { name: messages["tactics.figureForgetYes"] }).click();
+      await figures.getByText(`2 · ${messages["tactics.figureUnknown"]}`).waitFor();
+      assert.equal(states.tactics.state.figures.known, 2);
+      await figures.getByRole("button", { name: messages["tactics.figureResume"] }).click();
+      await map.waitFor({ state: "hidden" });
+      assert.equal(states.tactics.state.figures.held, false);
+      states.tactics.state.figures.live_until_ms = Date.now() - 100;
+      states.tactics.state.figures.until_ms = Date.now() + 1800;
+      await page.reload();
+      await figures.getByText(messages["tactics.figureFrozen"]).waitFor();
+      await figures.waitFor({ state: "hidden" });
+      states.tactics.state.figures = { status: "unavailable" };
+      await page.reload();
+      await page.getByText(messages["tactics.figureUnavailable"]).waitFor();
+      for (const [status, key] of [["obscured", "figureObscured"], ["bars", "figureBars"], ["catalogue", "figureCatalogue"]]) {
+        states.tactics.state.figures = { status, until_ms: Date.now() + 6000 };
+        await page.reload();
+        await page.getByText(messages[`tactics.${key}`]).waitFor();
+      }
+      delete states.tactics.state.figures;
       states.tactics.state.local_board = { status: "reference", age: 2 };
       states.tactics.state.guide = { complete: false, age_seconds: 2, until_ms: Date.now() + 2500,
         steps: [{ step: 1, level: 6, units: ["莉莉娅", "内瑟斯"] }, { step: 2, units: ["盖伦", "蔚"] }], members: [
@@ -257,6 +374,9 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
       await groups.getByText(messages["tactics.gearGroups"]).waitFor();
       assert.match(await groups.innerText(), /朔极之矛/);
       await groups.waitFor({ state: "hidden" });
+      states.tactics.state.local_board = { status: "backend_missing" };
+      await page.reload();
+      await page.locator(".jcc-local-reading").getByText(messages["panel.diagnostic.board.backendMissing"]).waitFor();
       states.tactics.state.local_board = { status: "lobby" };
       states.tactics.state.worn_equipment = [];
       await page.reload();
@@ -332,6 +452,50 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
       await page.locator(".jcc-nav-button").filter({ hasText: messages["desktop.companion"] }).click();
       assert.deepEqual(acceptedInvitations, ["watch"]);
+      const diagnostics = page.locator(".jcc-runtime-diagnostics");
+      const narrationDiagnostic = diagnostics.locator(".jcc-diagnostic").filter({
+        hasText: messages["panel.diagnostic.narration"],
+      });
+      await diagnostics.getByText(messages["panel.diagnostic.title"], { exact: true }).waitFor();
+      await diagnostics.getByText(messages["panel.diagnostic.game.boardReady"], { exact: true }).waitFor();
+      await diagnostics.getByText(messages["panel.diagnostic.board.ready"], { exact: true }).waitFor();
+      const readSummary = messages["panel.diagnostic.board.readSummary"]
+        .replace("{age}", "3")
+        .replace("{facts}", [
+          messages["panel.diagnostic.board.round"].replace("{round}", "4-1"),
+          messages["panel.diagnostic.board.gold"].replace("{gold}", "38"),
+          messages["panel.diagnostic.board.health"].replace("{health}", "63"),
+          messages["panel.diagnostic.board.shopCount"].replace("{count}", "5"),
+        ].join(" · "));
+      await diagnostics.getByText(readSummary, { exact: true }).waitFor();
+      assert.doesNotMatch(await page.locator("body").innerText(), /\{pending\}|\{deferred\}|\{duplicates\}/);
+      await diagnostics.getByText(messages["panel.diagnostic.voice"], { exact: true }).waitFor();
+      await diagnostics.getByText(messages["panel.diagnostic.panel.registered"], { exact: true }).waitFor();
+      await page.getByRole("button", { name: messages["panel.localTest"] }).click();
+      await page.getByText(messages["panel.figureReady"], { exact: true }).waitFor();
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+      if (screenshotDir) {
+        await page.screenshot({ path: resolve(screenshotDir, `${locale}-${width}.png`), fullPage: true });
+      }
+      states.main.state.last_board_age = 27;
+      states.main.state.local_test = "backend_missing";
+      states.main.state.local_board = { status: "backend_missing" };
+      await page.reload();
+      await page.locator(".jcc-nav-button").filter({ hasText: messages["desktop.companion"] }).click();
+      await page.locator(".neko-badge").filter({ hasText: messages["panel.localBackendMissing"] }).waitFor();
+      await diagnostics.getByText(messages["panel.diagnostic.board.backendMissing"], { exact: true }).waitFor();
+      await diagnostics.getByText(messages["panel.diagnostic.board.backendMissingHint"], { exact: true }).waitFor();
+      if (screenshotDir && locale === "zh-CN") {
+        await page.screenshot({ path: resolve(screenshotDir, `${locale}-${width}-ocr-backend-missing.png`), fullPage: true });
+      }
+      states.main.state.local_test = "";
+      states.main.state.last_board_age = 3;
+      states.main.state.local_board = {
+        status: "read", age: 3, round: "4-1", gold: 38, health: 63,
+        shop: ["金克丝", "布隆", "梅尔", "扎克", "安妮"],
+      };
+      await page.reload();
+      await page.locator(".jcc-nav-button").filter({ hasText: messages["desktop.companion"] }).click();
       await page.getByText(messages["panel.voiceWatchHelp"]).waitFor();
       await passMouse.click();
       await adjustPosition();
@@ -341,7 +505,7 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
       await passMouse.waitFor();
       await page.getByRole("button", { name: messages["panel.localTest"] }).click();
       await page.getByText(messages["panel.localReady"], { exact: true }).waitFor();
-      await page.getByText(messages["panel.sharedBoard"].replace("{seconds}", "3"), { exact: true }).waitFor();
+      await diagnostics.getByText(readSummary, { exact: true }).waitFor();
       await page.locator(".jcc-call-history summary").click();
       for (const status of ["still_working", "clarify", "no_offer"]) {
         await page.getByText(messages[`panel.toolStatus.${status}`], { exact: true }).waitFor();
@@ -354,10 +518,161 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
       await page.locator(".jcc-nav-button").filter({ hasText: messages["desktop.companion"] }).click();
       await page.getByText(messages["panel.voiceWatchHelp"], { exact: true }).waitFor();
+      await narrationDiagnostic.getByText(messages["panel.diagnostic.narration.receiptsMissing"], { exact: true }).waitFor();
+      states.main.state.event_narration.settings.preview = true;
+      await page.reload();
+      await page.locator(".jcc-nav-button").filter({ hasText: messages["desktop.companion"] }).click();
+      await narrationDiagnostic.getByText(messages["panel.diagnostic.narration.preview"], { exact: true }).waitFor();
+      states.main.state.event_narration.settings.preview = false;
+      states.main.state.event_narration.settings.muted_events = ["tactical_tip"];
+      await page.reload();
+      await page.locator(".jcc-nav-button").filter({ hasText: messages["desktop.companion"] }).click();
+      await narrationDiagnostic.getByText(messages["panel.diagnostic.narration.muted"], { exact: true }).waitFor();
+      states.main.state.event_narration.settings.muted_events = [];
       states.main.state.voice.receipts = true;
       await page.reload();
+      await page.locator(".jcc-nav-button").filter({ hasText: messages["desktop.companion"] }).click();
       await page.locator(".jcc-toolbar-voice").waitFor();
+      await narrationDiagnostic.getByText(messages["panel.diagnostic.narration.ready"], { exact: true }).waitFor();
       assert.equal(await paused.count(), 0);
+      states.main.state.last_board_age = 27;
+      states.main.state.look_failed = false;
+      await page.reload();
+      await page.locator(".jcc-nav-button").filter({ hasText: messages["desktop.companion"] }).click();
+      await diagnostics.getByText(readSummary, { exact: true }).waitFor();
+      await diagnostics.getByText(messages["panel.sharedBoard"].replace("{seconds}", "27"), { exact: true }).waitFor();
+      assert.equal(await diagnostics.getByText(messages["panel.diagnostic.board.stale"], { exact: true }).count(), 0);
+      states.main.state.local_board = { status: "waiting" };
+      await page.reload();
+      await page.locator(".jcc-nav-button").filter({ hasText: messages["desktop.companion"] }).click();
+      await diagnostics.getByText(messages["panel.diagnostic.board.stale"], { exact: true }).waitFor();
+      const staleEvidence = messages["panel.sharedBoard"].replace("{seconds}", "27");
+      await diagnostics.getByText(messages["panel.diagnostic.board.staleDetail"].replace("{evidence}", staleEvidence), { exact: true }).waitFor();
+      if (screenshotDir && locale === "zh-CN") {
+        await page.screenshot({ path: resolve(screenshotDir, `${locale}-${width}-stale-state.png`), fullPage: true });
+      }
+      states.main.state.game_detected = false;
+      states.main.state.board_window_available = false;
+      states.main.state.game_installation.status = "configured_missing";
+      states.main.state.look_failed = true;
+      states.main.state.voice.connection = "off";
+      states.main.state.voice.receipts = false;
+      states.main.state.dedicated_panel_available = false;
+      await page.reload();
+      await page.locator(".jcc-nav-button").filter({ hasText: messages["desktop.companion"] }).click();
+      await diagnostics.getByText(messages["panel.installation.configured_missing"], { exact: true }).waitFor();
+      await diagnostics.getByText(messages["panel.diagnostic.board.failed"], { exact: true }).waitFor();
+      await diagnostics.getByText(messages["panel.diagnostic.board.failedDetail"].replace("{evidence}", staleEvidence), { exact: true }).waitFor();
+      await diagnostics.getByText(messages["panel.voiceConnection.off"], { exact: true }).waitFor();
+      await diagnostics.getByText(messages["panel.diagnostic.voice.receiptsMissingShort"], { exact: true }).waitFor();
+      await diagnostics.getByText(messages["panel.diagnostic.panel.unavailable"], { exact: true }).waitFor();
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+      if (screenshotDir && locale === "zh-CN") {
+        await page.screenshot({ path: resolve(screenshotDir, `${locale}-${width}-issue-state.png`), fullPage: true });
+      }
+      // The regular page may change its own layout, but must not move a browser window.
+      const control = key => page.locator(".jcc-window-actions").getByRole("button", { name: messages[`desktop.${key}`], exact: true });
+      await control("compact").click();
+      await page.locator('.jcc-dock[data-layout="compact"]').waitFor();
+      await control("full").click();
+      assert.deepEqual(windowActions, []);
+      states.main = context("main", locale, messages);
+      states.tactics = context("tactics", locale, messages);
+      delete states.main.state.launch_invitation;
+      Object.assign(states.main.state, { mode: "watching", vision_tokens: { look: "f".repeat(24) } });
+      const dockDeadline = Date.now() + 30000;
+      Object.assign(states.tactics.state, {
+        facts: { round: "3-2", health: 67, gold: 54, level: 6 },
+        advice_round: "3-2", advice: [{ next: "这轮先留 50 金，等下一轮再升人口。" }],
+        recipes_until_ms: dockDeadline, shop_until_ms: dockDeadline,
+        shop_plan: { until_ms: dockDeadline, gold: 54, floor: 50, spend: 4, remaining: 50, check_slots: 0,
+          buys: [{ name: "金克丝", form: "", available: 1, count: 1, stars: 2, cost: 4, prices: [4], remaining: 50 }], deferred: [] },
+        figures: { status: "ready", token: "2".repeat(24), round: "3-2", positions: [{ x: 32, y: 45 }],
+          until_ms: dockDeadline, live_until_ms: dockDeadline, names: ["金克丝"] },
+      });
+      const size = locale === "zh-CN" ? { width: 400, height: 338 } : { width: 322, height: 258 };
+      await page.setViewportSize(size);
+      await page.goto(`${pageUrl}?locale=${locale}&test=dock#overlay`);
+      const small = page.locator(".jcc-dock");
+      const pin = control("pin");
+      const fits = () => small.evaluate(el => el.scrollWidth <= innerWidth && el.scrollHeight <= innerHeight
+        && document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight);
+      await small.locator('button[aria-pressed="true"]').waitFor();
+      assert.equal(await page.title(), `${messages["desktop.windowTitle"]} [${port}] · HUD`);
+      assert.deepEqual(await small.locator("dd").allTextContents(), ["3-2", "67", "54", "6"]);
+      assert.match(await small.locator('[data-kind="buy"]').innerText(), /金克丝/);
+      assert.match(await small.locator('[data-kind="gear"]').innerText(), /鬼索/);
+      assert.ok(await fits(), "compact panel must fit the available viewport");
+      if (locale === "zh-CN") assert.ok(await small.locator(".jcc-dock-feed").evaluate(el => el.scrollHeight <= el.clientHeight));
+      if (screenshotDir) await page.screenshot({ path: resolve(screenshotDir, `${locale}-compact.png`) });
+      await pin.click();
+      await small.locator('button[aria-pressed="false"]').waitFor();
+      await pin.click();
+      await small.locator('button[aria-pressed="true"]').waitFor();
+      await control("strip").click();
+      await page.setViewportSize({ width: size.width, height: 66 });
+      await small.locator('.jcc-dock-feed').waitFor({ state: "detached" });
+      assert.ok(await fits(), "strip controls and numbers must remain visible");
+      if (screenshotDir) await page.screenshot({ path: resolve(screenshotDir, `${locale}-strip.png`) });
+      await control("compact").click();
+      await page.setViewportSize(size);
+      await small.locator(".jcc-dock-figures").filter({ hasText: "· 1" }).click();
+      await page.setViewportSize({ width: 1080, height: 730 });
+      await page.locator(".jcc-figures").waitFor();
+      await page.getByRole("group", { name: messages["tactics.figureMap"] }).waitFor();
+      assert.equal(states.tactics.state.figures.held, true);
+      await page.getByRole("button", { name: messages["tactics.figureResume"] }).click();
+      await page.getByRole("group", { name: messages["tactics.figureMap"] }).waitFor({ state: "hidden" });
+      await control("compact").click();
+      await page.setViewportSize(size);
+      await small.locator("button[aria-pressed='true']:enabled").waitFor();
+      assert.deepEqual(windowActions, ["attach", "unpin", "pin", "strip", "compact", "full", "compact"]);
+      const state = states.tactics.state;
+      delete state.shop_plan;
+      state.shop_until_ms = state.recipes_until_ms = Date.now() + 1500;
+      state.advice_round = "3-1";
+      await page.evaluate(() => window.NekoUiKit.api.refresh());
+      await small.locator('[data-kind="shop"]').waitFor();
+      await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+      await small.locator(".jcc-dock-tip").first().waitFor({ state: "detached" });
+      assert.ok(await small.isVisible() && await control("full").isVisible());
+      assert.equal(await small.locator("dd").count(), 4);
+      assert.equal(await small.getByText(/金克丝|鬼索|先留 50/).count(), 0);
+      state.local_board = { status: "augments" };
+      state.augment_panel = { until_ms: Date.now() + 30000, cards: [
+        { slot: 1, name: "存心失利", rarity: "金色", effect: "在输掉你的战斗环节之后，获得2金币和一次免费的商店刷新。" },
+        { slot: 2, name: "治疗法球 II", rarity: "金色", effect: "在一名敌人倒下时，相距最近的那个己方弈子获得575治疗效果。" },
+        { slot: 3, name: "知识下载 II", rarity: "金色", effect: "获得30点经验。" },
+      ], rules: { option: "知识下载 II", reason: "经验能让你更早升人口，补上前排。" } };
+      await page.evaluate(() => window.NekoUiKit.api.refresh());
+      await small.locator('.jcc-dock-choices [data-pick="true"]').getByText("知识下载 II").waitFor();
+      assert.equal(await small.locator(".jcc-dock-choices summary").count(), 3);
+      assert.ok(await fits());
+      if (screenshotDir) await page.screenshot({ path: resolve(screenshotDir, `${locale}-choices.png`) });
+      await small.locator('.jcc-dock-choices [data-slot="1"] summary').click();
+      await small.locator('.jcc-dock-choices [data-slot="1"] p').waitFor();
+      await small.locator(".jcc-dock-lookup").click();
+      await small.locator(".jcc-hex-lookup input").fill("30点经验");
+      await small.locator(".jcc-hex-lookup button").click();
+      await small.locator(".jcc-hex-lookup article").getByText("获得30点经验。").waitFor();
+      await small.locator(".jcc-dock-lookup").click();
+      state.local_board = { status: "waiting" };
+      state.scan = { reason: "mouse_busy", last_success: 5 };
+      state.lineups = null;
+      state.augment_panel = null;
+      await page.evaluate(() => window.NekoUiKit.api.refresh());
+      await small.getByText(messages["look.mouse_busy"], { exact: false }).waitFor();
+      await small.locator(".jcc-dock-guides").click();
+      await page.setViewportSize({ width, height: 820 });
+      await page.locator(".jcc-page-count").filter({ hasText: "44" }).waitFor();
+      assert.equal(await page.locator(".jcc-library-row").count(), 6);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+      if (screenshotDir) await page.screenshot({ path: resolve(screenshotDir, `${locale}-lineups.png`) });
+      await page.getByRole("button", { name: messages["tactics.guidesNext"], exact: true }).click();
+      await page.locator(".jcc-library-row").getByText("舞者 · 佛耶戈", { exact: true }).first().waitFor();
+      await page.locator(".jcc-lineup-search").fill("金克丝 爵士乐");
+      await page.getByRole("button", { name: messages["tactics.consultSearch"], exact: true }).click();
+      await page.locator(".jcc-library-row strong").filter({ hasText: "金克丝" }).waitFor();
       assert.deepEqual(errors, []);
     } finally {
       await browser.close();

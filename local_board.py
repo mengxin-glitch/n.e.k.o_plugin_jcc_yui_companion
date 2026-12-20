@@ -7,6 +7,7 @@ import time
 from dataclasses import dataclass
 
 from .board_equipment import SCREEN_INVENTORY_TTL, possible_recipes, verified_inventory
+from .board_figures import MAX_LABEL_AGE, FigureBook, FigureEncoder, FigureFrame, season_names
 from .board_guides import GUIDE_FIELDS
 from .board_icons import ICON_KEY, icon_set_id, icon_sources, load_icons, read_signatures, signature_record
 from .board_ocr import BoardOCR
@@ -20,8 +21,11 @@ from .screen_gear import GearReading
 from .shared_screen import foreground_board
 
 SCAN_INTERVAL = 6.0
+BOARD_INTERVAL = 3.5
+RETRY_INTERVAL = 1.5
 READING_TTL = 12.0
 MATCH_TTL = 3.0
+OCR_BACKEND_MODULES = frozenset(("rapidocr_onnxruntime", "onnxruntime", "pyclipper"))
 
 
 @dataclass(frozen=True)
@@ -32,9 +36,17 @@ class BoardReading:
     context: tuple
     season: str
 
+    def same_capture(self, observation) -> bool:
+        return (self.observed_at == observation.observed_at and len(self.fingerprint) == 336
+                and self.fingerprint == observation.fingerprint)
+
 
 def _match_hud(values: dict) -> bool:
     return bool(values.get("round")) and any(key in values for key in ("gold", "shop", "item_bar"))
+
+
+def _is_missing_ocr_backend(error: BaseException) -> bool:
+    return isinstance(error, ModuleNotFoundError) and getattr(error, "name", None) in OCR_BACKEND_MODULES
 
 
 def supplement(snapshot: dict, values: dict, view: str) -> dict:
@@ -57,12 +69,21 @@ class LocalBoardReader:
         self.session = session
         self.catalogue = catalogue
         self.ocr = BoardOCR()
+        self.encoder = FigureEncoder()
+        self.figures = FigureBook()
+        self._figure_scope = None
+        self._figure_anchor = None
+        self._figure_for_reply = None
+        self._figure_task = None
+        self._figure_points = ()
+        self._figure_hint = ""
         self.reading: BoardReading | None = None
         self._preview: BoardReading | None = None
         self.gear_reading: GearReading | None = None
         self.task = None
         self._pending_request: tuple[tuple, Frame, float] | None = None
         self.next_scan = 0.0
+        self._reset_scan_stats()
         self.icon_version = None
         self._sources = {}
         self._saved_icons = None
@@ -79,19 +100,82 @@ class LocalBoardReader:
         return (session.role, session.match_generation, session.watch_revision, self.revision, session.match_board_pid,
                 session.game_executable)
 
+    def _reset_scan_stats(self):
+        self._scan_reason = ""
+        self._last_success = None
+        self._misses = 0
+        self._counts = {}
+        self._figure_counts = {}
+        self._last_summary = 0.0
+
+    def diagnostics(self, now):
+        if not self._active(self._context(), now):
+            return None
+        observation = self.session.screen_observation
+        reason = self._scan_reason
+        if observation and observation.local_read_blocked and now - observation.observed_at <= SCREEN_OBSERVATION_SECONDS:
+            reason = "perspective"
+        elif self.session.pending_look:
+            reason = "request"
+        elif self.session.match_board_pid is None:
+            reason = "window"
+        return {"reason": reason, "counts": self._counts.copy(), "figures": self._figure_counts.copy(),
+                "last_success": None if self._last_success is None else max(0, int(now - self._last_success))}
+
+    def note_scan(self, reason: str, started: float):
+        """Fixed reason codes only. Never log images, OCR strings, identities or match contents."""
+        now = time.monotonic()
+        if not self._active(self._context(), now):
+            return
+        self._counts[reason] = self._counts.get(reason, 0) + 1
+        success = reason in ("read", "augments", "partial")
+        self._scan_reason = "" if success or reason in ("reference", "lobby") else reason
+        if success:
+            self._last_success = started
+        self._misses = self._misses + 1 if self._scan_reason else 0
+        if reason in ("augments", "partial") or 0 < self._misses <= 2:
+            self.next_scan = min(self.next_scan, started + RETRY_INTERVAL)
+        if now - self._last_summary >= 30:
+            self._last_summary = now
+            self.session.host.logger.info(
+                f"金铲铲本地读盘统计 {self._counts} 弈子={self._figure_counts} 本次={reason} 耗时={int((now-started)*1000)}ms")
+
+    def capture_missed(self, reason: str):
+        """A failed foreground check also invalidates the previous panel offers."""
+        if self.task and not self.task.done():
+            return
+        self.reading = None
+        self._figure_for_reply = None
+        self.note_scan(reason, time.monotonic())
+
     def _active(self, context, now):
         session = self.session
         return (not self.closed and context == self._context() and session.vision_acknowledged
                 and session.mode == "watching" and now < session.watch_until and not session.path_error
                 and not session.match_needs_confirmation and not session.match_outcome and not session.waiting_for_board)
 
-    def clear(self):
+    def clear(self, *, keep_figures=False):
+        """Discard old readings. Ordinary in-match corrections retain the scoped gallery."""
+        scope = self._figure_scope
+        keep = keep_figures and scope and scope[0] == self._context()
         self.revision += 1
+        if keep:
+            self.figures.frame = None
+            self.figures.held = None
+            self._figure_scope = self._context(), scope[1]
+        else:
+            self.figures.clear()
+            self._figure_scope = None
+        self._figure_anchor = None
+        self._figure_for_reply = None
+        self._figure_points = ()
+        self._figure_hint = ""
         self.reading = None
         self._preview = None
         self.gear_reading = None
         self._pending_request = None
         self.next_scan = 0.0
+        self._reset_scan_stats()
         self.status = "waiting"
 
     def confirm_lobby(self, observed_at: float, now: float) -> bool:
@@ -105,12 +189,13 @@ class LocalBoardReader:
             if reading.observed_at > observed_at:
                 return True
         self.reading = BoardReading({"lobby": True}, observed_at, b"", self._context(), "")
+        self._figure_for_reply = None
         self.next_scan = observed_at + SCAN_INTERVAL
         self.session.next_watch = min(self.session.next_watch, self.next_scan)
         return True
 
     async def self_test(self) -> str:
-        if self.closed or (self.task and not self.task.done()):
+        if self.closed or any(task and not task.done() for task in (self.task, self._figure_task)):
             return "busy"
         self.test_status = "checking"
         self.task = asyncio.create_task(self._worker())
@@ -120,10 +205,146 @@ class LocalBoardReader:
     async def _test_engine(self):
         try:
             passed = await asyncio.to_thread(self.ocr.self_test)
+            if passed and not self.closed:
+                await asyncio.to_thread(self.encoder.self_test)
             self.test_status = "ready" if passed else "failed"
+            if passed and self.status in ("unavailable", "backend_missing"):
+                self.status = "waiting"
+                self.next_scan = 0
         except Exception as error:
-            self.test_status = "failed"
-            self.session.host.logger.warning(f"金铲铲本地识别自检失败（{type(error).__name__}）")
+            missing = _is_missing_ocr_backend(error)
+            self.test_status = "backend_missing" if missing else "failed"
+            reason = error.name if missing else type(error).__name__
+            self.session.host.logger.warning(f"金铲铲本地识别自检失败（{reason}）")
+
+    def _current_figures(self, now, age=SCREEN_INVENTORY_TTL, *, held=False, for_reply=False):
+        frame = self.figures.held if held else self.figures.frame
+        if for_reply and self._figure_for_reply:
+            origin, saved = self._figure_for_reply
+            if origin is self.session.screen_observation and saved.same_image(origin):
+                frame = saved
+        if (not frame or not 0 <= now - frame.observed_at <= age or self.session.pending_look
+                or self._pending_request or not self._active(self._context(), now)
+                or self.session.match.is_earlier_round(frame.stage)):
+            return None
+        season = self.catalogue.cached_season()
+        if not season or self._figure_scope != (self._context(), icon_set_id(season)):
+            return None
+        if (held or for_reply) and self.reading and self.reading.observed_at > frame.observed_at:
+            values = self.reading.values
+            switched_to_panel = held and not values and self._scan_reason == "window"
+            if not switched_to_panel and (values.get("round") != frame.stage or values.get("lobby")
+                                          or values.get("reference") or "augment_cards" in values):
+                return None
+        observation = self.session.screen_observation
+        if observation:
+            if not held and observation.observed_at > frame.observed_at:
+                return None
+            if held and observation.observed_at > frame.observed_at and observation.match_round not in (None, frame.stage):
+                return None
+            if observation.observed_at == frame.observed_at:
+                if not frame.same_image(observation) or observation.match_round not in (None, frame.stage):
+                    return None
+            foreign = observation.screen and observation.screen["view"] != "own_board"
+            if (observation.local_read_blocked or foreign) and now - observation.observed_at <= SCREEN_OBSERVATION_SECONDS:
+                return None
+        return frame
+
+    def _editable_figures(self, now):
+        if self.figures.held:
+            # Pins are for labeling only. A later capture always owns the live predictions.
+            pinned = self._current_figures(now, MAX_LABEL_AGE, held=True)
+            if pinned:
+                return pinned
+            self.figures.held = None
+        return self._current_figures(now, MAX_LABEL_AGE)
+
+    def figure_panel(self, now, wall):
+        """Expose only bar positions and seasonal labels. A short freeze allows switching to the panel."""
+        frame = self._editable_figures(now)
+        if not frame:
+            if self.encoder.status == "unavailable" and self._active(self._context(), now):
+                return {"status": "unavailable"}
+            if (self._figure_hint and self.reading and self._active(self.reading.context, now)
+                    and 0 <= now - self.reading.observed_at <= READING_TTL and not self.session.pending_look
+                    and not self._pending_request and self.reading.values.get("round")
+                    and not self.session.match.is_earlier_round(self.reading.values["round"])):
+                observation = self.session.screen_observation
+                if observation and (observation.local_read_blocked or observation.observed_at > self.reading.observed_at
+                                    or (observation.screen and observation.screen["view"] != "own_board")):
+                    return None
+                return {"status": self._figure_hint,
+                        "until_ms": int((wall + self.reading.observed_at + READING_TTL - now) * 1000)}
+            return None
+        known = self.figures.known()
+        return {"status": "ready", "token": frame.token, "round": frame.stage, "names": frame.names,
+                "positions": frame.positions(), "known": len(known), "learned": known,
+                "held": frame is self.figures.held,
+                "until_ms": int((wall + frame.observed_at + MAX_LABEL_AGE - now) * 1000),
+                "live_until_ms": int((wall + frame.observed_at + SCREEN_INVENTORY_TTL - now) * 1000)}
+
+    def confirm_figure(self, token, index, name, now):
+        if not self._editable_figures(now):
+            return False
+        return self.figures.confirm(token, index, name)
+
+    def edit_figures(self, token, operation, name, now):
+        frame = self._editable_figures(now)
+        if not frame or token != frame.token:
+            return False
+        if operation == "hold" and not name:
+            self.figures.held = frame
+            return True
+        if operation == "release" and not name and self.figures.held:
+            self.figures.held = None
+            return True
+        if operation == "forget" and self.figures.held and name in frame.names:
+            return self.figures.forget(name)
+        return False
+
+    def locate_figures(self, observation, markers, board, stage, now):
+        """Vision may answer before our worker. Pair once, using the exact capture in either order."""
+        if (not markers or not board or not stage or not 0 <= now - observation.observed_at <= READING_TTL
+                or self.session.screen_observation is not observation or observation.local_read_blocked
+                or not observation.screen or observation.screen["view"] != "own_board"):
+            return
+        self._figure_anchor = observation, markers, board, stage
+        self._pair_figures(now)
+
+    def _keep_pending_figures(self, now):
+        """Keep at most one feature set for the exact, still-unanswered vision request.
+
+        The local scanner runs more frequently than speech. No raw images,
+        inventory values or stale predictions are replayed into a newer board.
+        """
+        observation = self.session.screen_observation
+        if (not observation or observation.screen or observation.local_read_blocked
+                or not 0 <= now - observation.observed_at <= READING_TTL
+                or self.session.pending_look or self._pending_request):
+            self._figure_for_reply = None
+            return
+        if self._figure_for_reply and self._figure_for_reply[0] is not observation:
+            self._figure_for_reply = None
+        frame = self.figures.frame
+        if frame and frame.same_image(observation):
+            self._figure_for_reply = observation, frame
+
+    def _pair_figures(self, now):
+        if not self._figure_anchor:
+            return
+        observation, markers, board, stage = self._figure_anchor
+        frame = self._current_figures(now, READING_TTL, for_reply=True)
+        if frame and frame.same_image(observation):
+            if (self.session.screen_observation is observation and frame.stage == stage and observation.screen
+                    and observation.screen["view"] == "own_board" and not observation.local_read_blocked):
+                self.figures.learn_markers(observation, markers, board, self.session.match.name_key, frame=frame)
+                if frame is not self.figures.frame:
+                    self._figure_counts["delayed_pair"] = self._figure_counts.get("delayed_pair", 0) + 1
+            self._figure_for_reply = None
+            self._figure_anchor = None
+        elif now - observation.observed_at > READING_TTL or self.session.screen_observation is not observation:
+            self._figure_anchor = None
+            self._figure_for_reply = None
 
     def view(self, now: float, *, for_chat: bool = False, for_panel: bool = False) -> dict | None:
         """Caller holds the session lock. Do not return pixels or unrestricted OCR text."""
@@ -137,13 +358,21 @@ class LocalBoardReader:
         if not reading or reading.context != self._context() or not 0 <= now - reading.observed_at <= READING_TTL:
             if self.status == "reading" and self.task and not self.task.done():
                 return {"status": "reading"}
-            return {"status": "unavailable" if self.status == "unavailable" else "waiting"}
+            return {
+                "status": self.status
+                if self.status in ("unavailable", "backend_missing")
+                else "waiting"
+            }
         stale_inventory = (
             now - reading.observed_at > SCREEN_INVENTORY_TTL
             or (self.session.pending_look and now < self.session.pending_look.expires_at)
             or (observation and observation.observed_at > reading.observed_at)
         )
         if for_chat and stale_inventory:
+            return {"status": "waiting"}
+        if not reading.values:
+            if for_panel and not stale_inventory and not self.session.match.shop_changed_since(reading.observed_at):
+                return {"status": "unclear", "age": int(now - reading.observed_at)}
             return {"status": "waiting"}
         if reading.values.get("lobby"):
             return {"status": "lobby"}
@@ -172,6 +401,10 @@ class LocalBoardReader:
                 return {"status": "waiting"}
             return {"status": "augments", "age": int(now - reading.observed_at), **reading.values}
         result = {"status": "read", "age": max(0, int(now - reading.observed_at)), **reading.values}
+        if (not stale_inventory and self.status != "reading" and observation and observation.screen
+                and (frame := self._current_figures(now)) and frame.same_image(observation)
+                and reading.same_capture(observation) and frame.matches):
+            result["unit_candidates"] = [p for p in frame.positions() if p.get("name")]
         if self.session.match.shop_changed_since(reading.observed_at):
             for field in ("gold", "shop", "shop_prices"):
                 result.pop(field, None)
@@ -183,12 +416,25 @@ class LocalBoardReader:
         if (for_panel and stale_inventory) or foreign or self.session.match.equipment_changed_since(reading.observed_at):
             for key in ("item_bar", "equipment", "worn_groups"):
                 result.pop(key, None)
+        if for_panel and result.keys() <= {"status", "age"}:
+            return {"status": "waiting"}
         return result
+
+    def wearer_positions(self, observation, now: float) -> list[tuple[int, int]]:
+        """Point the vision model at this image's isolated bars without suggesting an identity or loadout."""
+        reading = self.reading
+        if not reading or not reading.same_capture(observation) or not 0 <= now - reading.observed_at <= MATCH_TTL:
+            return []
+        state = self.view(now, for_chat=True)
+        if not state or state["status"] != "read" or not state.get("round"):
+            return []
+        positions = [(group["x"], group["y"]) for group in state.get("worn_groups", ()) if not group.get("crowded")]
+        positions.extend(self._figure_points)
+        return list(dict.fromkeys(positions))[:16]
 
     def augment_frame(self, observation, now: float) -> dict | None:
         reading = self.reading
-        if (not reading or reading.observed_at != observation.observed_at or len(reading.fingerprint) != 336
-                or reading.fingerprint != observation.fingerprint):
+        if not reading or not reading.same_capture(observation):
             return None
         state = self.view(now, for_chat=True)
         return state if state and state["status"] == "augments" else None
@@ -196,8 +442,7 @@ class LocalBoardReader:
     def reference_frame(self, observation, now: float) -> dict | None:
         reading = self.reading
         if (not reading or not reading.values.get("reference") or reading.context != self._context()
-                or not self._active(reading.context, now) or reading.observed_at != observation.observed_at
-                or len(reading.fingerprint) != 336 or reading.fingerprint != observation.fingerprint):
+                or not self._active(reading.context, now) or not reading.same_capture(observation)):
             return None
         state = self.view(now, for_chat=True)
         return state if state and state["status"] == "reference" else {"status": "reference"}
@@ -244,8 +489,7 @@ class LocalBoardReader:
         reading = self.reading
         if (not reading or not observation or not observation.screen or observation.screen["view"] != "own_board"
                 or observation.match_round != self.session.match.current_round
-                or reading.observed_at != observation.observed_at or len(reading.fingerprint) != 336
-                or reading.fingerprint != observation.fingerprint):
+                or not reading.same_capture(observation)):
             return []
         values = values or self.view(now, for_chat=True)
         if (not values or not values.get("shop_prices")
@@ -316,11 +560,14 @@ class LocalBoardReader:
     def schedule(self, frame: Frame | None = None, *, captured_at: float | None = None, requested: bool = False):
         """Keep one OCR worker and at most the latest explicitly requested frame."""
         context, now = self._context(), time.monotonic()
-        # The player's own question holds the floor. It should suppress automatic
-        # captures, not OCR of the verified frame that just answered that question.
+        if self._figure_for_reply and now - self._figure_for_reply[1].observed_at > READING_TTL:
+            self._figure_for_reply = None
+        # Voice activity gates uploads and messages in Observation. Local, foreground-only
+        # scans are independent, and a player's explicit request always takes priority.
         requested = requested and frame is not None
         if (not self._active(context, now) or self.session.pending_look
-                or (not requested and self.session.conversation_busy(now))):
+                or (not requested and self.session.live.last_heard is not None
+                    and now - self.session.live.last_heard < RETRY_INTERVAL and self.session.conversation_busy(now))):
             return
         observation = self.session.screen_observation
         if (observation and observation.local_read_blocked
@@ -346,7 +593,7 @@ class LocalBoardReader:
                 self.reading = None
                 return self.task
             return
-        self.next_scan = now + SCAN_INTERVAL
+        self.next_scan = now + BOARD_INTERVAL
         self.task = asyncio.create_task(self._worker(context, frame, captured_at, requested))
         return self.task
 
@@ -364,7 +611,7 @@ class LocalBoardReader:
                 now = time.monotonic()
                 if not self._active(context, now) or not 0 <= now - captured_at <= READING_TTL:
                     return
-                self.next_scan = now + SCAN_INTERVAL
+                self.next_scan = now + BOARD_INTERVAL
             await self._run(context, frame, captured_at, requested=True)
 
     async def finish_timer_scan(self):
@@ -372,6 +619,31 @@ class LocalBoardReader:
         task = self.task
         if task and task.get_loop() is asyncio.get_running_loop() and not task.done():
             await asyncio.shield(task)
+        figures = self._figure_task
+        if figures and figures.get_loop() is asyncio.get_running_loop() and not figures.done():
+            await asyncio.shield(figures)
+
+    async def _encode_figures(self, reading, crops, names, previous):
+        """Publish separately so a cold model cannot delay OCR or the automatic lobby check."""
+        bodies = await asyncio.to_thread(self.encoder.encode, crops, previous)
+        with self.session.lock:
+            now = time.monotonic()
+            if self.closed:
+                self.encoder.session = None
+                return
+            season = self.catalogue.cached_season()
+            if (not bodies or self.reading is not reading or not self._active(reading.context, now)
+                    or self._pending_request or not 0 <= now - reading.observed_at <= READING_TTL
+                    or not season or icon_set_id(season) != reading.season):
+                return
+            self.figures.observe(FigureFrame(reading.observed_at, reading.fingerprint, reading.values["round"],
+                                             bodies, names))
+            counts = self._figure_counts
+            counts["frames"] = counts.get("frames", 0) + 1
+            counts["positions"] = counts.get("positions", 0) + len(bodies)
+            counts["candidates"] = counts.get("candidates", 0) + len(self.figures.frame.matches)
+            self._figure_hint = ""
+            self._pair_figures(now)
 
     async def restore_icons(self):
         library = self.catalogue.library
@@ -478,7 +750,7 @@ class LocalBoardReader:
             path, pid = session.game_executable, session.match_board_pid
             with session.lock:
                 now = time.monotonic()
-                if not self._active(context, now) or (not requested and session.conversation_busy(now)):
+                if not self._active(context, now) or session.pending_look:
                     return
                 previous_reading = self.reading
             observed_at = now if captured_at is None else captured_at
@@ -490,11 +762,23 @@ class LocalBoardReader:
                 with session.lock:
                     if context == self._context():
                         self.reading = None
+                        self._figure_for_reply = None
+                        self.note_scan("window", now)
                 return
             with session.lock:
                 if not self._active(context, time.monotonic()) or self._pending_request is not None:
                     return
+                # Stop a queued purchase before OCR starts. An unreadable frame still
+                # supersedes the last row, but a failed capture isn't a new frame.
+                if session.match.retire_screen_shop(observed_at):
+                    session.retire_shop_decisions()
                 self.status = "reading"
+                previous_figures = self.figures.frame
+                self._keep_pending_figures(time.monotonic())
+                # Keep the old token valid for an explicit hold while OCR is in flight.
+                # view() excludes live unit candidates while status is "reading".
+                self._figure_points = ()
+                self._figure_hint = ""
             season = self.catalogue.cached_season()
             version = icon_set_id(season) if season else ""
             heroes = self.catalogue.cached_rows("herourl")
@@ -512,18 +796,29 @@ class LocalBoardReader:
                         self._preview = BoardReading(values, observed_at, frame.fingerprint, context, version)
 
             options = {}
+            crops = []
+            seen_bars = False
+
+            def prepare_figures(image, bars):
+                nonlocal seen_bars
+                seen_bars = True
+                crops.extend(self.encoder.prepare(image, bars))
+
+            if version and heroes and (not self._figure_task or self._figure_task.done()):
+                options["on_figures"] = prepare_figures
             if requested and icons:
                 options["on_slots"] = lambda slots: preview("item_bar", slots)
             pack = self.catalogue.pack
+            if isinstance(pack, ReferencePack) and season and (rows := self.catalogue.cached_rows("hexurl")):
+                options["augments"] = rows
+                options["augment_tiles"] = pack.live_augment_tiles(season, rows)
             if isinstance(pack, ReferencePack) and season and pack.matches(season) and pack.signatures:
                 options["atlas"] = pack.signatures
-                if pack.augment_tiles:
-                    options["augments"] = self.catalogue.cached_rows("hexurl")
-                    options["augment_tiles"] = pack.augment_tiles
                 if requested:
                     options["on_groups"] = lambda groups: preview("worn_groups", groups)
             values = await asyncio.to_thread(self.ocr.read, frame.jpeg, heroes, equipment, icons, **options)
-            if foreground_board(path, pid) != frame.window:
+            lost_focus = foreground_board(path, pid) != frame.window
+            if lost_focus:
                 values = {}
             with session.lock:
                 if not self._active(context, time.monotonic()) or self._pending_request is not None:
@@ -540,17 +835,68 @@ class LocalBoardReader:
                     session.match_revision += 1
                     session.retire_tips()
                 self.status = "read" if values else "waiting"
-                self.reading = BoardReading(values, observed_at, frame.fingerprint, context, version) if values else None
-        except CaptureUnavailable:
+                if "augment_cards" in values:
+                    reason = ("augments" if len(values["augment_cards"]) == 3 else
+                              "partial" if values["augment_cards"] else "unreadable_choices")
+                else:
+                    reason = ("window" if lost_focus else "reference" if values.get("reference")
+                              else "lobby" if values.get("lobby") else "read" if values else "unclear")
+                self.note_scan(reason, now)
+                if self.test_status == "backend_missing" and self.ocr.engine is not None:
+                    self.test_status = ""
+                # Keep the capture time even on an empty read to reject late frames.
+                self.reading = BoardReading(values, observed_at, frame.fingerprint, context, version)
+                if self._figure_scope != (context, version):
+                    self.figures.clear()
+                    self._figure_for_reply = None
+                    previous_figures = None
+                    self._figure_scope = context, version
+                if self._figure_for_reply:
+                    origin, saved = self._figure_for_reply
+                    if (origin is not session.screen_observation or saved.stage != values.get("round")
+                            or "augment_cards" in values or values.get("lobby") or values.get("reference")
+                            or time.monotonic() - saved.observed_at > READING_TTL):
+                        self._figure_for_reply = None
+                self.figures.frame = None
+                held = self.figures.held
+                if held and ((not lost_focus and held.stage != values.get("round")) or "augment_cards" in values
+                             or values.get("lobby") or values.get("reference") or observed_at - held.observed_at > MAX_LABEL_AGE):
+                    self.figures.held = None
+                if values.get("round") and "augment_cards" not in values:
+                    if not version or not heroes:
+                        self._figure_hint = "catalogue"
+                    elif "on_figures" in options and not crops:
+                        self._figure_hint = "obscured" if seen_bars else "bars"
+                    if self._figure_hint:
+                        key = self._figure_hint
+                        self._figure_counts[key] = self._figure_counts.get(key, 0) + 1
+                if crops and values.get("round") and len(frame.fingerprint) == 336:
+                    names = season_names(heroes)
+                    if names:
+                        self._figure_points = tuple((x, y) for x, y, _ in crops)
+                        reuse = ()
+                        if (previous_figures and previous_figures.stage == values["round"]
+                                and 0 < observed_at - previous_figures.observed_at <= READING_TTL):
+                            reuse = previous_figures.bodies
+                        self._figure_task = asyncio.create_task(self._encode_figures(self.reading, crops, names, reuse))
+                    else:
+                        self._figure_hint = "catalogue"
+        except CaptureUnavailable as error:
             with session.lock:
                 if context == self._context():
                     self.reading = None
+                    self._figure_for_reply = None
+                    self.note_scan(str(error.status), now)
         except Exception as error:
             with session.lock:
                 if self._active(context, time.monotonic()):
                     self.reading = None
-                    self.status = "unavailable" if isinstance(error, (ImportError, OSError, RuntimeError)) else "waiting"
-                    if self.status == "unavailable":
+                    self._figure_for_reply = None
+                    self.status = "backend_missing" if _is_missing_ocr_backend(error) else (
+                        "unavailable" if isinstance(error, (ImportError, OSError, RuntimeError)) else "waiting"
+                    )
+                    self.note_scan("ocr_error", now)
+                    if self.status in ("unavailable", "backend_missing"):
                         self.next_scan = time.monotonic() + 60
             session.host.logger.debug(f"金铲铲本地读盘暂缓（{type(error).__name__}）")
         finally:
@@ -563,6 +909,7 @@ class LocalBoardReader:
     async def close(self):
         self.closed = True
         self.clear()
-        await cancel_background_tasks((self.task,))
+        await cancel_background_tasks((self.task, self._figure_task))
         self.icons = {}
         self.ocr.engine = None
+        self.encoder.session = None

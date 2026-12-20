@@ -89,6 +89,47 @@ def test_untrusted_art_is_ignored():
     assert not augment_tile(png(Image.new("RGB", (96, 60))))
 
 
+def test_heading_and_one_confirmed_choice_keeps_the_physical_slot(choice_panel):
+    _, boxes, _, _, read = choice_panel
+    del boxes[2:4]
+    assert read()["augment_cards"] == [{"name": "战斗强化", "slot": 3, "rarity": "金色"}]
+    boxes.pop(0)
+    assert "augment_cards" not in read()
+
+
+def test_split_text_and_one_ocr_substitution_still_require_an_icon(choice_panel):
+    _, boxes, _, icons, read = choice_panel
+    boxes[2] = label("经齐强化", 256)
+    boxes[3] = label("成长", 465)
+    boxes.append(label("强化+", 559))
+    assert [card["slot"] for card in read()["augment_cards"]] == [1, 2, 3]
+    icons.pop("经济强化")
+    assert [card["slot"] for card in read()["augment_cards"]] == [2, 3]
+
+
+def test_tier_correction_needs_a_distinct_effect_and_matching_art(choice_panel):
+    _, boxes, rows, icons, read = choice_panel
+    rows["经济强化"].update(name="知识下载 II", desc="获得30点经验。")
+    rows["base"] = {"name": "知识下载 I", "level": "1", "icon": "other", "desc": "获得20点经验。"}
+    boxes[2] = label("知识下载1", 256, score=.81)
+    assert [card["slot"] for card in read()["augment_cards"]] == [2, 3]
+    boxes.append(label("获得30点经验。", 256, 366))
+    assert read()["augment_cards"][0] == {"slot": 1, "name": "知识下载 II", "rarity": "金色", "effect": "获得30点经验。"}
+    icons.pop("经济强化")
+    assert [card["slot"] for card in read()["augment_cards"]] == [2, 3]
+
+
+def test_unique_effect_and_exact_title_survive_missing_art_only_on_own_choice_screen(choice_panel):
+    _, boxes, rows, icons, read = choice_panel
+    icons.clear()
+    rows["经济强化"]["desc"] = "每回合获得二十点经验。"
+    rows["战斗强化"]["desc"] = "获得二十点额外攻击力。"
+    boxes.extend([label("每回合获得二十点经验", 256, 381), label("获得二十点额外攻击力", 768, 381)])
+    assert [card["slot"] for card in read()["augment_cards"]] == [1, 3]
+    boxes.pop(0)
+    assert "augment_cards" not in read()
+
+
 def test_small_client_alignment_survives_rounding_of_the_ocr_box():
     from plugin.plugins.jcc_yui_companion.board_augments import _locate
     from plugin.plugins.jcc_yui_companion.board_ocr import Label

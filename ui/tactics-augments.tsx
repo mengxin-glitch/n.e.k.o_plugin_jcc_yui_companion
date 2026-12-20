@@ -39,7 +39,7 @@ export function AugmentReading({ panel, t, origin }: {
           )
         })}
       </div>
-      {!rules.option && <div style={{ marginTop: "9px" }}>{rules.question ?? rules.next}</div>}
+      <div style={{ marginTop: "9px", color: "#b9e4df" }}>{rules.reason || rules.next || rules.question}</div>
     </section>
   )
 }

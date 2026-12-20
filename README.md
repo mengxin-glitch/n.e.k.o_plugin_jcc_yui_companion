@@ -1,14 +1,32 @@
 # Yui 金铲铲陪伴
 
+**0.10.31 本地棋盘识别补强**。暗色棋盘增加只用于定位的血条线索，不能据此判断弈子名字、装备或敌我归属。视觉模型回复较慢时，只在同一张画面、同一回合和短时限内核对先前的外观特征，不覆盖新棋盘信息。确认一颗弈子后会跳到下一个待标记位置，快捷名单也会带入目标阵容里的弈子。离线对照和限制见 [3D 弈子识别说明](docs/figure-recognition.md)。
+
+**0.10.30 阵容库和强化选择**。小窗点「阵容」可翻看全部赛季攻略，按主 C、任意弈子、羁绊或装备查找，空格分隔多个条件。点「按本局持牌和装备推荐」按已确认的持牌和装备排序。点「站位与运营」看详细攻略，设为目标后回小窗看缺牌。首页仍只预览三套。
+
+开启「边看边聊」后，小窗遇到强化选择会显示三个位置，点名称展开效果。没读清的格子保留空位，点「海克斯」可在本地按名字、效果或数值补查，再点「回棋盘」。识别候选和手动查询都不会自动记为已选。说话期间仍可本地读盘，刚提出问题时会短暂让出识别机会。切走游戏、按住鼠标或画面不清时，小窗会提示原因。下一次扫描仍以观察授权、游戏前台和当前对局为准。
+
+**0.10.29 游戏悬浮窗**。接受邀请后，独立战术窗会缩到游戏右下方，给底部商店留出位置。拖动标题栏可调整位置。「置顶」只跟随游戏和战术窗，切走后自动取消。用「精简」只看数字，用「展开」回来查资料和记录买牌。在普通浏览器页面可点「悬浮窗」打开独立窗口。窗口管理不需要开启看图。
+
+**0.10.28 本地候选版改进「3D 弈子识别」**。在陪伴页点「本地识别自检」，分别检查文字识别和立体棋子换位。开启「边看边聊」后，在我方备战时打开战术面板的「本局」。点一个编号定格位置，按名字筛选或从快捷名单里选，点「确认我方弈子」。可以接着点小地图标记其他棋子，完成后点「返回实时」。换位后等下一次读盘，出现「像某某」表示找到本局见过的相似外观。
+
+定格只保留位置和外观特征，最多到画面采集后 24 秒。期间后台继续读新棋盘。认错了可以重选，或选中错误的名字，点「忘记」并二次确认。该名字在本局会暂停自动学习，直到你重新手动确认。新版也会屏蔽相邻棋子的部分遮挡，并提示缺少赛季名单、血条不清或棋子重叠。
+
+第一次遇到某个外观，需要你确认名字，或由视觉模型在同一张我方备战画面中独立认出名字和位置。当前版本从游戏画面辨认立体棋子，不能首次认全所有英雄。候选不改变持牌、星级和装备记录。外观只记在本次观察的内存里，停止观察或换局会清空。详细限制见 [3D 弈子识别说明](docs/figure-recognition.md)。
+
 这是一个面向 Windows 上的金铲铲之战 PC 版和猫娘计划 N.E.K.O. v0.9.1 的陪伴插件。看棋盘需要在猫娘计划中配置可用的视觉模型。Yui 的回复和语音沿用你在猫娘计划里的角色与语音设置。
 
 **0.10.26 本地候选版**。接受游戏邀请时会同时请求打开金铲铲专属面板，不论你是在浮窗、陪伴页还是桌面战术面板里点击接受。装备反馈会在「本局」记录买牌后，按同一张我方棋盘核对新穿的一件成装和背包消耗，再重算剩余推荐。画面装备读数有效期为 6 秒。
 
-背包和穿戴对不上时，合成建议会暂停。等下一张清晰棋盘，或告诉 Yui「金克丝穿的是羊刀和无尽，手里还剩一把弓」。手动记录时，在游戏里操作后点「告诉 Yui，我已装备」。看到「其余格子待核对」时，请按按钮列出的装备逐件确认。
+散件已经挂在弈子身上也能接着判断。比如金克丝身上有弓，背包里有拳套和大剑。同一回合里，画面核实弓变成了轻语、背包只剩大剑，Yui 就会按剩下的大剑重新给建议。
+
+背包和穿戴对不上时，合成建议会暂停。用完最后一件散件后，空栏和没看清很难区分，可以直接告诉 Yui「金克丝穿的是羊刀和轻语，背包空了」。手动记录时，在游戏里操作后点「告诉 Yui，我已装备」。看到「其余格子待核对」时，请按按钮列出的装备逐件确认。
 
 「本局」里，粉色标出「先拿」，青色标出「再看」，金色描边表示你选中的牌。每张牌旁边写出价格、升星或暂缓的理由。看到同名牌时按标出的买价核对。画面可能漏读，牌的顺序仅供对照。
 
 在游戏里买完后，点实际买到的牌再点「告诉 Yui：我买了这些」。按建议全买可直接点「告诉 Yui：按建议买了」。牌没买或认错了可以更正，战斗完也能报告「还在掉血」或「稳住了」。问 Yui「上轮我买了什么」可查本局的确认记录。进入下一回合后仍可更正最近一次报告，当前商店和金币以本轮观测为准。
+
+新画面开始识别时，Yui 会撤回旧画面的买牌建议和还在排队的买牌提醒。遇到转场或商店读不清时，上一轮的购买记录仍可更正，也可以直接告诉她当前的牌和金币。陪伴页分别显示本机读盘时间和最近一次共享画面时间。
 
 用「修正金币、留钱或备战席」重算当前商店。买完补上实际余钱，或等下一次读盘核对。已选目标阵容时，反馈下方可查看主 C 的攻略推荐与已确认穿戴，也可直接按本局比较装备，或跳到目标阵容。
 
@@ -22,7 +40,9 @@
 
 本地识别按接近 16∶9 的端游默认布局匹配。滚动、遮挡和缩放会影响结果。攻略页的站位、星级和装备只用于讨论推荐方案。切回实战后等待新的己方画面。资料库的搜索结果附带本地弈子头像、技能图、装备和道具图、羁绊或强化图标。
 
-己方备战时，插件在本机查找血条下的装备组。视觉模型确认的弈子、血条位置和图标相符时，才给对应弈子记装备。位置或装备有一项缺失时，尝试用同回合 15 秒内的两张画面复核。重名、重叠或证据冲突时先保留待确认。相邻血条太近时，即使只有一人带装备，也只显示装备候选。画面里的装备记录最多保留 6 秒。玩家可以说「场上那只金克丝两星，已经穿了羊刀」，纠正的字段独立计时，在本回合内最多保留 55 秒，前 35 秒优先采信玩家。弈子三维模型、实战星级和敌我归属仍需视觉模型或玩家确认。
+己方备战时，插件在本机查找血条下的装备组。视觉模型确认的弈子、血条位置和图标相符时，「本局」头像下方会显示对应的装备。位置或装备有一项缺失时，尝试用同回合 15 秒内两次经过视角核对的画面复核。比如只看清了布隆的位置，金克丝仍可凭两次一致的独有装备组合和稳定的血条位置确认穿戴。重名、血条重叠、其他人占用同一位置或证据冲突时，展开名单可查看待确认项。
+
+画面里的装备记录最多保留 6 秒。玩家可以说「场上那只金克丝两星，已经穿了羊刀」，纠正的字段独立计时，在本回合内最多保留 55 秒，前 35 秒优先采信玩家。自动看游戏窗口时，若同一张图已在本地读到回合和独立的装备组，就在这次看图请求里附上血条中心坐标。弈子三维模型、实战星级和敌我归属仍需视觉模型或玩家确认。每 6 秒的本地读盘只能定位图标，自动看图间隔较长时，第二次核对可能需要玩家主动再问一次。
 
 在「本局」可以核对我方上场弈子和备战席，查看已记录的星级、形态及装备。已确认空装和装备待确认分别显示。同名弈子逐只列出。名单来自本轮已确认的己方画面和玩家口述，头像用于核对记录。
 
@@ -32,7 +52,11 @@
 
 **English.** Yui JCC Companion is a Windows plugin for N.E.K.O. and Golden Spatula PC (金铲铲之战). Use **Chat only** for build, trait and augment questions, or **Watch and chat** to have your companion check the foreground game window. The **Yui Tactics Panel** groups match facts, lineup recommendations, equipment, matchups, videos and the searchable catalogue. Its matchup analysis uses the opponents you report and the same season data used by the chat adviser. Scores are rule-based estimates, not win-rate statistics. Use **Open tactics in browser** from the companion panel to view the same match in a browser. N.E.K.O. processes screenshots with your configured vision model. Third-party cloud providers receive the images when you use their service. Both panels follow the language selected in N.E.K.O.
 
-**0.10.26 local candidate.** Accepting a game invitation requests the dedicated tactics panel from the floating card, companion page, or desktop tactics page. Open the carry comparison after recording a purchase. If one new equipped item and the exact inventory cost agree on the same view of your board, Yui updates the comparison using the remaining items. Screen evidence expires after six seconds. Conflicting evidence pauses crafting advice. You can tell Yui which items are equipped and what’s left, or select “Tell Yui I equipped it” after equipping the item in game.
+**0.10.31 local board recognition update.** Dark-board bar cues now help locate unit positions. They do not establish names, equipment or ownership. A late vision reply can be checked against features from its exact, still-current image for a short period without replacing newer board facts. Confirming one unit advances to the next unmarked position, and quick picks include units from the target lineup. See the [3D unit recognition notes](docs/figure-recognition.md) for offline comparisons and limitations.
+
+**0.10.28 local candidate.** On your preparation board, select a number to hold the map for labeling. Filter by name, pick a unit and select “Confirm ally”. Select “Back to live” when done. The map expires 24 seconds after capture. Forgetting a unit removes its examples and pauses automatic learning for that name until you confirm it again. A new appearance needs a manual label or a separate, verified board observation. Suggestions leave your roster unchanged. Stopping observation or starting another match clears the in-memory gallery.
+
+Accepting a game invitation requests the dedicated tactics panel from the floating card, companion page, or desktop tactics page. Open the carry comparison after recording a purchase. If one new equipped item and the exact inventory cost agree on the same view of your board, Yui updates the comparison using the remaining items. Screen evidence expires after six seconds. Conflicting evidence pauses crafting advice. You can tell Yui which items are equipped and what’s left, or select “Tell Yui I equipped it” after equipping the item in game.
 
 On the Match tab, pink marks the first purchase, cyan marks a follow-up, and a gold outline marks your selection. After buying in game, select the cards you actually took and tell Yui to record them, or tell her you bought the full recommendation. These controls only record what you did. They do not click the game. While a card is selected, the main balance shows only that purchase and the full-plan budget stays in its collapsed details. Correct the gold, reserve or free bench slots to recalculate. “Still losing HP” prioritizes immediate upgrades through the next round. Shop plans expire after six seconds for a screen observation or twenty seconds for a spoken report.
 
@@ -60,9 +84,13 @@ In the companion panel, set **Chat mode** to **Auto** to follow the Golden Spatu
 
 实时语音开启时，想听自动看图解说，请允许插件「读取会话」并保持面板打开。收到玩家输入、角色回复或正在播放的回执时，Yui 会让出这一轮。面板停止刷新约 20 秒、权限撤销或语音连接状态不明时，自动看图回复和事件播报暂停。本地读盘仍按原有条件运行，也可以直接问 Yui 或点「看一眼棋盘」。
 
+陪伴页「运行状态」会分别显示游戏窗口、最近读盘时间、语音连接、主动语音推荐条件和专属面板入口。主动推荐显示就绪只表示当前模式、播报设置和语音回执允许提交提醒，不代表每次识别都准确，也不等于猫娘计划已经实际播放声音。
+
 独立测试宿主 v14 另加了 Lanlan 打断后的轮次恢复、短暂音频拥堵处理，以及离线思考单次请求最多 17 张图的限制。使用原版时，打断后连续追问仍可能遇到繁忙、超时或漏答。上述补丁需要单独的宿主支持，实时云端的跨轮历史由服务端管理。
 
 **Voice on stock N.E.K.O.** The host handles microphone access, transcription, playback and idle disconnects. For automatic commentary during a voice call, allow **Read conversations** and keep the panel open. If activity signals are unavailable, you can still ask for a board check. The separate v14 test host adds interrupted-turn recovery, audio buffering fixes and a 17-image cap per offline reasoning request. Stock builds may still time out after interruptions.
+
+The companion page’s **Runtime status** shows game detection, the latest board read, voice connection, proactive-commentary readiness and the dedicated panel entry. “Ready” means the current mode, narration settings and voice receipts allow a tip to be submitted. It does not guarantee recognition accuracy or confirm that N.E.K.O. played audio.
 
 ## 让 Yui 讲讲
 
@@ -96,6 +124,7 @@ In the companion panel, set **Chat mode** to **Auto** to follow the Golden Spatu
 - 选择「全程穿透」后，仍可按住 `Ctrl` 和左侧 `Alt` 临时拖动角色，或在陪伴页点「临时调整位置」。临时调整持续 20 秒，正在拖动时会等待松手。
 - 0.10.1 加入本地读盘。开启「边看边聊」后，空闲时约每 6 秒检查一次前台棋盘。战术面板「本局」显示最多 12 秒的候选读数。可问「本地读到了什么」，或在陪伴页点「本地识别自检」检查内置 OCR，样例在内存中生成。
 - 本地识别使用猫娘计划附带的中文 RapidOCR。回合按位置和格式核对，金币需有文字或金币图标，血量需有明确文字或本人标识。商店按画面从左到右显示读到的弈子，保留重名。装备名按赛季图鉴核对，基础装备与常规成装还会比对官网图标。画面可见装备仅供核对归属，空闲背包与已穿装备仍需单独确认。
+- 陪伴页的「本地识别自检」会区分样例通过、识别失败和 OCR 后端缺失。后端缺失时先修复宿主运行环境再依赖本地读盘，视觉模型仍可按原有授权处理单次看图。
 - 在己方视角得到确认后，教练只用最近 3 秒内、画面特征吻合且回合相容的读数补缺。玩家口述和当前问题中已有的数字优先。OCR 在本机运行，图标比对会下载官网公开参考图。单次看图、云端视觉和语音共享仍按各自的授权处理。
 - **Local recognition** runs during Watch and chat. The Match page shows recent candidate readings for round, gold, explicitly labeled player health, shop cards and visible items. The companion page offers a local sample test. The plugin fetches public item references from the official catalogue and compares them locally.
 - 0.10.0 优先复用猫娘计划在语音中已经送到模型的共享棋盘，支持直接提问和画面变化后提前分析。回到安静陪聊时，插件停止自动检查。
@@ -353,7 +382,7 @@ When the game is in front, the plugin keeps the drag origin in memory only until
 
 ## 源码入口
 
-- 猫娘计划加载 `__init__.py`。普通入口共 23 个。陪伴状态在 `companion.py`，6 个聊天工具在 `tool_registration.py` 注册。
+- 猫娘计划加载 `__init__.py`。普通入口共 26 个。陪伴状态在 `companion.py`，6 个聊天工具在 `tool_registration.py` 注册。
 - `prompts.py` 保存主要的模型回复指引，`tool_copy.py` 保存聊天工具的整体描述。参数说明随各工具的输入定义维护，例如 `match_input.py`、`screen_context.py`、`chase.py` 和 `augment_pool.py`。人设指引在 `personas.py`，实际回复和追问随对应规则维护。
 - 开局邀请在 `invitation.py`。看图时机和消息回传在 `observation.py`，抓取游戏窗口在 `capture.py`，拖动起点判断在 `board_drag.py`，桌宠鼠标放行在 `desktop_input.py`。
 - `game_process.py` 核对 Windows 当前桌面会话的游戏进程，`game_chat.py` 管理模式和静默提示。

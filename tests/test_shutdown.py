@@ -14,7 +14,7 @@ def plugin_for_shutdown():
     session.game_chat.close = Mock()
     return SimpleNamespace(
         session=session, references=ReferenceQueries(session), game_input=SimpleNamespace(stop=AsyncMock()),
-        _warmup=None, _preview_task=None,
+        _warmup=None, _preview_task=None, panel_dock=Mock(),
     )
 
 
@@ -32,6 +32,7 @@ def test_worker_loop_closed_before_teardown_still_restores_input_and_clears_quer
     assert plugin._warmup.cancelled()
     assert asyncio.run(YuiJccCompanion.shutdown(plugin)).unwrap() == {"status": "stopped"}
     plugin.game_input.stop.assert_awaited_once()
+    plugin.panel_dock.stop.assert_called_once_with()
     plugin.session.game_chat.close.assert_called_once_with("YUI")
     assert not plugin.session.live._pending and plugin.session.mode == "idle"
     assert plugin._preview_task is None and plugin._warmup is None

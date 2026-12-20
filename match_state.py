@@ -169,6 +169,16 @@ class MatchContext:
     def shop_changed_since(self, observed_at: float) -> bool:
         return self._shop_changed_at is not None and observed_at < self._shop_changed_at
 
+    def retire_screen_shop(self, observed_at: float) -> bool:
+        """A newer capture ends the old offer, even if the next row is unreadable."""
+        shop = self._facts.get("shop")
+        if not shop or shop.source != "screen" or shop.observed_at >= observed_at:
+            return False
+        self._facts.pop("shop")
+        self._event_basis.pop("shop", None)
+        self._shop_changed_at = observed_at
+        return True
+
     def equipment_changed_since(self, observed_at: float) -> bool:
         return self._equipment_changed_at is not None and observed_at <= self._equipment_changed_at
 

@@ -158,7 +158,7 @@ def test_invalid_target_fails_before_any_tool_or_monitor_starts(role):
 @pytest.mark.parametrize("settings,expected", [
     ({}, "YUI"), ({"role_name": "  小悠·Yui  "}, "小悠·Yui"), ({"role_name": "Yui.2"}, "Yui.2"),
 ])
-def test_valid_target_is_used_by_all_six_tools(settings, expected):
+def test_valid_target_is_used_by_all_seven_tools(settings, expected):
     host = Mock()
     host.config.dump = AsyncMock(return_value={"companion": settings})
     host.session = CompanionSession(host)
@@ -167,7 +167,7 @@ def test_valid_target_is_used_by_all_six_tools(settings, expected):
     host.match_coach = MatchCoach(host.session, host.references, host.logger)
     result = asyncio.run(YuiJccCompanion.startup(host))
     assert result.unwrap() == {"role": expected}
-    assert [call.kwargs["role"] for call in host.register_llm_tool.call_args_list] == [expected] * 6
+    assert [call.kwargs["role"] for call in host.register_llm_tool.call_args_list] == [expected] * 7
     wrapped = [call.args[0] for call in host.session.live.wrap.call_args_list]
     assert wrapped == [call.kwargs["name"] for call in host.register_llm_tool.call_args_list]
 

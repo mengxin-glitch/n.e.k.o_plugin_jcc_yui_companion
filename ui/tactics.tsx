@@ -1,8 +1,8 @@
 import { ActionButton, Alert, Button, Inline, Page, RefreshButton, Stack, StatusBadge, Switch, Text, useEffect, useState } from "@neko/plugin-ui"
-import type { PluginSurfaceProps } from "@neko/plugin-ui"
+import type { HostedAction, PluginSurfaceProps } from "@neko/plugin-ui"
 import { metrics, outcomes, sectionAction, sections } from "./tactics-types"
 import type { DisplayMode, Section, TacticsState, AdvisorResult, Translate, EquipmentAction, LineupActions, ExplainProps } from "./tactics-types"
-import { needIcons, Pane, Tile, Chip, ScoreBar, TabBar, useReadingVisible } from "./tactics-kit"
+import { needIcons, Pane, Tile, Chip, ScoreBar, TabBar, useReadingVisible, scanHint } from "./tactics-kit"
 import { EquipmentCard, SearchCard, CatalogueCard, VideoSection } from "./tactics-library"
 import { SeasonPicks, TargetLineupCard, LineupSection } from "./tactics-lineups"
 import { MatchupSection, AdvisorSection } from "./tactics-advisor"
@@ -11,6 +11,7 @@ import { shopReportText } from "./tactics-shop-feedback"
 import { NextMove } from "./tactics-next"
 import { AugmentReading } from "./tactics-augments"
 import { ArenaRow, GuideReading, MatchRoster } from "./tactics-roster"
+import { FigureReading } from "./tactics-figures"
 
 function ShopReading({ state, t }: { state: TacticsState; t: Translate }) {
   const fresh = useReadingVisible(state.shop_until_ms ?? 0)
@@ -71,6 +72,7 @@ function LocalReading({ reading, state, t, origin }: {
     .filter(key => reading[key] != null)
     .map(key => `${t(`tactics.metricLabel.${key}`)} ${reading[key]}`)
   const hasPlan = state.shop_plan || state.shop_feedback
+  if (reading.status === "unclear" && state.shop_source === "player") return null
   if (hasPlan && reading.status === "read" && !reading.item_bar?.length && !reading.equipment?.length
     && !reading.worn_groups?.length && !state.possible_recipes?.length) return null
   return (
@@ -106,6 +108,14 @@ function LocalReading({ reading, state, t, origin }: {
           : <span>{t("tactics.referencePage")}</span>
       ) : reading.status === "lobby" ? (
         <span>{t("panel.lobby")}</span>
+      ) : reading.status === "backend_missing" ? (
+        <span>{t("panel.diagnostic.board.backendMissing")} · {t("panel.diagnostic.board.backendMissingHint")}</span>
+      ) : reading.status === "reading" ? (
+        <span>{t("panel.diagnostic.board.reading")}</span>
+      ) : scanHint(state, t) ? (
+        <span>{scanHint(state, t)}</span>
+      ) : reading.status === "unclear" ? (
+        <span>{t("tactics.localUnclear")}</span>
       ) : (
         <span>{t(reading.status === "unavailable" ? "tactics.localUnavailable" : "tactics.localWaiting")}</span>
       )}
@@ -113,10 +123,12 @@ function LocalReading({ reading, state, t, origin }: {
   )
 }
 
-function HeroHeader({ state, role, t, extra, origin, explain, shopFeedbackAction, equipment, onEquipment, onLineup, inPlay }: {
+function HeroHeader({ state, role, t, extra, origin, explain, shopFeedbackAction, identify, figureApi, equipment, onEquipment, onLineup, inPlay }: {
   inPlay: boolean
   explain: ExplainProps
   shopFeedbackAction?: EquipmentAction
+  identify?: EquipmentAction
+  figureApi?: PluginSurfaceProps<TacticsState>["api"]
   equipment?: EquipmentAction
   onEquipment: () => void
   onLineup: () => void
@@ -166,6 +178,9 @@ function HeroHeader({ state, role, t, extra, origin, explain, shopFeedbackAction
       )}
       {!checking && !ended && state?.local_board && (
         <LocalReading reading={state.local_board} state={state} t={t} origin={origin} />
+      )}
+      {!checking && !ended && state?.figures && (
+        <FigureReading key={state.figures.token} frame={state.figures} action={identify} api={figureApi} explain={explain} />
       )}
       {!checking && !ended && !state?.roster && !!state?.worn_equipment?.length && (
         <div className="jcc-worn-items" style={{ marginTop: "10px", fontSize: "13px", lineHeight: 1.65, overflowWrap: "anywhere" }}>
@@ -336,6 +351,13 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState> & {
   const { actions, state, t } = props
   const [error, setError] = useState("")
   const [displayMode, setDisplayMode] = useState<DisplayMode>("normal")
+  const [reactionActionId, setReactionActionId] = useState<string | null>(null)
+  const [reactionFeedback, setReactionFeedback] = useState<{
+    action: "outcome" | "ask"
+    outcome?: string
+    phase: "pending" | "success"
+    message: string
+  } | null>(null)
   const [localSection, setLocalSection] = useState<Section>("match")
   const section = props.workspace?.section ?? localSection
   const setSection = props.workspace?.onSectionChange ?? setLocalSection
@@ -362,6 +384,14 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState> & {
   const visibleMetrics = metrics.filter((key) => state?.facts?.[key] != null)
   const reaction = state?.reaction
   const reactionDelivery = state?.reaction_delivery
+  const reactionFeedbackSynced = Boolean(reactionFeedback && reactionFeedback.phase === "success" && (
+    reactionFeedback.action === "outcome"
+      ? reaction?.outcome === reactionFeedback.outcome
+      : reactionDelivery
+  ))
+  const showReactionFeedback = Boolean(reactionFeedback && (
+    reactionFeedback.phase === "pending" || !reactionFeedbackSynced
+  ))
   const checkingMatch = state?.match_needs_confirmation === true
   const target = state?.target_lineup
   const ended = Boolean(state?.match_outcome) && !checkingMatch
@@ -375,6 +405,39 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState> & {
   const inPlay = Boolean(props.workspace && section === "match" && !ended && !checkingMatch && hasBoard)
   const visibleSections = sections.filter(option => actions.some(action => action.id === sectionAction[option]))
   const current = visibleSections.includes(section) ? section : visibleSections[0]
+
+  async function runReactionAction(
+    action: HostedAction | undefined,
+    kind: "outcome" | "ask",
+    values: Record<string, string>,
+    outcome?: string,
+  ) {
+    if (!action || reactionActionId) return
+    setReactionActionId(action.id)
+    setReactionFeedback({ action: kind, outcome, phase: "pending", message: t("tactics.actionSubmitting") })
+    clearError()
+    try {
+      const result = await props.api.call(action.entry_id || action.id, values, { userInitiated: true })
+      try {
+        await props.api.refresh()
+      } catch {
+        // The action already completed. A transient context refresh failure
+        // should not turn a recorded result into a visible action error.
+      }
+      const submitted = kind === "ask" || result?.response_submitted === true
+      setReactionFeedback({
+        action: kind,
+        outcome,
+        phase: "success",
+        message: t(submitted ? "tactics.responseSubmitted" : "tactics.responseRecorded", { role }),
+      })
+    } catch (problem) {
+      setReactionFeedback(null)
+      showError(problem instanceof Error ? problem : new Error(String(problem)))
+    } finally {
+      setReactionActionId(null)
+    }
+  }
 
   async function toggleExplain(enabled: boolean) {
     if (!autoExplain || savingExplain) return
@@ -448,6 +511,8 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState> & {
             inPlay={inPlay}
             explain={explain}
             shopFeedbackAction={shopFeedbackAction}
+            identify={actions.find(({ id }) => id === "tactics_identify")}
+            figureApi={actions.some(({ id }) => id === "tactics_figure_edit") ? props.api : undefined}
             equipment={loadEquipment}
             onEquipment={() => setSection("equipment")}
             onLineup={() => setSection("lineup")}
@@ -566,18 +631,23 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState> & {
                 <Stack gap={10}>
                   <div className="jcc-result-actions" style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
                     {outcomes.filter(outcome => !ended || outcome.startsWith("match_")).map((outcome) => (
-                      <ActionButton
+                      <Button
                         key={outcome}
-                        action={reportOutcome}
-                        values={{ outcome }}
+                        disabled={reactionActionId !== null}
                         tone={reaction?.outcome === outcome ? "primary" : "default"}
-                        onResult={clearError}
-                        onError={showError}
+                        onClick={() => runReactionAction(reportOutcome, "outcome", { outcome }, outcome)}
                       >
-                        {t(`tactics.outcome.${outcome}`)}
-                      </ActionButton>
+                        {reactionActionId === reportOutcome.id
+                          ? t("tactics.actionSubmitting")
+                          : t(`tactics.outcome.${outcome}`)}
+                      </Button>
                     ))}
                   </div>
+                  {showReactionFeedback && reactionFeedback && (
+                    <div role="status" className="jcc-delivery" data-status={reactionFeedback.phase}>
+                      {reactionFeedback.message}
+                    </div>
+                  )}
                   {reaction && (
                     <>
                       {reaction.round && <Text>{t("tactics.reactionRound", { round: reaction.round })}</Text>}
@@ -586,14 +656,14 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState> & {
                       </div>
                       {askReaction && delivery !== "pending" && delivery !== "retry_wait" && (
                         <Inline gap={8} align="center" wrap>
-                          <ActionButton
-                            action={askReaction}
-                            values={{}}
-                            onResult={clearError}
-                            onError={showError}
+                          <Button
+                            disabled={reactionActionId !== null}
+                            onClick={() => runReactionAction(askReaction, "ask", {})}
                           >
-                            {t("tactics.askAgain", { role })}
-                          </ActionButton>
+                            {reactionActionId === askReaction.id
+                              ? t("tactics.actionSubmitting")
+                              : t("tactics.askAgain", { role })}
+                          </Button>
                         </Inline>
                       )}
                     </>
@@ -607,6 +677,7 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState> & {
         {current === "lineup" && findLineups && (
           <LineupSection
             state={state}
+            api={props.api}
             find={findLineups}
             actions={lineupActions}
             role={role}

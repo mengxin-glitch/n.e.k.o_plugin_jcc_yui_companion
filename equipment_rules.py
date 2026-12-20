@@ -279,7 +279,7 @@ def worn_component_move(choice: dict) -> str:
     worn, loose = choice["equipped_component"], choice["components_used"][0]
     if choice.get("preview_required", True) or choice.get("location") in ("reference", "owned"):
         return f"{champion}已有{worn}，先把{loose}拖过去看预览，显示{item}再放下"
-    return f"{champion}已有{worn}，再给{champion}{loose}就能合{item}"
+    return f"{champion}已有{worn}，补{loose}合{item}"
 
 
 def suggestion(champion: Champion, item: Item, names: dict[str, list[Item]], worn: list[str],

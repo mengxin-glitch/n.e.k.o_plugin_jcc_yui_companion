@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 
 from plugin.sdk.plugin import (
     Err,
@@ -30,6 +31,7 @@ from .live_dialogue import cancel_background_tasks
 from .local_board import LocalBoardReader
 from .match_input import TOOL_PARAMETERS as COACH_PARAMETERS
 from .observation import BoardObservation
+from .panel_window import WINDOW_ACTIONS, PanelDock, open_panel
 from .personas import PERSONA_PARAMETER
 from .reactions import OUTCOME_PARAMETER
 from .reference_queries import ReferenceQueries
@@ -56,6 +58,7 @@ class YuiJccCompanion(NekoPluginBase):
         self.tactics = TacticsPanel(self.session, self.references)
         self.observation = BoardObservation(self, self.session)
         self.game_input = GameInputMonitor(self.session, self.logger)
+        self.panel_dock = PanelDock(self.session, self.logger)
         self.dedicated_panel_available = False
         self._preview_task: asyncio.Task | None = None
         self._warmup: asyncio.Task | None = None
@@ -95,7 +98,10 @@ class YuiJccCompanion(NekoPluginBase):
             with self.session.lock:
                 self.session.reset_match()
                 self.session.set_mode("idle")
-            await self.game_input.stop()
+            try:
+                await asyncio.to_thread(self.panel_dock.stop)
+            finally:
+                await self.game_input.stop()
         return Ok({"status": "stopped"})
 
     @timer_interval(id="observe_board", seconds=2)
@@ -145,6 +151,7 @@ class YuiJccCompanion(NekoPluginBase):
         status["sharing_supported"] = callable(frame_reader(self))
         if self.session.local_board:
             status["local_test"] = self.session.local_board.test_status
+            status["figure_model"] = self.session.local_board.encoder.status
         status["dedicated_panel_available"] = self.dedicated_panel_available
         status["catalogue"] = self.references.catalogue.season_status()
         status["equipment_catalogue"] = self.references.catalogue.resource_status("equipurl")
@@ -160,6 +167,31 @@ class YuiJccCompanion(NekoPluginBase):
             if task is None or task.done():
                 self._preview_task = asyncio.create_task(self.tactics.refresh_previews())
         return state
+
+    @ui.action(label=tr("desktop.overlay", default="Floating panel"), refresh_context=False)
+    @plugin_entry(
+        id="tactics_window",
+        input_schema={
+            "type": "object",
+            "properties": {"action": {"type": "string", "enum": list(WINDOW_ACTIONS)}},
+            "required": ["action"], "additionalProperties": False,
+        },
+        metadata={"agent_auto": False},
+        persist=False,
+        timeout=5,
+    )
+    async def tactics_window(self, action: str, **_):
+        if action not in WINDOW_ACTIONS or not self.dedicated_panel_available:
+            return Err(SdkError("专属面板操作不可用。"))
+        if action == "open":
+            hint = await asyncio.to_thread(open_panel, self)
+            return Err(SdkError(hint)) if hint else Ok({"status": "opened"})
+        try:
+            state = await asyncio.to_thread(self.panel_dock.command, action)
+        except Exception as error:
+            self.logger.warning(f"金铲铲窗口操作失败（{type(error).__name__}）")
+            state = None
+        return Ok(state or {"status": "unavailable"})
 
     @ui.action(label=tr("tactics.explain", default="Explain this"), refresh_context=True)
     @plugin_entry(
@@ -209,6 +241,7 @@ class YuiJccCompanion(NekoPluginBase):
             "properties": {
                 "mode": {"type": "string", "enum": list(LINEUP_MODES)},
                 "query": {"type": "string", "maxLength": 30},
+                "page": {"type": "integer", "minimum": 1},
             },
             "required": ["mode"],
             "additionalProperties": False,
@@ -217,10 +250,10 @@ class YuiJccCompanion(NekoPluginBase):
         persist=False,
         timeout=14,
     )
-    async def tactics_lineups(self, mode: str, query: str = "", **_):
+    async def tactics_lineups(self, mode: str, query: str = "", page: int = 1, **_):
         if mode not in LINEUP_MODES:
             return Err(SdkError("请选择按本局推荐、按主C或羁绊找，或浏览攻略。"))
-        result = await self.tactics.load_lineups(mode, query)
+        result = await self.tactics.load_lineups(mode, query, page)
         if result["status"] == "query_required":
             return Err(SdkError("请输入想玩的主C、羁绊或阵容名。"))
         return Ok(result)
@@ -520,7 +553,56 @@ class YuiJccCompanion(NekoPluginBase):
         timeout=15,
     )
     async def test_local_board(self, **_):
-        return Ok({"status": await self.session.local_board.self_test()})
+        reader = self.session.local_board
+        return Ok({"status": await reader.self_test(), "figure_model": reader.encoder.status})
+
+    @ui.action(label=tr("tactics.figureConfirm", default="Confirm ally"), refresh_context=True)
+    @plugin_entry(
+        id="tactics_identify",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "token": {"type": "string", "minLength": 24, "maxLength": 24},
+                "index": {"type": "integer", "minimum": 0, "maximum": 11},
+                "name": {"type": "string", "minLength": 1, "maxLength": 36},
+            },
+            "required": ["token", "index", "name"],
+            "additionalProperties": False,
+        },
+        metadata={"agent_auto": False},
+        persist=False,
+        timeout=5,
+    )
+    async def tactics_identify(self, token: str, index: int, name: str, **_):
+        with self.session.lock:
+            reader = self.session.local_board
+            if not reader or not reader.confirm_figure(token, index, name, time.monotonic()):
+                return Err(SdkError("画面已更新或位置无效，请核对新画面后再选。"))
+        return Ok({"status": "ok"})
+
+    @ui.action(label=tr("tactics.figureEdit", default="Edit unit labels"), refresh_context=True)
+    @plugin_entry(
+        id="tactics_figure_edit",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "token": {"type": "string", "minLength": 24, "maxLength": 24},
+                "operation": {"type": "string", "enum": ["hold", "release", "forget"]},
+                "name": {"type": "string", "minLength": 1, "maxLength": 36},
+            },
+            "required": ["token", "operation"],
+            "additionalProperties": False,
+        },
+        metadata={"agent_auto": False},
+        persist=False,
+        timeout=5,
+    )
+    async def tactics_figure_edit(self, token: str, operation: str, name: str = "", **_):
+        with self.session.lock:
+            reader = self.session.local_board
+            if not reader or not reader.edit_figures(token, operation, name, time.monotonic()):
+                return Err(SdkError("画面或弈子已变化，请核对当前编号后再操作。"))
+        return Ok({"status": "ok"})
 
     @ui.action(label=tr("panel.inviteOnLaunch", default="Invite me when Golden Spatula opens"), refresh_context=True)
     @plugin_entry(

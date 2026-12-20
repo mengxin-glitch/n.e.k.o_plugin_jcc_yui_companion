@@ -1,5 +1,6 @@
-import { ActionButton, Alert, Button, Inline, Stack, Text, useState } from "@neko/plugin-ui"
-import type { LineupPath, BoardUnit, Lineup, TacticsState, Translate, EquipmentAction, ExplainProps, LineupActions } from "./tactics-types"
+import { ActionButton, Alert, Button, Inline, Stack, Text, useEffect, useState } from "@neko/plugin-ui"
+import type { PluginSurfaceProps } from "@neko/plugin-ui"
+import type { BoardUnit, Lineup, TacticsState, Translate, EquipmentAction, ExplainProps, LineupActions } from "./tactics-types"
 import { Explain, fieldStyle, theme, Pane, Chip, ScoreBar } from "./tactics-kit"
 
 const boardRows = [0, 1, 2, 3]
@@ -321,8 +322,9 @@ export function TargetLineupCard({ target, question, actions, role, t, onResult,
   )
 }
 
-export function LineupSection({ state, find, actions, role, t, onResult, onError, onVideos }: {
+export function LineupSection({ state, find, actions, role, t, onResult, onError, onVideos, api }: {
   state?: TacticsState | null
+  api: PluginSurfaceProps<TacticsState>["api"]
   find: EquipmentAction
   actions: LineupActions
   role: string
@@ -333,75 +335,105 @@ export function LineupSection({ state, find, actions, role, t, onResult, onError
 }) {
   const lineups = state?.lineups
   const checkingMatch = state?.match_needs_confirmation === true
-  const [path, setPath] = useState<LineupPath>(lineups?.mode ?? (state?.has_lineup_facts && !checkingMatch ? "fit" : "browse"))
-  const visiblePath = checkingMatch && path === "fit" ? "browse" : path
   const [query, setQuery] = useState(lineups?.query ?? "")
+  const [selected, setSelected] = useState("")
+  const [loading, setLoading] = useState(false)
+  const page = lineups?.page ?? 1
+  const pages = lineups?.pages ?? 1
+  const entries = lineups?.entries ?? []
+  const active = entries.find(row => row.lineup_id === selected) ?? entries[0]
   const target = state?.target_lineup
-  const paths: LineupPath[] = checkingMatch ? ["search", "browse"] : ["fit", "search", "browse"]
+  async function load(mode: "browse" | "search" | "fit", text = "", nextPage = 1) {
+    if (loading) return
+    setLoading(true)
+    try {
+      await api.call(find.id, { mode, query: text, page: nextPage })
+      await api.refresh()
+      setSelected("")
+      setQuery(text)
+      onResult()
+    } catch (error) {
+      onError(error instanceof Error ? error : new Error(t("panel.actionFailed")))
+    } finally {
+      setLoading(false)
+    }
+  }
+  useEffect(() => {
+    if (!lineups || lineups.status === "updated") void load("browse")
+  }, [])
+  function search() {
+    const value = query.trim()
+    void load(value ? "search" : "browse", value)
+  }
   return (
     <Stack gap={12}>
-      {target && (
-        <TargetLineupCard target={target} question={state?.lineup_question} actions={actions} role={role} t={t} onResult={onResult} onError={onError} />
-      )}
       <Pane icon="💬" title={t("tactics.consultTitle")}>
         <Stack gap={10}>
           <Inline gap={8} wrap>
-            {paths.map((option) => (
-              <Button key={option} tone={visiblePath === option ? "success" : "default"} onClick={() => { setPath(option) }}>
-                {t(`tactics.consultPath.${option}`)}
-              </Button>
-            ))}
+            <Button disabled={loading} tone={lineups?.mode === "browse" ? "success" : "default"}
+              onClick={() => load("browse")}>{t("tactics.consultPath.browse")}</Button>
+            {!checkingMatch && <Button disabled={loading} tone={lineups?.mode === "fit" ? "success" : "default"}
+              onClick={() => load("fit")}>{t("tactics.consultPath.fit")}</Button>}
+            {lineups?.season && <Text>{t("tactics.guideVersion", { season: lineups.season, version: lineups.version })}</Text>}
           </Inline>
-          {visiblePath === "fit" && (
-            <Stack gap={6}>
-              <Text>{state?.has_lineup_facts ? t("tactics.fitBasis") : t("tactics.lineupStatus.needs_board")}</Text>
-              <Inline gap={8}>
-                <ActionButton action={find} values={{ mode: "fit" }} tone="primary" onResult={onResult} onError={onError}>
-                  {t("tactics.fit")}
-                </ActionButton>
-              </Inline>
-            </Stack>
-          )}
-          {visiblePath === "search" && (
-            <Inline gap={8} wrap align="end">
-              <label style={{ flex: 1, minWidth: "180px" }}>
-                {t("tactics.consultQuery")}
-                <input value={query} onChange={(event) => setQuery(event.currentTarget.value)} maxLength={30} style={fieldStyle} />
-              </label>
-              <ActionButton action={find} values={{ mode: "search", query: query.trim() }} tone="primary" onResult={onResult} onError={onError}>
-                {t("tactics.consultSearch")}
-              </ActionButton>
-            </Inline>
-          )}
-          {visiblePath === "browse" && (
-            <Inline gap={8}>
-              <ActionButton action={find} values={{ mode: "browse" }} tone="primary" onResult={onResult} onError={onError}>
-                {t("tactics.browse")}
-              </ActionButton>
-            </Inline>
-          )}
+          <Inline gap={8} wrap align="end">
+            <label style={{ flex: 1, minWidth: "180px" }}>
+              {t("tactics.consultQuery")}
+              <input className="jcc-lineup-search" value={query} onInput={event => setQuery(event.currentTarget.value)}
+                onKeyDown={event => { if (event.key === "Enter" && !event.isComposing) search() }}
+                placeholder={t("tactics.consultPath.search")} maxLength={30} style={fieldStyle} />
+            </label>
+            <Button disabled={loading} tone="primary" onClick={search}>{t("tactics.consultSearch")}</Button>
+          </Inline>
+          {lineups?.mode === "fit" && state?.has_lineup_facts && <Text>{t("tactics.fitBasis")}</Text>}
+          {loading && <Text>{t("tactics.guidesLoading")}</Text>}
+          {lineups?.status === "ok" && <Inline gap={10} wrap align="center">
+            <strong className="jcc-page-count">{t("tactics.guideCount", { count: lineups.total ?? entries.length, page, pages })}</strong>
+            {pages > 1 && <>
+              <Button disabled={loading || page <= 1} onClick={() => load(lineups.mode, lineups.query, page - 1)}>{t("tactics.guidesPrev")}</Button>
+              <Button disabled={loading || page >= pages} onClick={() => load(lineups.mode, lineups.query, page + 1)}>{t("tactics.guidesNext")}</Button>
+            </>}
+          </Inline>}
         </Stack>
       </Pane>
-      {lineups?.status === "ok" ? (
+      {lineups?.status === "ok" && active ? (
         <>
-          {lineups.season && <Text>{t("tactics.guideVersion", { season: lineups.season, version: lineups.version })}</Text>}
           {lineups.stale && <Alert tone="warning" message={t(lineups.bundled ? "tactics.bundledLookup" : "tactics.cache")} />}
-          {lineups.entries.map((lineup) => (
-            <LineupCard
-              key={lineup.lineup_id}
-              lineup={lineup}
-              t={t}
-              actions={actions}
-              targeted={target?.lineup.lineup_id === lineup.lineup_id}
-              onResult={onResult}
-              onError={onError}
-              onVideos={onVideos}
-            />
-          ))}
+          <div className="jcc-library-grid" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(280px,100%),1fr))", gap: "8px" }}>
+            {entries.map(lineup => {
+              const main = lineup.board?.find(unit => unit.carry)
+              const carry = lineup.carries[0]
+              const items = main?.items.length ? main.items : carry?.items
+              return <article key={lineup.lineup_id} className="jcc-library-row" data-selected={lineup === active ? "true" : "false"}>
+                <button type="button" aria-pressed={lineup === active ? "true" : "false"} onClick={() => setSelected(lineup.lineup_id)}>
+                  {main?.portrait_url && <img src={main.portrait_url} width={43} height={43} alt=""
+                    onError={event => { event.currentTarget.style.display = "none" }} />}
+                  <span><strong>{lineup.name}</strong>
+                    <small>{[main?.hero ?? carry?.hero, ...(items ?? [])].filter(Boolean).join(" · ") || lineup.units.join(" · ")}</small>
+                    {!!lineup.fit?.matching_units.length && <small>{t("tactics.inHand", { units: lineup.fit.matching_units.join(" · ") })}</small>}
+                  </span>
+                </button>
+                <Inline gap={8} wrap align="center">
+                  <Button onClick={() => {
+                    setSelected(lineup.lineup_id)
+                    requestAnimationFrame(() => document.querySelector(".jcc-library-detail")?.scrollIntoView({ block: "start" }))
+                  }}>{t("tactics.guideDetail")}</Button>
+                  {target?.lineup.lineup_id === lineup.lineup_id ? <Chip tone="accent">{t("tactics.targeted")}</Chip>
+                    : actions.pick && !checkingMatch && <ActionButton action={actions.pick} values={{ lineup_id: lineup.lineup_id }}
+                      onResult={onResult} onError={onError}>{t("tactics.pickLineup")}</ActionButton>}
+                </Inline>
+              </article>
+            })}
+          </div>
+          <div className="jcc-library-detail">
+            <LineupCard key={active.lineup_id} lineup={active} t={t} actions={actions}
+              targeted={target?.lineup.lineup_id === active.lineup_id} onResult={onResult} onError={onError} onVideos={onVideos} />
+          </div>
         </>
       ) : lineups ? (
         <Text>{t(`tactics.lineupStatus.${lineups.status}`)}</Text>
       ) : null}
+      {target && <TargetLineupCard target={target} question={state?.lineup_question} actions={actions} role={role} t={t} onResult={onResult} onError={onError} />}
     </Stack>
   )
 }

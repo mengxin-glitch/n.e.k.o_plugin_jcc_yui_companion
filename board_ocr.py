@@ -11,11 +11,12 @@ from .board_augments import read_augments
 from .board_guides import read_guide, read_levels
 from .board_portraits import Templates
 from .board_shop import read_shop
-from .board_wearers import worn_groups
+from .board_wearers import health_bars, worn_groups
 from .catalogue_entries import normalize
 from .match_input import clean_round
 
-ROUND_LABEL = re.compile(r"(?:阶段|回合)?([1-9][-–—][1-7])")
+ROUND_LABEL = re.compile(r"(?:阶段|回合)?[:：]?([1-9][-–—][1-7])")
+HUD_DASHES = str.maketrans("−﹣‐‑", "----")
 
 
 @dataclass(frozen=True)
@@ -36,12 +37,12 @@ class Label:
         return (self.top + self.bottom) / 2
 
 
-def labels(output, width: int, height: int) -> list[Label]:
+def labels(output, width: int, height: int, *, minimum: float = .85) -> list[Label]:
     result = []
     for points, text, score, *_ in (output or [])[:160]:
-        if not isinstance(text, str) or not 0.85 <= float(score) <= 1 or len(points) != 4:
+        if not isinstance(text, str) or not minimum <= float(score) <= 1 or len(points) != 4:
             continue
-        text = re.sub(r"\s+", "", unicodedata.normalize("NFKC", text))
+        text = re.sub(r"\s+", "", unicodedata.normalize("NFKC", text)).translate(HUD_DASHES)
         if not 1 <= len(text) <= 30:
             continue
         xs, ys = zip(*points)
@@ -89,7 +90,8 @@ def _reference_page(boxes: list[Label], height: int) -> bool:
                for box in boxes if box.y < height * 0.25)
 
 
-def parse_board(image, boxes: list[Label], heroes: dict, equipment: dict, *, recognize_prices=None) -> dict:
+def parse_board(image, boxes: list[Label], heroes: dict, equipment: dict, *, recognize_prices=None,
+                header_round: str | None = None) -> dict:
     """Use local coordinates for digits and exact seasonal names. Discard all other text."""
     w, h = image.size
     if is_match_lobby(boxes, w, h):
@@ -99,6 +101,8 @@ def parse_board(image, boxes: list[Label], heroes: dict, equipment: dict, *, rec
     items = {normalize(row["name"]): row["name"] for row in equipment.values()
              if row.get("name") and str(row.get("type")) != "-1"}
     rounds, gold, health = set(), set(), set()
+    if header_round:
+        rounds.add(header_round)
     visible = []
     for box in boxes:
         x, y, text = box.x / w, box.y / h, box.text
@@ -163,12 +167,20 @@ class BoardOCR:
 
     def _missing_round(self, image, boxes: list[Label]) -> str | None:
         """Retry a missed short stage label once, never resolve a disputed reading by cropping."""
+        from PIL import Image
+
         w, h = image.size
         left, right, bottom = round(w * 0.18), round(w * 0.82), round(h * 0.17)
         if any(left < box.x < right and box.y < bottom and re.search(r"阶段|回合|[-–—]", box.text)
                for box in boxes):
             return None
-        with image.crop((left, 0, right, bottom)) as header:
+        # Short labels such as 4-1 can fall below the detector's text size in a
+        # small window. Scale only the existing header pass to the 720p HUD size.
+        if bottom < 1 or right <= left:
+            return None
+        scale = min(2.5, max(1.25, 960 / h))
+        size = (round((right - left) * scale), round(bottom * scale))
+        with image.resize(size, Image.Resampling.LANCZOS, box=(left, 0, right, bottom)) as header:
             output, _ = self.engine(header, use_cls=False)
             candidates = [(match[1], box.score) for box in labels(output, *header.size)
                           if (match := ROUND_LABEL.fullmatch(box.text))]
@@ -177,7 +189,7 @@ class BoardOCR:
         return clean_round(candidates[0][0])
 
     def read(self, data: bytes, heroes: dict, equipment: dict, icons: dict, *, on_slots=None, atlas=None, on_groups=None,
-             augments=None, augment_tiles=None) -> dict:
+             augments=None, augment_tiles=None, on_figures=None) -> dict:
         from PIL import Image
 
         from .board_icons import item_bar_icons, visible_icons
@@ -198,7 +210,9 @@ class BoardOCR:
                     except (ImportError, RuntimeError, OSError):
                         pass  # Missing OCR must not erase a verified board layout.
                 return guide
-            groups = worn_groups(image, items)
+            extra_bars = [] if on_figures else None
+            bars = health_bars(image, figure_only=extra_bars) if items is not None or on_figures else []
+            groups = worn_groups(image, items, bars=bars)
             if on_groups and groups:
                 on_groups(groups)
             slots = item_bar_icons(image, icons) if icons else []
@@ -210,12 +224,25 @@ class BoardOCR:
             result = parse_board(image, boxes, heroes, equipment, recognize_prices=getattr(self.engine, "text_rec", None))
             if _reference_page(boxes, image.height):
                 return {"reference": True}
-            if not result.get("lobby") and (cards := read_augments(image, boxes, augments, augment_tiles)) is not None:
+            choices = labels(output, *image.size, minimum=.78) if augments else boxes
+            if not result.get("lobby") and (cards := read_augments(image, choices, augments, augment_tiles)) is not None:
                 return {"augment_cards": cards, **({"round": result["round"]} if "round" in result else {})}
-            if "round" not in result and "gold" in result and result.get("shop"):
-                if stage := self._missing_round(image, boxes):
+            # If both counters were missed, a full shop row, equipped units or multiple health
+            # bars can justify a single enlarged header pass. Never accept these as a stage.
+            if "round" not in result and not result.get("lobby"):
+                shop = result.get("shop") or (read_shop(image, boxes, heroes).get("shop") if not result else None)
+                corroborated = (bool(shop) and ("gold" in result or len(shop) >= 3)
+                                or len(bars) + len(extra_bars or []) >= 2 or bool(groups) or len(slots) >= 2)
+                if corroborated and (stage := self._missing_round(image, boxes)):
+                    if not result:
+                        result = parse_board(image, boxes, heroes, equipment, header_round=stage,
+                                             recognize_prices=getattr(self.engine, "text_rec", None))
                     result["round"] = stage
             has_hud = bool(result)
+            if (on_figures and (bars or extra_bars) and result.get("round") and not result.get("lobby")
+                    and ("gold" in result or "health" in result or result.get("shop") or slots or groups
+                         or len(bars) + len(extra_bars or []) >= 2)):
+                on_figures(image, bars + extra_bars)
             if not result.get("lobby") and groups:
                 result["worn_groups"] = groups
             if not icons or result.get("lobby"):
