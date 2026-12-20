@@ -2,10 +2,14 @@
 
 import asyncio
 import time
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from plugin.plugins.jcc_yui_companion import coach as coach_module
+from plugin.plugins.jcc_yui_companion import companion as companion_module
 from plugin.plugins.jcc_yui_companion import local_board, observation
+from plugin.plugins.jcc_yui_companion import tactics as tactics_module
 from plugin.plugins.jcc_yui_companion.capture import Frame, Window
 from plugin.plugins.jcc_yui_companion.coach import MatchCoach
 from plugin.plugins.jcc_yui_companion.companion import CompanionSession, ScreenObservation
@@ -424,7 +428,14 @@ def test_new_evidence_retires_screen_plan_and_explanation(change, monkeypatch):
     state = panel.state()
     token = state["explain_tokens"]["shop"]
     if change == "expired":
-        monkeypatch.setattr(time, "monotonic", lambda: now + 6.5)
+        def monotonic():
+            return now + 6.5
+
+        clock = SimpleNamespace(monotonic=monotonic)
+        monkeypatch.setattr(companion_module, "time", clock)
+        monkeypatch.setattr(coach_module, "time", clock)
+        monkeypatch.setattr(tactics_module, "time", clock)
+        monkeypatch.setattr(session.live, "clock", monotonic)
     elif change == "round":
         session.match.update({"round": "4-2"}, "player", now + .01)
     elif change == "conflict":

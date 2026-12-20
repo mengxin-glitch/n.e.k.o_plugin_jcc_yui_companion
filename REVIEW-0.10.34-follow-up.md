@@ -23,11 +23,11 @@ PR 对应的 GitHub Actions 运行号为 `50663862498`，提交为 `37b3ebfb3345
 
 提交 `45f148eb12fc0c23c66f71cb948550e2c154a4b9` 的运行 `50670778663` 中，面板重建和 Ruff 已通过，Windows Python 3.11、3.12、3.13 也通过。Ubuntu 三个版本的 pytest 失败。匿名 API 不开放 Actions 日志，已改用仓库 Git 凭据读取失败记录。
 
-市场验证运行 `50670779069` 的 `verify / verify` 通过，`verify / plugin-tests` 有 14 项失败。详情显示 Linux 下的店铺测试调用 `start_watching` 时被 Windows 平台门槛拦住，导致计划和讲解结果缺失。还有一个自动讲解测试正好卡在 45 秒浮点边界，另一个等待状态测试卡在 55 秒边界。
+提交 `3a2499e7c2df5f73cfdf4e20d56a77f4ff1e3e6e` 的独立测试运行 `50675545088` 全部通过，包括面板重建、Ruff 和六个 Python 矩阵。`verify / verify` 通过，`verify / plugin-tests` 的运行 `50675545939` 从 14 项失败降为 1 项失败，其他为 `990 passed, 5 skipped`。
 
-当前未推送的修复让店铺测试明确模拟可用的捕获环境，并将两个超时判断改成截止时间比较。自动讲解测试把推进时间放到 45 秒之后，避免浮点数恰好落在边界。等待下一轮 CI 确认。
+最后一项失败是 `test_new_evidence_retires_screen_plan_and_explanation[expired]`。N.E.K.O 测试插件拒绝全局替换标准库的 `time.monotonic`，因为这会影响进程内后台线程。当前未推送改动将假时钟限制到被测插件模块和该会话的 `live.clock`，避免改动标准库时钟。
 
-本地 Windows Python 3.12 完整结果为 `995 passed, 1 skipped`，Python 3.13 按 CI 依赖组合为 `994 passed, 2 skipped`。桌面测试为 `14 passed`，跟踪的 Python 文件 Ruff 检查通过。Python 3.13 多出的跳过项来自缺少 ONNX Runtime。Linux Python 和市场 `plugin-tests` 的修复提交尚未通过 CI 验证，仍是合并阻塞项。
+当前未推送改动下，本地 Windows Python 3.12 为 `995 passed, 1 skipped`，桌面测试 `14 passed`。跟踪的 Python 文件 Ruff 检查也通过。假时钟测试针对性复跑为 `6 passed`。需推送并重跑 N.E.K.O `plugin-tests`，该项通过前仍不能合并。
 
 ## 安装包体积
 
