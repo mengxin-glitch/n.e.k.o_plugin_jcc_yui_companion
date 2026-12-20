@@ -250,4 +250,3 @@ def match_event_cues(
         )
 
     return coalesce_event_cues(events)
-
