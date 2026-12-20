@@ -168,7 +168,7 @@ def test_unrelated_fact_refresh_does_not_repeat_the_same_spoken_move(clock):
         await panel.load_equipment({})
         session.host.push_message.assert_called_once()
         assert "攻速" in session.follow_up("why", clock.now)["next"]
-        clock.now += 35
+        clock.now += 36
         await panel.load_equipment({})
         assert session.host.push_message.call_count == 2
 

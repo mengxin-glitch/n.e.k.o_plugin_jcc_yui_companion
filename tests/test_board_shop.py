@@ -130,9 +130,11 @@ def test_new_own_board_and_time_only_clear_screen_offers_early(source, kept):
 
 
 @pytest.mark.parametrize("gold, priority", [(40, "buy_upgrade"), (32, "hold_shop_offer"), (2, "hold_shop_offer")])
-def test_panel_chat_and_coach_agree_until_shop_changes(gold, priority):
+def test_panel_chat_and_coach_agree_until_shop_changes(gold, priority, monkeypatch):
     host = Mock()
     session = CompanionSession(host)
+    # The board and shop data below are mocked, so allow the test to enter watch mode on Linux.
+    monkeypatch.setattr(session, "_capture_problem", lambda: "")
     refs = ReferenceQueries(session)
     reader = session.local_board = LocalBoardReader(session, refs.catalogue)
     coach = MatchCoach(session, refs, host.logger)

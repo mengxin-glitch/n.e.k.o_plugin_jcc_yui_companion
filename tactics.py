@@ -367,9 +367,9 @@ class TacticsPanel:
                 generation = session.match_generation
                 fingerprint = (generation, hashlib.sha256(message.encode()).digest())
                 self._auto_sent = {
-                    sent: at for sent, at in self._auto_sent.items() if sent[0] == generation and now - at < 45
+                    sent: at for sent, at in self._auto_sent.items() if sent[0] == generation and now < at + 45
                 }
-                if fingerprint in self._auto_sent or any(now - at < 8 for at in self._auto_sent.values()):
+                if fingerprint in self._auto_sent or any(now < at + 8 for at in self._auto_sent.values()):
                     return {"status": "duplicate"}
                 self._auto_sent[fingerprint] = now
             source = self._explanation_source(key, token)

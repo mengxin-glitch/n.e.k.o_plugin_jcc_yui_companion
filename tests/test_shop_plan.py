@@ -106,6 +106,8 @@ def setup():
     host = Mock()
     host.push_message.return_value = {"submitted": True}
     session = CompanionSession(host)
+    # These planner tests simulate an active game while the capture backend is mocked.
+    session._capture_problem = lambda: ""
     refs = ReferenceQueries(session)
     refs.catalogue.cached_rows = Mock(return_value=HEROES)
     refs.catalogue.lookup = AsyncMock(return_value={})

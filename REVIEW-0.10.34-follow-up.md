@@ -21,11 +21,13 @@ PR 对应的 GitHub Actions 运行号为 `50663862498`，提交为 `37b3ebfb3345
 
 提交 `9e88e640bcc8bd734435b44b9e4fb49367f4b81f` 的运行 `50666916903` 和 `50666917207` 未通过。独立测试的 `rebuild-panel` 失败，六个 Python 矩阵作业都在 Ruff 步骤失败。市场验证的 `verify / verify` 通过，`verify / plugin-tests` 失败。
 
-随后推送的 `bc0936c12eb8076b70265be3ce8547036c1df60f` 上，Ruff 已通过。Windows Python 3.11 和 3.12 通过，Windows Python 3.13 与 Ubuntu 三个版本的 pytest 失败。详细 Actions 日志仍被匿名 API 的 403 权限限制挡住。市场验证的 `verify / verify` 通过，`verify / plugin-tests` 再次失败。
+提交 `45f148eb12fc0c23c66f71cb948550e2c154a4b9` 的运行 `50670778663` 中，面板重建和 Ruff 已通过，Windows Python 3.11、3.12、3.13 也通过。Ubuntu 三个版本的 pytest 失败。匿名 API 不开放 Actions 日志，已改用仓库 Git 凭据读取失败记录。
 
-本地用固定宿主提交 `663106b85a5b538768566e40b56fb908851f0f50` 执行面板重建，发现生成的 `static/surfaces.js` 与当前提交文件不同。差异来自生成器产物，不涉及 UI 源文件变更。该生成文件已在本次修复中更新，等待下一轮 CI 确认 `rebuild-panel` 通过。
+市场验证运行 `50670779069` 的 `verify / verify` 通过，`verify / plugin-tests` 有 14 项失败。详情显示 Linux 下的店铺测试调用 `start_watching` 时被 Windows 平台门槛拦住，导致计划和讲解结果缺失。还有一个自动讲解测试正好卡在 45 秒浮点边界，另一个等待状态测试卡在 55 秒边界。
 
-本地 Windows Python 3.12 完整结果为 `995 passed, 1 skipped`，Python 3.13 按 CI 依赖组合为 `994 passed, 2 skipped`。桌面测试为 `14 passed`，跟踪的 Python 文件 Ruff 检查通过。Python 3.13 多出的跳过项来自缺少 ONNX Runtime。Ubuntu 失败和 `plugin-tests` 失败尚未取得日志，仍是合并阻塞项。
+当前未推送的修复让店铺测试明确模拟可用的捕获环境，并将两个超时判断改成截止时间比较。自动讲解测试把推进时间放到 45 秒之后，避免浮点数恰好落在边界。等待下一轮 CI 确认。
+
+本地 Windows Python 3.12 完整结果为 `995 passed, 1 skipped`，Python 3.13 按 CI 依赖组合为 `994 passed, 2 skipped`。桌面测试为 `14 passed`，跟踪的 Python 文件 Ruff 检查通过。Python 3.13 多出的跳过项来自缺少 ONNX Runtime。Linux Python 和市场 `plugin-tests` 的修复提交尚未通过 CI 验证，仍是合并阻塞项。
 
 ## 安装包体积
 

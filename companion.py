@@ -551,7 +551,7 @@ class CompanionSession:
             self.look_result = LookStatus.ACK_TIMEOUT
         observation = self.screen_observation
         if (self.look_result == LookStatus.ACK_TIMEOUT and observation and observation.shared_retry
-                and now - observation.observed_at > SCREEN_OBSERVATION_SECONDS):
+                and now > observation.observed_at + SCREEN_OBSERVATION_SECONDS):
             # A voice fallback can no longer be acknowledged. Keep the normal watch interval and deduplication.
             self.look_result = None
             self.look_ack_deadline = 0.0
