@@ -21,13 +21,15 @@ PR 对应的 GitHub Actions 运行号为 `50663862498`，提交为 `37b3ebfb3345
 
 提交 `9e88e640bcc8bd734435b44b9e4fb49367f4b81f` 的运行 `50666916903` 和 `50666917207` 未通过。独立测试的 `rebuild-panel` 失败，六个 Python 矩阵作业都在 Ruff 步骤失败。市场验证的 `verify / verify` 通过，`verify / plugin-tests` 失败。
 
-提交 `45f148eb12fc0c23c66f71cb948550e2c154a4b9` 的运行 `50670778663` 中，面板重建和 Ruff 已通过，Windows Python 3.11、3.12、3.13 也通过。Ubuntu 三个版本的 pytest 失败。匿名 API 不开放 Actions 日志，已改用仓库 Git 凭据读取失败记录。
+提交 `6fdca5ad5d787951317695c2a9be8338b21a2e77` 的独立测试运行 `50676903348` 和 `50676908310` 通过，面板重建、Ruff 和六个 Python 矩阵全部成功。N.E.K.O 验证运行 `50676903675` 中，`verify`、`plugin-tests`、`evidence` 和 `attest` 全部通过。此前市场测试失败的根因是 Linux 模拟会话被 Windows 捕获门槛挡住，另有 45 秒与 55 秒浮点边界，以及一次全局替换 `time.monotonic` 被宿主测试插件拒绝。当前提交已修复这些问题。
 
-提交 `3a2499e7c2df5f73cfdf4e20d56a77f4ff1e3e6e` 的独立测试运行 `50675545088` 全部通过，包括面板重建、Ruff 和六个 Python 矩阵。`verify / verify` 通过，`verify / plugin-tests` 的运行 `50675545939` 从 14 项失败降为 1 项失败，其他为 `990 passed, 5 skipped`。
+本地 Windows Python 3.12 结果为 `995 passed, 1 skipped`，桌面测试为 `14 passed`，跟踪的 Python 文件 Ruff 检查通过。店铺过期场景的参数化测试针对性复跑为 `6 passed`。Python 3.13 按独立 CI 依赖组合上次为 `994 passed, 2 skipped`。
 
-最后一项失败是 `test_new_evidence_retires_screen_plan_and_explanation[expired]`。N.E.K.O 测试插件拒绝全局替换标准库的 `time.monotonic`，因为这会影响进程内后台线程。当前未推送改动将假时钟限制到被测插件模块和该会话的 `live.clock`，避免改动标准库时钟。
+## DINOv2 模型来源
 
-当前未推送改动下，本地 Windows Python 3.12 为 `995 passed, 1 skipped`，桌面测试 `14 passed`。跟踪的 Python 文件 Ruff 检查也通过。假时钟测试针对性复跑为 `6 passed`。需推送并重跑 N.E.K.O `plugin-tests`，该项通过前仍不能合并。
+固定转换版本 [`c2bb04a51fab207c420665f1946016107bffc701`](https://huggingface.co/Xenova/dinov2-small/tree/c2bb04a51fab207c420665f1946016107bffc701) 的模型卡指向 `facebook/dinov2-small`，并说明仓库提供兼容 Transformers.js 的 ONNX 权重。对应的 `onnx/model_quantized.onnx` 在 Hugging Face 记录的 SHA-256 为 `3afdc8bc63b50558d6e5770f5b799bb82455c2311183a2de43803f343a29d917`，与随包文件完全一致。Meta 的 [DINOv2 项目许可证](https://github.com/facebookresearch/dinov2/blob/main/LICENSE)和[上游模型卡](https://huggingface.co/facebook/dinov2-small)标注 Apache-2.0。Apache 2.0 将机械转换得到的 object form 纳入许可定义，仓库 `NOTICE` 已附许可证与来源信息。
+
+Xenova 转换卡没有单独声明许可字段。现有证据支持按上游 Apache-2.0 条款分发转换文件，许可证与来源也随包提供。审核时可让维护者确认这套来源记录符合仓库发布要求。
 
 ## 安装包体积
 
@@ -49,4 +51,4 @@ Windows Graphics Capture 会在正在捕获的窗口周围显示系统黄色边�
 
 ## 合并条件
 
-PR 还需确认重建面板与 Python CI 修复后的结果，查明并修复 Ubuntu 和 Windows Python 3.13 的测试失败，取得 N.E.K.O `plugin-tests` 的失败日志并修复，取得 DINOv2 转换权重的随包再分发确认，并完成真实对局中的读盘、悬浮窗和截图闪屏验收。以上事项完成前不合并 `main`。
+CI 与 N.E.K.O `plugin-tests` 当前全绿。剩余实机验收是确认棋盘读盘和悬浮窗稳定，并查清截屏时的闪动是否来自 Windows Graphics Capture 的系统边框。PR 目前没有人工 review 或指定 reviewer，等维护者 review 和实机验收后再合并 `main`。
