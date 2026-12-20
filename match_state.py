@@ -186,8 +186,8 @@ class MatchContext:
         """Pause when only one side of a reported loadout change can be verified."""
         if slots:
             reported = Counter()
-            for field in ("components", "items"):
-                fact = self._facts.get(field)
+            for field_name in ("components", "items"):
+                fact = self._facts.get(field_name)
                 if fact and fact.source == "player" and 0 <= observed_at - fact.observed_at < PLAYER_PRIORITY:
                     reported.update(map(self.name_key, fact.value))
             if reported - Counter(map(self.name_key, slots)):
@@ -694,9 +694,9 @@ class MatchContext:
         """Keep disputed reports for reconciliation but never spend them in advice."""
         facts, provenance = self.view(now)
         if self.inventory_disputed:
-            for field in ("items", "components"):
-                facts.pop(field, None)
-                provenance.pop(field, None)
+            for field_name in ("items", "components"):
+                facts.pop(field_name, None)
+                provenance.pop(field_name, None)
         return facts, provenance
 
     def view(self, now: float) -> tuple[dict, dict]:

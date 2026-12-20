@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Project-N-E-K-O/N.E.K.O
-          ref: f9b1f7ad18e05d534f7e3632dfb68bf1158df679
+          ref: 663106b85a5b538768566e40b56fb908851f0f50
           path: host
           persist-credentials: false
           sparse-checkout: |
