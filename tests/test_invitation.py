@@ -152,7 +152,7 @@ def test_quiet_launch_pops_once_and_preserves_the_players_board(monkeypatch, cho
         assert session.mode == "quiet" and not session.vision_acknowledged
         args = fields["actions"][choice]["args"]
         assert args["show_panel"] == (choice != "skip")
-        assert (await invitation.answer_launch_invitation(session, **args)).is_ok
+        assert (await invitation.answer_launch_invitation(session, **args)).is_ok()
         view.close.assert_awaited_once()
         assert session.mode == expected and session.vision_acknowledged == (choice == "watch")
         assert session.match_generation == generation and session.match.view(time.monotonic())[0]["gold"] == 35
@@ -297,7 +297,7 @@ def test_invitation_to_game_exit_keeps_own_facts_and_delivers_each_event_once(mo
         host.ctx.create_card.assert_awaited_once()
         host.ctx.images.upload.assert_not_awaited()
         token = host.ctx.create_card.await_args.kwargs["actions"]["watch"]["args"]["token"]
-        assert (await invitation.answer_launch_invitation(session, token, "watch")).is_ok
+        assert (await invitation.answer_launch_invitation(session, token, "watch")).is_ok()
         assert panel.state()["target_lineup"]["lineup"]["lineup_id"] == "7"
         assert session.mode == "watching"
         windows.current = BOARD

@@ -146,10 +146,12 @@ def grab_window(api: Windows, window: Window, scope: WindowCapture | None = None
 class WindowCapture:
     """Share a single native session across timer and voice workers, never across games."""
 
-    def __init__(self, authorized: Callable[[Window], bool], *, watching: bool, plain_only: bool):
+    def __init__(self, authorized: Callable[[Window], bool], *, watching: bool, plain_only: bool,
+                 system_only: bool = False):
         self._authorized = authorized
         self.watching = watching
         self.plain_only = plain_only
+        self.system_only = system_only and watching and not plain_only
         self._stopped = Event()
         self._requests = Queue()
         self._thread = None
@@ -263,6 +265,9 @@ class WindowCapture:
                             with self._lock:
                                 self._window = window
                                 self._stats["opened"] += 1
+                            # A click can interrupt the very first copy. Count idle time
+                            # from opening so the next poll doesn't close and reopen it.
+                            last_read = time.monotonic()
                     if source:
                         image = runner.run(_read_frame(source, ready, reused=reused))
                     if image is not None and ready():

@@ -265,7 +265,7 @@ def test_session_narration_settings_keep_runtime_state_when_save_fails():
 
     result = asyncio.run(session.set_event_narration("health_drop", True))
 
-    assert result.is_err
+    assert result.is_err()
     assert session.event_narration.settings.view() == {
         "preview": True,
         "muted_events": ["health_drop"],

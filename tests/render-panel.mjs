@@ -27,12 +27,12 @@ function context(id, locale, messages) {
   const main = id === "main";
   const actions = main
     ? ["companion_control", "companion_vision", "test_local_board", "set_event_narration", "set_game_chat_mode", "answer_launch_invitation"]
-    : ["tactics_equipment", "tactics_analyze", "tactics_lineups", "tactics_search", "tactics_reaction",
+    : ["tactics_equipment", "tactics_analyze", "tactics_lineups", "tactics_search", "tactics_reaction", "tactics_ask_reaction",
       "tactics_window", "tactics_explain", "tactics_auto_explain", "tactics_identify", "tactics_figure_edit"];
   const state = main ? {
     role: "YUI", mode: "quiet", mouse_assist: true, game_installation: { status: "board_available" },
     game_detected: true, board_window_available: true, dedicated_panel_available: true,
-    plain_capture_only: false,
+    plain_capture_only: false, system_capture_only: false,
     capture_stats: { active: true, ordinary: 0, dark: 1, opened: 1, reused: 8, last_ms: 62 },
     last_board_source: "shared", last_board_age: 3,
     local_board: {
@@ -87,6 +87,7 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
       const errors = [];
       const submitted = [];
       const acceptedInvitations = [];
+      const reactions = [];
       const windowActions = [];
       const dock = { layout: "compact", follow: true };
       const states = { main: context("main", locale, messages), tactics: context("tactics", locale, messages) };
@@ -120,8 +121,9 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
             states.main.state.mode = body.args.decision === "watch" ? "watching" : "quiet";
             delete states.main.state.launch_invitation;
           } else if (action === "companion_control") {
-            if (["capture_auto", "capture_plain"].includes(body.args.action)) {
+            if (["capture_auto", "capture_plain", "capture_system"].includes(body.args.action)) {
               states.main.state.plain_capture_only = body.args.action === "capture_plain";
+              states.main.state.system_capture_only = body.args.action === "capture_system";
               delete states.main.state.capture_stats;
             } else if (body.args.action === "adjust_position") states.main.state.position_seconds = 20;
             else if (body.args.action === "finish_position") delete states.main.state.position_seconds;
@@ -133,6 +135,12 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
               states.main.state.mouse_assist = false;
               states.main.state.mouse_always_pass = false;
             } else errors.push(`Unexpected mouse action ${body.args.action}`);
+          } else if (action === "tactics_reaction" || action === "tactics_ask_reaction") {
+            const retry = action === "tactics_ask_reaction";
+            reactions.push(retry ? "retry" : body.args.outcome);
+            states.tactics.state.reaction = { outcome: "battle_win", round: "3-2" };
+            states.tactics.state.reaction_delivery = { status: retry ? "submitted" : "failed", submitted: retry };
+            return route.fulfill({ json: { result: { response_submitted: retry } } });
           } else if (action === "test_local_board") {
             states.main.state.local_test = "ready";
             states.main.state.figure_model = "ready";
@@ -220,6 +228,15 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
       await recipes.waitFor({ state: "hidden" });
       await shop.waitFor({ state: "hidden" });
       assert.equal(await page.locator(".jcc-worn-items").count(), 1);
+      const extra = page.locator(".jcc-match-extra");
+      if (!await extra.evaluate(node => node.open)) await extra.locator("summary").first().click();
+      await extra.getByRole("button", { name: messages["tactics.outcome.battle_win"], exact: true }).click();
+      await extra.getByText(messages["tactics.responseNotSubmitted"], { exact: true }).waitFor();
+      await extra.getByRole("button", { name: messages["tactics.askAgain"].replace("{role}", "YUI"), exact: true }).click();
+      await extra.getByText(messages["tactics.responseSubmitted"], { exact: true }).waitFor();
+      assert.deepEqual(reactions, ["battle_win", "retry"]);
+      delete states.tactics.state.reaction;
+      delete states.tactics.state.reaction_delivery;
       const icon = `${pluginPath}ui/favicon.svg`;
       states.tactics.state.shop_plan = {
         until_ms: Date.now() + 2000, gold: 39, floor: 30, spend: 7, remaining: 32, check_slots: 1,
@@ -462,7 +479,14 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
         .replace("{opened}", "1").replace("{reused}", "8").replace("{ms}", "62"), { exact: true }).waitFor();
       await page.getByText(messages["panel.capturePlain"], { exact: true }).click();
       await page.getByText(messages["panel.capturePlainHint"], { exact: true }).waitFor();
+      assert.equal(await page.getByText(messages["panel.captureSystem"], { exact: true }).count(), 0);
       assert.equal(await page.getByText(messages["panel.captureActive"], { exact: true }).count(), 0);
+      await page.getByText(messages["panel.captureAuto"], { exact: true }).click();
+      await page.getByText(messages["panel.captureAutoHint"], { exact: true }).waitFor();
+      await page.getByText(messages["panel.captureSystem"], { exact: true }).click();
+      await page.getByText(messages["panel.captureSystemHint"], { exact: true }).waitFor();
+      assert.equal(states.main.state.system_capture_only, true);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
       await page.getByText(messages["panel.captureAuto"], { exact: true }).click();
       await page.getByText(messages["panel.captureAutoHint"], { exact: true }).waitFor();
       assert.equal(states.main.state.mode, "watching");

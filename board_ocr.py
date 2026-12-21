@@ -224,9 +224,11 @@ class BoardOCR:
             result = parse_board(image, boxes, heroes, equipment, recognize_prices=getattr(self.engine, "text_rec", None))
             if _reference_page(boxes, image.height):
                 return {"reference": True}
-            choices = labels(output, *image.size, minimum=.78) if augments else boxes
-            if not result.get("lobby") and (cards := read_augments(image, choices, augments, augment_tiles)) is not None:
-                return {"augment_cards": cards, **({"round": result["round"]} if "round" in result else {})}
+            if not result.get("lobby"):
+                choices = labels(output, *image.size, minimum=.60) if augments else boxes
+                cards = read_augments(image, choices, augments, augment_tiles, recognize=getattr(self.engine, "text_rec", None))
+                if cards is not None:
+                    return {"augment_cards": cards, **({"round": result["round"]} if "round" in result else {})}
             # If both counters were missed, a full shop row, equipped units or multiple health
             # bars can justify a single enlarged header pass. Never accept these as a stage.
             if "round" not in result and not result.get("lobby"):

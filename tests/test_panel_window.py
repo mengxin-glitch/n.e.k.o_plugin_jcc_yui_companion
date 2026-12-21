@@ -9,6 +9,7 @@ from plugin.plugins.jcc_yui_companion import YuiJccCompanion, panel_window, voic
 from plugin.plugins.jcc_yui_companion.capture import Window
 
 EDGE = r"c:\program files (x86)\microsoft\edge\application\msedge.exe"
+REAL_PANEL_WINDOWS = panel_window.PanelWindows
 
 
 @pytest.fixture
@@ -209,6 +210,7 @@ def docked(desktop, monkeypatch):
     native.physical.side_effect = nullcontext
     native.work.return_value = (0, 0, 2560, 1392), 96
     native.maximized.return_value = False
+    native.covered_by_game.return_value = False
     pinned = set()
     rects = {game: (0, 0, 2560, 1440), panel: (0, 0, 1265, 1372)}
 
@@ -259,6 +261,47 @@ def test_follow_purchases_and_equipment_drags_without_moving_manual_position(doc
     d.dock.command("pin")
     d.dock.stop()
     assert not d.pinned and not d.dock.command("attach")
+
+
+def test_game_can_cover_pinned_panel_without_changing_focus(docked, monkeypatch):
+    d = docked
+    d.pinned.add(d.game)
+    clock = Mock(return_value=10)
+    monkeypatch.setattr(panel_window, "time", SimpleNamespace(monotonic=clock))
+    d.dock.command("attach")
+    d.native.pin.reset_mock()
+    d.dock.update()
+    d.native.pin.assert_not_called()
+    d.native.covered_by_game.return_value = True
+    clock.return_value += 1
+    d.api.mouse_button_down.return_value = True
+    d.dock.update()
+    d.native.pin.assert_not_called()
+    d.api.mouse_button_down.return_value = False
+    d.dock.update()
+    d.dock.update()
+    d.native.pin.assert_called_once_with(d.panel, True)
+    d.native.covered_by_game.return_value = False
+    clock.return_value += 1
+    d.dock.update()
+    d.native.pin.assert_called_once_with(d.panel, True)
+    d.native.resize.assert_called_once()
+    d.api.mouse_button_down.return_value = True
+    d.dock.command("unpin")
+    assert d.pinned == {d.game}
+
+
+def test_check_layer_only_traverses_handles_above_hud():
+    d = SimpleNamespace(native=Mock(), panel=Window(5, 2), game=Window(6, 3))
+    check = REAL_PANEL_WINDOWS.covered_by_game
+    d.native.neighbor.side_effect = [47, d.game.handle]
+    assert check(d.native, d.panel, d.game)
+    d.native.neighbor.side_effect = [47, None]
+    assert not check(d.native, d.panel, d.game)
+    d.native.neighbor.side_effect = None
+    d.native.neighbor.return_value = 47
+    d.native.neighbor.reset_mock()
+    assert not check(d.native, d.panel, d.game) and d.native.neighbor.call_count == 32
 
 
 def test_game_restart_minimize_and_monitor_change(docked):

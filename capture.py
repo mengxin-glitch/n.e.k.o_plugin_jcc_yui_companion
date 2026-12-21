@@ -271,7 +271,7 @@ def capture_game(configured_path: str = "", scope: WindowCapture | None = None, 
     started = time.monotonic()
     try:
         # On GPU boards that consistently return a black client, avoid a second grab every tick.
-        if not scope or not scope.active(window):
+        if not scope or (not scope.system_only and not scope.active(window)):
             try:
                 with ImageGrab.grab(window=window.handle) as screenshot:
                     frame = _encode_window(api, window, screenshot, fingerprint_only)

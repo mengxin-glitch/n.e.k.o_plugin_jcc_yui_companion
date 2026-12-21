@@ -51,7 +51,7 @@ def test_manual_explanation_binds_the_current_result_and_followups_to_the_same_m
         await panel.load_equipment({})
         token = panel.state()["explain_tokens"]["equipment"]
         assert not session.host.push_message.called
-        assert (await YuiJccCompanion.tactics_explain(plugin, "equipment", "wrong")).is_err
+        assert (await YuiJccCompanion.tactics_explain(plugin, "equipment", "wrong")).is_err()
         assert not session.host.push_message.called
         assert (await YuiJccCompanion.tactics_explain(plugin, "equipment", token)).unwrap()["status"] == "submitted"
         assert panel.explain("equipment", token)["status"] == "duplicate"

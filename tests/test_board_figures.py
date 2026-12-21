@@ -239,8 +239,8 @@ def test_model_failure_does_not_block_ocr(monkeypatch, tmp_path, issue):
     assert not encoder.scan(None, [])
 
 
-@pytest.mark.parametrize("mode", ["reference", "lobby", "augments", "no_hud", "round_only"])
-def test_non_board_frames_skip_inference(monkeypatch, mode):
+@pytest.mark.parametrize("mode", ["reference", "lobby", "augments", "no_catalogue", "no_hud", "round_only"])
+def test_non_board_frames_skip_inference(mode):
     reader, capture = board_ocr.BoardOCR(), Mock()
     data = list(HUD)
     if mode == "lobby":
@@ -248,12 +248,15 @@ def test_non_board_frames_skip_inference(monkeypatch, mode):
                  detected("开始游戏", 1124, 667)]
     elif mode == "reference":
         data += [detected("阵容详情", 41, 40)]
-    elif mode == "augments":
-        monkeypatch.setattr(board_ocr, "read_augments", lambda *_: [{"name": "甲"}])
+    elif mode in ("augments", "no_catalogue"):
+        data += [detected("选择强化符文", 616, 78)]
     else:
         data = HUD[:1] if mode == "round_only" else []
     reader.engine = Mock(return_value=(data, None), text_rec=None)
-    reader.read(png(board_image([0])), HEROES, {}, {}, on_figures=capture)
+    augments = {"a": {"name": "经济强化"}} if mode == "augments" else None
+    result = reader.read(png(board_image([0])), HEROES, {}, {}, on_figures=capture, augments=augments)
+    if mode in ("augments", "no_catalogue"):
+        assert result == {"augment_cards": [], "round": "3-2"}
     capture.assert_not_called()
 
 

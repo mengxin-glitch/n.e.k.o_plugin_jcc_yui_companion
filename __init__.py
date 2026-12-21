@@ -43,7 +43,7 @@ from .tool_registration import register_tools
 
 PANEL_ACTIONS = (
     "start", "quiet", "stop", "new_match", "resume_match", "restore_mouse", "pass_mouse",
-    "auto_mouse", "adjust_position", "finish_position", "capture_plain", "capture_auto",
+    "auto_mouse", "adjust_position", "finish_position", "capture_plain", "capture_auto", "capture_system",
 )
 
 
@@ -543,8 +543,8 @@ class YuiJccCompanion(NekoPluginBase):
     async def companion_control(self, action: str, **_):
         if action not in PANEL_ACTIONS:
             return Err(SdkError("请在陪伴面板选择一个操作。"))
-        if action in ("capture_plain", "capture_auto"):
-            return await self.session.set_plain_capture(action == "capture_plain")
+        if action in ("capture_plain", "capture_auto", "capture_system"):
+            return await self.session.set_capture_method(action)
         result = await self.session.companion(action=action)
         if "mode" not in result:
             return Err(SdkError(result["message"]))

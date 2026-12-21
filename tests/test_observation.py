@@ -302,17 +302,17 @@ def test_panel_vision_does_not_accept_generic_controls_cross_action_or_stale_tok
         state = await YuiJccCompanion.companion_state(plugin)
         tokens = state["vision_tokens"]
         for action in ("look", "watch"):
-            assert (await YuiJccCompanion.companion_control(plugin, action)).is_err
-        assert (await YuiJccCompanion.companion_vision(plugin, "watch", tokens["look"])).is_err
+            assert (await YuiJccCompanion.companion_control(plugin, action)).is_err()
+        assert (await YuiJccCompanion.companion_vision(plugin, "watch", tokens["look"])).is_err()
         assert session.mode == "quiet" and session.pending_look is None
         result = await YuiJccCompanion.companion_vision(plugin, "look", tokens["look"])
         assert result.unwrap()["status"] == "waiting_for_window"
-        assert (await YuiJccCompanion.companion_vision(plugin, "watch", tokens["watch"])).is_err
+        assert (await YuiJccCompanion.companion_vision(plugin, "watch", tokens["watch"])).is_err()
         assert (await session.companion(action="watch"))["status"] == "vision_confirmation"
         tokens = (await YuiJccCompanion.companion_state(plugin))["vision_tokens"]
         assert (await YuiJccCompanion.companion_vision(plugin, "watch", tokens["watch"])).unwrap()["mode"] == "watching"
         await session.companion(action="quiet")
-        assert (await YuiJccCompanion.companion_vision(plugin, "watch", tokens["watch"])).is_err
+        assert (await YuiJccCompanion.companion_vision(plugin, "watch", tokens["watch"])).is_err()
         assert session.mode == "quiet"
         host.ctx.images.upload.assert_not_awaited()
 

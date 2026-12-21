@@ -127,6 +127,7 @@ class CompanionSession:
         # Shared by chat tools, the observation timer, and the Windows mouse monitor.
         self.lock = Lock()
         self.plain_capture_only = False
+        self.system_capture_only = False
         self._window_capture: WindowCapture | None = None
         self.capture_closed = False
         self.mode = "idle"
@@ -328,6 +329,7 @@ class CompanionSession:
 
     def retire_capture(self) -> WindowCapture | None:
         """Invalidate queued reads immediately. Joining a worker requires releasing the session lock."""
+        self.system_capture_only = False
         scope, self._window_capture = self._window_capture, None
         if scope:
             scope.stop()
@@ -336,9 +338,10 @@ class CompanionSession:
     def capture_scope(self) -> WindowCapture:
         """Take a capture authorization snapshot while holding the companion lock."""
         watching = self.mode == "watching" and not self.match_outcome
-        if self._window_capture and self._window_capture.watching == watching:
-            return self._window_capture
-        self.retire_capture()
+        if self._window_capture:
+            if self._window_capture.watching == watching:
+                return self._window_capture
+            self.retire_capture()
         request = self.pending_look
         generation, role, path = self.match_generation, self.role, self.game_executable
 
@@ -353,21 +356,33 @@ class CompanionSession:
                     return self.mode == "watching" and now < self.watch_until and not self.match_outcome
                 return request is not None and self.pending_look is request and now < request.expires_at
 
-        self._window_capture = WindowCapture(authorized, watching=watching, plain_only=self.plain_capture_only)
+        self._window_capture = WindowCapture(authorized, watching=watching, plain_only=self.plain_capture_only,
+                                             system_only=self.system_capture_only)
         return self._window_capture
 
-    async def set_plain_capture(self, enabled: bool):
+    async def set_capture_method(self, action: str):
+        system = action == "capture_system"
+        plain = action == "capture_plain"
         async with self._settings_lock:
-            try:
-                await self.host.config.set(PLAIN_CAPTURE_SETTING, enabled, timeout=3.0)
-            except SdkError:
-                return Err(SdkError("截图设置保存失败，请重试。"))
+            # Direct system capture is a temporary choice for an already authorized watch.
+            # It cannot replace a saved basic-only preference or start a new watch.
+            if not system and plain != self.plain_capture_only:
+                try:
+                    await self.host.config.set(PLAIN_CAPTURE_SETTING, plain, timeout=3.0)
+                except SdkError:
+                    return Err(SdkError("截图设置保存失败，请重试。"))
             with self.lock:
-                self.plain_capture_only = enabled
+                if system and (self.plain_capture_only or self.mode != "watching" or not self.vision_acknowledged
+                               or time.monotonic() >= self.watch_until or self.capture_closed or self.match_outcome
+                               or self.match_needs_confirmation or self.waiting_for_board or self.path_error):
+                    return Err(SdkError("请在自动截图方式下开启「边看边聊」，再切换到系统捕获。"))
+                if (plain, system) == (self.plain_capture_only, self.system_capture_only):
+                    return Ok({"plain_capture_only": plain, "system_capture_only": system})
                 previous = self.retire_capture()
+                self.plain_capture_only, self.system_capture_only = plain, system
             if previous:
                 await asyncio.to_thread(previous.join)
-        return Ok({"plain_capture_only": enabled})
+        return Ok({"plain_capture_only": plain, "system_capture_only": system})
 
     def set_mode(self, mode: str):
         self.retire_capture()
@@ -934,6 +949,7 @@ class CompanionSession:
                 invitation = self.invitation
                 if from_panel:
                     result["plain_capture_only"] = self.plain_capture_only
+                    result["system_capture_only"] = self.system_capture_only
                     if self._window_capture:
                         result["capture_stats"] = self._window_capture.diagnostics()
                 if from_panel and not self.match_needs_confirmation:

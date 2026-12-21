@@ -8,7 +8,7 @@
     }
   },
   "sources": {
-    "ui/panel.tsx": "77780c7753127f1e138f4cf90c173a1904814ee11fce83d03b4a14e5a275fedb",
+    "ui/panel.tsx": "07b8e73ce7c22a8534f48681839e3e39c62a2ef50372333c190296eaf9edf5df",
     "ui/tactics-types.tsx": "713e0ada4b62a08bf8e71d1c1fc875996d11831c9e2effe9a928d954db620be3",
     "ui/tactics-kit.tsx": "f95204f8fdad45d989a2de15d29e2b88398804f843ad3e2f57362df5d179426b",
     "ui/tactics-library.tsx": "50f2e8b16045f2a67ef0bb1d26ffbb2c8c0d717aa681c1ec01ed703893dab7a1",
@@ -23,7 +23,7 @@
     "ui/tactics.tsx": "d708dd7cf6b71813f475c0b28945ab0e6cc3997febcc01cbbc3c9dd6331e78c3",
     "ui/desktop-dock.tsx": "894f9e13e6f201105219d29bf4d4d7c2f415b2e898bd7a98d1c27ae231e12f38",
     "ui/desktop.tsx": "4c9ee46658ddad02d02c3b0a3a7beea9727f8f71fef6e0db6941c65a26bfae89",
-    "i18n/en.json": "578929d49ec463f60179cd05b3ce043acc7134a7ffa2562e0f1d3078edad2cde",
-    "i18n/zh-CN.json": "90708de15873d8c8f0052a8b7f9a407d0527e23cbb9336f03303167f14bd4601"
+    "i18n/en.json": "9b8877f2f0a321470b4616a664c643731fbd7a34c126a1ec45389c50a4ef8099",
+    "i18n/zh-CN.json": "3ee3a711a5d51b42982695de19d3ffb384c5acb3f7bcd4ddf5d0739a04df160b"
   }
 }

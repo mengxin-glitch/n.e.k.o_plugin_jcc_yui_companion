@@ -308,6 +308,90 @@ def test_drag_skips_all_reads_and_reuses_only_after_release(watch):
     assert len(watch.copies) == 2 and watch.opened == [BOARD]
 
 
+def test_drag_interrupting_first_copy_does_not_reopen_the_system_border(watch, monkeypatch):
+    original = window_capture._copy_frame
+
+    async def click_during_copy(*args):
+        watch.api.mouse_button_down.return_value = True
+        return _scene(False)
+
+    monkeypatch.setattr(window_capture, "_copy_frame", click_during_copy)
+    with pytest.raises(capture.MouseBusy):
+        capture.capture_game("", watch.scope)
+    assert not watch.released.wait(.08)
+    monkeypatch.setattr(window_capture, "_copy_frame", original)
+    watch.api.mouse_button_down.return_value = False
+    assert capture.capture_game("", watch.scope).jpeg
+    assert watch.opened == [BOARD] and watch.scope.diagnostics()["reused"] == 1
+
+
+def test_system_only_bypasses_basic_grabs_and_ends_with_the_watch(watch):
+    session = watch.session
+    plugin = SimpleNamespace(session=session)
+    assert asyncio.run(YuiJccCompanion.companion_control(plugin, "capture_system")).is_ok()
+    scope = session.capture_scope()
+    try:
+        assert scope.system_only and session.system_capture_only
+        assert not watch.scope.allowed(BOARD)
+        assert capture.capture_game("", scope).jpeg
+        assert capture.capture_game("", scope).jpeg
+        assert watch.opened == [BOARD] and scope.diagnostics()["reused"] == 1
+        watch.primary.assert_not_called()
+        assert asyncio.run(YuiJccCompanion.companion_control(plugin, "capture_system")).is_ok()
+        assert session.capture_scope() is scope
+        session.expire_watch(session.watch_until)
+        assert not session.system_capture_only and not scope.allowed(BOARD)
+        assert watch.released.wait(1)
+        session.host.config.set.assert_not_awaited()
+    finally:
+        scope.stop()
+        scope.join()
+
+
+def test_system_only_does_not_fall_back_on_timeout_or_skip_mouse_guard(watch, monkeypatch):
+    session = watch.session
+    assert asyncio.run(session.set_capture_method("capture_system")).is_ok()
+    scope = session.capture_scope()
+    monkeypatch.setattr(window_capture, "FRAME_TIMEOUT", .06)
+    watch.api.mouse_button_down.return_value = True
+    with pytest.raises(capture.MouseBusy):
+        capture.capture_game("", scope)
+    assert not watch.opened
+    watch.api.mouse_button_down.return_value = False
+    watch.failure = "timeout"
+    for _ in range(2):
+        with pytest.raises(capture.CaptureUnavailable):
+            capture.capture_game("", scope)
+    assert watch.opened == [BOARD]
+    watch.primary.assert_not_called()
+    assert asyncio.run(session.set_capture_method("capture_auto")).is_ok()
+    assert not session.system_capture_only and session.mode == "watching"
+    assert scope is not session.capture_scope()
+    session.host.config.set.assert_not_awaited()
+
+
+@pytest.mark.parametrize("block", ["quiet", "idle", "expired", "revoked", "plain_only", "new_match", "waiting", "ended"])
+def test_system_only_cannot_grant_permission_or_override_an_opt_out(watch, block):
+    session = watch.session
+    if block in ("quiet", "idle"):
+        session.set_mode(block)
+    elif block == "expired":
+        session.watch_until = time.monotonic() - 1
+    elif block == "revoked":
+        session.vision_acknowledged = False
+    elif block == "plain_only":
+        session.plain_capture_only = True
+    elif block == "new_match":
+        session.require_match_confirmation()
+    elif block == "waiting":
+        session.waiting_for_board = True
+    else:
+        session.match_outcome = "match_win"
+    assert asyncio.run(session.set_capture_method("capture_system")).is_err()
+    assert not session.system_capture_only and not watch.opened
+    session.host.config.set.assert_not_awaited()
+
+
 def test_process_change_or_reused_handle_never_gets_a_frame_from_the_old_game(watch):
     assert capture.capture_game("", watch.scope).jpeg
     watch.api.foreground.return_value = capture.Window(BOARD.handle, 1234)
@@ -357,7 +441,7 @@ def test_panel_plain_only_is_persistent_stops_pool_and_never_opens_another(watch
     session = watch.session
     plugin = SimpleNamespace(session=session)
     assert capture.capture_game("", watch.scope).jpeg
-    assert asyncio.run(YuiJccCompanion.companion_control(plugin, "capture_plain")).is_ok
+    assert asyncio.run(YuiJccCompanion.companion_control(plugin, "capture_plain")).is_ok()
     assert session.mode == "watching" and watch.closed == [BOARD]
     session.host.config.set.assert_awaited_once_with("companion.plain_capture_only", True, timeout=3.0)
     session.host.config.dump = AsyncMock(return_value={"companion": {"plain_capture_only": True}})
@@ -368,9 +452,9 @@ def test_panel_plain_only_is_persistent_stops_pool_and_never_opens_another(watch
         capture.capture_game("", session.capture_scope())
     assert watch.opened == [BOARD]
     session.host.config.set.side_effect = SdkError("offline")
-    assert asyncio.run(YuiJccCompanion.companion_control(plugin, "capture_auto")).is_err
+    assert asyncio.run(YuiJccCompanion.companion_control(plugin, "capture_auto")).is_err()
     assert session.plain_capture_only
     session.host.config.set.side_effect = None
-    assert asyncio.run(YuiJccCompanion.companion_control(plugin, "capture_auto")).is_ok
+    assert asyncio.run(YuiJccCompanion.companion_control(plugin, "capture_auto")).is_ok()
     assert not session.plain_capture_only
     assert not session.capture_scope().active(BOARD)

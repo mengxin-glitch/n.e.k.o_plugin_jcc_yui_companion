@@ -42,8 +42,9 @@ def choice_panel():
     reader = BoardOCR()
     reader.engine = Mock(return_value=(list(reversed(boxes)), None))
 
-    def read():
+    def read(recognize=None):
         reader.engine.return_value = (list(reversed(boxes)), None)
+        reader.engine.text_rec = recognize
         return reader.read(png(image), {}, {}, {}, augments=rows, augment_tiles=icons)
 
     return image, boxes, rows, icons, read
@@ -145,3 +146,97 @@ def test_small_client_alignment_survives_rounding_of_the_ocr_box():
         box = Label("战斗强化", .98, 428, top, 532, top + 18)
         score, _, _ = _locate(image, box, augment_tile(png(tile)))
         assert score >= .87
+
+
+@pytest.mark.parametrize("title", ["获得21金币", "获得28金币"])
+def test_effect_repeating_the_title_does_not_erase_the_row(choice_panel, title):
+    _, boxes, rows, icons, read = choice_panel
+    rows["经济强化"].update(name=title, desc=title + "。")
+    boxes[2] = label(title, 256)
+    boxes.insert(2, label(title + "。", 258, 348))
+    assert [c["name"] for c in read()["augment_cards"]] == [title, "成长强化+", "战斗强化"]
+    icons.pop("经济强化")
+    assert [c["slot"] for c in read()["augment_cards"]] == [2, 3]
+
+
+def test_duplicate_title_needs_matching_catalogue_effect_and_vertical_gap(choice_panel):
+    _, boxes, rows, _, read = choice_panel
+    rows["经济强化"]["desc"] = "每回合获得两金币"
+    boxes.append(label("经济强化", 256, 350))
+    assert read()["augment_cards"] == []
+    rows["经济强化"]["desc"] = "经济强化。"
+    boxes[-1] = label("经济强化", 256, 313)
+    assert read()["augment_cards"] == []
+
+
+def test_reroll_with_two_verified_titles_in_one_slot_vetoes_the_row(choice_panel):
+    _, boxes, rows, _, read = choice_panel
+    rows["new"] = {**rows["经济强化"], "name": "新经济强化"}
+    boxes.append(label("新经济强化", 256, 313))
+    assert read()["augment_cards"] == []
+
+
+@pytest.mark.parametrize("wrong", ["纵深!", "纵深I", "纵深1I", "纵深川I"])
+def test_short_roman_suffix_needs_both_correct_effect_and_icon(choice_panel, wrong):
+    _, boxes, rows, icons, read = choice_panel
+    rows["经济强化"].update(name="纵深 II", desc="获得额外的十点魔法抗性。")
+    rows["silver"] = {"name": "纵深 I", "level": "1", "icon": "other", "desc": "获得额外的五点魔法抗性。"}
+    boxes[2] = label(wrong, 256, score=.84)
+    assert [c["slot"] for c in read()["augment_cards"]] == [2, 3]
+    boxes.append(label("获得额外的十点魔法抗性。", 256, 371))
+    assert read()["augment_cards"][0]["name"] == "纵深 II"
+    icons.pop("经济强化")
+    assert [c["slot"] for c in read()["augment_cards"]] == [2, 3]
+
+
+def test_one_recheck_batch_for_two_unclear_titles_needs_art_and_own_row(choice_panel):
+    _, boxes, _, icons, read = choice_panel
+    boxes[2] = label("经济强化", 256, score=.70)
+    boxes[3] = label("成长强化+", 512, score=.85)
+    recognize = Mock(return_value=([("经济强化", .92)] * 2 + [("成长强化+", .96)] * 2, 0))
+    assert [c["slot"] for c in read(recognize)["augment_cards"]] == [1, 2, 3]
+    recognize.assert_called_once()
+    assert len(recognize.call_args.args[0]) == 4
+    assert all(patch.shape[0] < 64 and patch.shape[1] < 160 for patch in recognize.call_args.args[0])
+    icons.pop("经济强化")
+    assert [c["slot"] for c in read(recognize)["augment_cards"]] == [2, 3]
+    recognize.reset_mock()
+    boxes.pop(0)
+    assert "augment_cards" not in read(recognize)
+    recognize.assert_not_called()
+
+
+@pytest.mark.parametrize("case", ["raises", "backend", "conflict", "empty", "invalid", "wrong", "shared_icon",
+                                  "misaligned", "low", "missing_icon"])
+def test_reread_does_not_guess_or_erase_sound_neighbors(choice_panel, case):
+    _, boxes, rows, _, read = choice_panel
+    boxes[3] = label("成长强化+", 512, score=.75)
+    recognize = Mock(return_value=([("成长强化+", .92)] * 2, 0))
+    if case == "raises":
+        recognize.side_effect = RuntimeError("backend unavailable")
+    elif case == "backend":
+        recognize.side_effect = Exception("native recognition failure")
+    elif case == "conflict":
+        boxes.append(label("战斗强化", 512, 313, score=.73))
+    elif case == "empty":
+        recognize.return_value = ([], 0)
+    elif case == "invalid":
+        recognize.return_value = ([("成长强化+", None), None], 0)
+    elif case == "wrong":
+        recognize.return_value = ([("经济强化", .99)] * 2, 0)
+    elif case in ("shared_icon", "missing_icon"):
+        rows["other"] = {"name": "成长强化++", "level": "2", "icon": "成长强化+" if case == "shared_icon" else "none"}
+    elif case == "misaligned":
+        boxes[3] = label("成长强化+", 512, 370, score=.75)
+    elif case == "low":
+        recognize.return_value = ([("成长强化+", .52)] * 2, 0)
+    assert [c["slot"] for c in read(recognize)["augment_cards"]] == [1, 3]
+    if case == "conflict":
+        recognize.assert_not_called()
+
+
+def test_clear_panels_never_run_an_extra_recognition_pass(choice_panel):
+    *_, read = choice_panel
+    recognize = Mock()
+    assert len(read(recognize)["augment_cards"]) == 3
+    recognize.assert_not_called()

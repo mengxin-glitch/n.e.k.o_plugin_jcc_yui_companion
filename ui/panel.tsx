@@ -59,7 +59,8 @@ type CompanionState = {
   look_feedback?: string
   vision_acknowledged?: boolean
   plain_capture_only?: boolean
-  capture_stats?: { active: boolean; ordinary: number; dark: number; opened: number; reused: number; last_ms: number }
+  system_capture_only?: boolean
+  capture_stats?: { active: boolean; ordinary: number; dark: number; opened: number; reused: number; last_ms: number; failed?: number }
   local_test?: string
   figure_model?: string
   local_board?: {
@@ -520,19 +521,26 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
             {control && typeof state?.plain_capture_only === "boolean" && (
               <Stack gap={6}>
                 <Inline gap={8} wrap>
-                  <ActionButton action={control} values={{ action: state.plain_capture_only ? "capture_auto" : "capture_plain" }}
+                  <ActionButton action={control} values={{ action: state.plain_capture_only || state.system_capture_only ? "capture_auto" : "capture_plain" }}
                     onResult={clearError} onError={showError}>
-                    {t(state.plain_capture_only ? "panel.captureAuto" : "panel.capturePlain")}
+                    {t(state.plain_capture_only || state.system_capture_only ? "panel.captureAuto" : "panel.capturePlain")}
                   </ActionButton>
+                  {mode === "watching" && state.system_capture_only === false && !state.plain_capture_only &&
+                    !state.waiting_for_board && !matchNeedsConfirmation && (
+                    <ActionButton action={control} values={{ action: "capture_system" }} onResult={clearError} onError={showError}>
+                      {t("panel.captureSystem")}
+                    </ActionButton>
+                  )}
                   {capture?.active && <StatusBadge tone="info">{t("panel.captureActive")}</StatusBadge>}
                 </Inline>
-                <Text>{t(state.plain_capture_only ? "panel.capturePlainHint" : "panel.captureAutoHint")}</Text>
-                {capture && (capture.ordinary > 0 || capture.dark > 0 || capture.opened > 0) && (
+                <Text>{t(state.system_capture_only ? "panel.captureSystemHint" : state.plain_capture_only ? "panel.capturePlainHint" : "panel.captureAutoHint")}</Text>
+                {capture && (capture.ordinary > 0 || capture.dark > 0 || capture.opened > 0 || capture.failed) ? (
                   <Text>{t("panel.captureStats", {
                     ordinary: capture.ordinary, dark: capture.dark, opened: capture.opened,
                     reused: capture.reused, ms: capture.last_ms,
                   })}</Text>
-                )}
+                ) : null}
+                {!!capture?.failed && <Text>{t("panel.captureFailures", { count: capture.failed })}</Text>}
               </Stack>
             )}
             {state?.watch_expired && mode === "quiet" && (

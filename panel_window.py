@@ -84,6 +84,7 @@ class PanelWindows:
         self.dpi_context = bind("SetThreadDpiAwarenessContext", ctypes.c_void_p, ctypes.c_void_p)
         self.maximized = bind("IsZoomed", flag, hwnd)
         self.style = bind("GetWindowLongW", wintypes.LONG, hwnd, num)
+        self.neighbor = bind("GetWindow", hwnd, hwnd, wintypes.UINT)
         self.restore = bind("ShowWindowAsync", flag, hwnd, num)
 
     @contextmanager
@@ -118,6 +119,18 @@ class PanelWindows:
     def pinned(self, window):
         return bool(self.style(window.handle, -20) & 8)
 
+    def covered_by_game(self, window, game):
+        # Topmost windows can exchange order without a foreground change.
+        # Only inspect handles above the panel, bounding work if windows vanish.
+        handle = window.handle
+        for _ in range(32):
+            handle = self.neighbor(handle, 3)  # GW_HWNDPREV
+            if not handle or handle == window.handle:
+                break
+            if handle == game.handle:
+                return True
+        return False
+
     def pin(self, window, enabled):
         if not self.pos(window.handle, -1 if enabled else -2, 0, 0, 0, 0, NO_FOCUS | 3):
             raise ctypes.WinError(ctypes.get_last_error())
@@ -143,6 +156,7 @@ class PanelDock:
         self.display = None
         self.last_bounds = None
         self.front = None
+        self.next_order_check = 0.0
 
     def _valid(self):
         w = self.window
@@ -258,9 +272,14 @@ class PanelDock:
                 self.game = None
             visible = self.api.is_visible(self.window.handle) and not self.api.is_iconic(self.window.handle)
             active = bool(self.game and front in (self.game, self.window) and visible)
-            if active and self.api.mouse_button_down():
+            if active and self.follow and self.api.mouse_button_down():
                 return
-            reorder = active and front == self.game and front != self.front and self.native.pinned(self.game)
+            reorder = False
+            if active and self.follow and self.owned and front == self.game and self.native.pinned(self.game):
+                now = time.monotonic()
+                if front != self.front or now >= self.next_order_check:
+                    self.next_order_check = now + .55
+                    reorder = self.native.covered_by_game(self.window, self.game) and self.api.foreground() == front
             self._pin(self.follow and active, reorder=reorder)
             self.front = front
             if active and self.layout != "full" and not self.native.maximized(self.window.handle):
@@ -277,6 +296,7 @@ class PanelDock:
                     self.native.pin(self.window, False)
             self.window = self.game = self.front = None
             self.owned = False
+            self.next_order_check = 0.0
 
     def stop(self):
         self.stopping.set()
