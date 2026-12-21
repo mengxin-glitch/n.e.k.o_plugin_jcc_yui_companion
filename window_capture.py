@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+import traceback
 from collections.abc import Callable
 from concurrent.futures import Future
 from contextlib import ExitStack, closing, contextmanager
@@ -24,18 +25,45 @@ RETRY_SECONDS = 12.0
 CAPTURE_ERRORS = (ImportError, AttributeError, OSError, RuntimeError, TypeError, ValueError)
 
 
+def _release_error_frames(error: BaseException):
+    # A timed-out copy can retain its surface through CancelledError even after close().
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        traceback.clear_frames(error.__traceback__)
+        error = error.__context__
+
+
 @contextmanager
 def _open_window(window: Window, ready: Callable[[], bool]):
-    """Open and release all WinRT resources on the calling thread."""
+    """Drop every projected object before leaving its WinRT apartment, even on timeout."""
     from winrt.runtime import ApartmentType, init_apartment, uninit_apartment
+
+    init_apartment(ApartmentType.MULTI_THREADED)
+    try:
+        with _window_resources(window, ready) as source:
+            try:
+                yield source
+            finally:
+                # The caller can still hold the yielded container after __exit__. A closed
+                # PyWinRT pool still owns a COM reference until the wrapper itself goes away.
+                if source is not None:
+                    source.clear()
+    except BaseException as error:
+        _release_error_frames(error)
+        raise
+    finally:
+        uninit_apartment()
+
+
+@contextmanager
+def _window_resources(window: Window, ready: Callable[[], bool]):
     from winrt.windows.graphics.capture import Direct3D11CaptureFramePool, GraphicsCaptureSession
     from winrt.windows.graphics.capture.interop import create_for_window
     from winrt.windows.graphics.directx import DirectXPixelFormat
     from winrt.windows.graphics.directx.direct3d11.interop import create_direct3d11_device
 
     with ExitStack() as resources:
-        init_apartment(ApartmentType.MULTI_THREADED)
-        resources.callback(uninit_apartment)
         if not GraphicsCaptureSession.is_supported() or not ready():
             yield None
             return
@@ -59,7 +87,7 @@ def _open_window(window: Window, ready: Callable[[], bool]):
             yield None
             return
         session.start_capture()
-        yield pool, size
+        yield [pool, size]
 
 
 async def _copy_frame(frame, size, ready: Callable[[], bool]) -> Image.Image | None:
@@ -76,7 +104,8 @@ async def _copy_frame(frame, size, ready: Callable[[], bool]) -> Image.Image | N
 
 
 async def _read_frame(source, ready: Callable[[], bool], *, reused: bool) -> Image.Image | None:
-    pool, size = source
+    # Keep the pool in its revocable container. Timeout tracebacks may outlive the apartment.
+    size = source[1]
     async with asyncio.timeout(FRAME_TIMEOUT):
         if not ready():
             return None
@@ -84,17 +113,19 @@ async def _read_frame(source, ready: Callable[[], bool], *, reused: bool) -> Ima
         # Discard the queued shop and any in-flight frames predating this request.
         requested_at = time.perf_counter() if reused else None
         while ready():
-            frame = pool.try_get_next_frame()
+            frame = source[0].try_get_next_frame()
             if frame is None:
                 await asyncio.sleep(0.012)
                 continue
-            with closing(frame):
-                if frame.content_size != size or not ready():
-                    return None
-                if requested_at is not None and frame.system_relative_time.total_seconds() < requested_at:
-                    await asyncio.sleep(0.012)
-                    continue
-                return await _copy_frame(frame, size, ready)
+            try:
+                with closing(frame):
+                    if frame.content_size != size or not ready():
+                        return None
+                    if requested_at is None or frame.system_relative_time.total_seconds() >= requested_at:
+                        return await _copy_frame(frame, size, ready)
+            finally:
+                del frame
+            await asyncio.sleep(0.012)
     return None
 
 
@@ -247,7 +278,9 @@ class WindowCapture:
                             self._back_off()
                         if not source or not in_scope():
                             release()
-                except CAPTURE_ERRORS:
+                except CAPTURE_ERRORS as error:
+                    # This worker closes its ExitStack explicitly, outside the failing call.
+                    _release_error_frames(error)
                     self._back_off()
                     if image is not None:
                         image.close()

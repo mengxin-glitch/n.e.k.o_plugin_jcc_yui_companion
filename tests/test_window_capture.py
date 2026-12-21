@@ -1,6 +1,8 @@
 import asyncio
+import sys
 import threading
 import time
+import weakref
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import timedelta
@@ -56,6 +58,56 @@ def test_ordinary_frame_does_not_open_a_second_capture_session(desktop):
     primary.side_effect = lambda **kw: _scene(False)
     assert capture.capture_game().jpeg
     fallback.assert_not_called()
+
+
+@pytest.mark.parametrize("watching", [False, True])
+@pytest.mark.parametrize("scenario", ["read", "timeout", "copy_error", "open_error"])
+def test_graphics_wrappers_are_gone_before_winrt_uninitializes(desktop, monkeypatch, watching, scenario):
+    api, _, _ = desktop
+    refs, released = [], []
+
+    class Resource:
+        def __init__(self):
+            refs.append(weakref.ref(self))
+
+        def close(self):
+            pass
+
+        def try_get_next_frame(self):
+            if scenario == "timeout":
+                return None
+            frame = Resource()
+            frame.content_size = (640, 360)
+            return frame
+
+    @contextmanager
+    def resources(window, ready):
+        pool = Resource()
+        if scenario == "open_error":
+            raise OSError("device unavailable")
+        yield [pool, (640, 360)]
+
+    async def copy_frame(frame, size, ready):
+        if scenario == "copy_error":
+            raise OSError("surface unavailable")
+        return _scene(False)
+
+    runtime = SimpleNamespace(ApartmentType=SimpleNamespace(MULTI_THREADED=1), init_apartment=lambda kind: None,
+                              uninit_apartment=lambda: released.append(all(ref() is None for ref in refs)))
+    monkeypatch.setitem(sys.modules, "winrt.runtime", runtime)
+    monkeypatch.setattr(window_capture, "_window_resources", resources)
+    monkeypatch.setattr(window_capture, "_copy_frame", copy_frame)
+    monkeypatch.setattr(window_capture, "FRAME_TIMEOUT", 0.06)
+    scope = window_capture.WindowCapture(lambda window: True, watching=watching, plain_only=False)
+    try:
+        frame = scope.grab(api, BOARD)
+        assert (frame is not None) == (scenario == "read")
+        if frame is not None:
+            frame.close()
+    finally:
+        scope.stop()
+        scope.join()
+    assert refs and released == [True]
 
 
 @pytest.mark.parametrize("case", ["unsupported", "black", "switch", "drag", "lost_target", "launcher"])
