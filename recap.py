@@ -14,11 +14,12 @@ REVIEW_SCHEMA = {
     "additionalProperties": False,
 }
 GENERAL_ADVICE = {
-    "buy_upgrade", "bench_upgrade", "level_for_trait", "survive", "stabilize",
+    "bench_upgrade", "level_for_trait", "survive", "stabilize",
     "recheck_after_upgrade", "bounded_roll", "stop_chasing", "stabilize_first",
-    "hold_shop_offer", "hold_gold", "avoid_forcing",
+    "hold_gold", "avoid_forcing",
 }
 TOPIC_ADVICE = {
+    "shop": {"buy_upgrade", "hold_shop_offer", "shop_plan"},
     "augment": {"augment_pick", "compare_augments"},
     "equipment": {"equipment_pick"},
 }
@@ -118,6 +119,15 @@ class MatchReview:
             decisions.pop(previous[0])
         self.update(match_round, {"advice": [*decisions, item]})
 
+    def shop_feedback(self, match_round: str | None) -> dict | None:
+        """Only the last reported row can guide this round or its immediate successor."""
+        if not match_round:
+            return None
+        stage, step = self._round_order(match_round)
+        previous = f"{stage}-{step - 1}" if step > 1 else f"{stage - 1}-7"
+        return (self._rounds.get(match_round, {}).get("shop_feedback")
+                or self._rounds.get(previous, {}).get("shop_feedback"))
+
     def following_battle(self, prior_round: str, match_round: str, damage: int):
         prior_stage, prior_step = self._round_order(prior_round)
         stage, step = self._round_order(match_round)
@@ -133,8 +143,11 @@ class MatchReview:
                 continue
             if topic:
                 advice = [item for item in row.get("advice", ()) if item.get("topic") == topic]
-                if not advice and not (topic == "augment" and row.get("selected_augments")):
+                if not advice and not (topic == "augment" and row.get("selected_augments")
+                                       or topic == "shop" and row.get("shop_feedback")):
                     continue
                 row = {**row, "advice": advice}
+            if feedback := row.get("shop_feedback"):
+                row = {**row, "shop_feedback": {key: feedback[key] for key in ("status", "picks", "outcome")}}
             entries.append(row)
         return entries

@@ -1,12 +1,29 @@
 """Compare the augments offered in the current selection."""
 
 import re
+import unicodedata
 
 from .catalogue_entries import NameKey
 from .knowledge import AUGMENT_RARITY, Record, augment_name_key, canonical_name, clean, match_augments, normalize
 from .personas import DEFAULT_PERSONA, PERSONAS, Persona
 
 NEEDS = ("稳血", "前排", "输出", "装备", "经济", "升人口")
+RARITY_ALIASES = {
+    "银色": ("银", "白银", "银色", "silver"),
+    "金色": ("金", "黄金", "金色", "gold"),
+    "棱彩": ("彩", "彩色", "棱彩", "prismatic"),
+}
+RARITY_NAMES = {alias: tier for tier, aliases in RARITY_ALIASES.items() for alias in aliases}
+
+
+def clean_rarity(value: object) -> str | None:
+    """Match a whole tier name so that e.g. 金蛋 never becomes a gold offer."""
+    if not isinstance(value, str):
+        return None
+    name = unicodedata.normalize("NFKC", value).casefold().strip()
+    return RARITY_NAMES.get(name)
+
+
 OPTIONS_SCHEMA = {
     "type": "array",
     "maxItems": 3,
@@ -35,7 +52,10 @@ EFFECT_TAGS = {
     "升人口": r"获得[^。]{0,14}\d+\s*(?:点)?经验|提供[^。]{0,14}\d+\s*(?:点)?经验|购买经验值|人口上限",
 }
 CONDITIONAL_COMBAT = re.compile(r"在.{0,10}(?:敌人倒下|友军阵亡|击杀)|没有携带任何装备|激活时|每获得.{0,6}利息")
-DELAYED = re.compile(r"(?:\d+\s*个?回合.{0,4}孵化|(?:玩家(?:对战|战斗)|战斗)回合(?:结束|开始)时|在与玩家的战斗后|每获得.{0,6}利息|[数\d]+个.{0,8}回合(?:之)?后)")
+DELAYED = re.compile(
+    r"\d+\s*个?回合.{0,4}孵化|(?:玩家(?:对战|战斗)|战斗)回合(?:结束|开始)时|在与玩家的战斗后"
+    r"|在(?:赢下|赢得|输掉)你的战斗环节(?:之)?后|每获得.{0,6}利息|[数\d]+个.{0,8}回合(?:之)?后"
+)
 TEAM_SKILL_CRIT = re.compile(r"(?:己方|你的队伍|你的弈子们)获得[^。]{0,60}【技能暴击】")
 FREE_REFRESH = re.compile(r"免费(?:的)?(?:商店)?刷新|刷新(?:商店)?(?:变为|变成|改为|是)免费")
 
@@ -51,8 +71,8 @@ def clean_options(values: list) -> tuple[dict, ...]:
         if not normalize(name):
             continue
         option = {"name": name}
-        if raw.get("rarity") in AUGMENT_RARITY.values():
-            option["rarity"] = raw["rarity"]
+        if rarity := clean_rarity(raw.get("rarity")):
+            option["rarity"] = rarity
         if isinstance(raw.get("effect"), str) and (effect := clean(raw["effect"])[:550]):
             option["effect"] = effect
         options.append(option)
@@ -108,7 +128,9 @@ def rate_option(entry: dict, facts: dict, active_traits: list[str], skill_crit: 
     conditional = bool(CONDITIONAL_COMBAT.search(effect))
     delayed = bool(DELAYED.search(effect))
     health = facts.get("health")
-    stage = int(facts.get("round", "0-0").split("-", 1)[0])
+    round_value = facts.get("round")
+    stage_text = round_value.partition("-")[0] if isinstance(round_value, str) else ""
+    stage = int(stage_text) if stage_text.isdecimal() else 0
     under_pressure = _under_pressure(facts, stage)
     early_healthy = health is not None and health >= 60 and 0 < stage <= 3
     score = int(combat and not conditional)
@@ -212,7 +234,7 @@ def selection_rules(reference: dict, facts: dict, *, persona: Persona = PERSONAS
         "priority": "augment_pick",
         "option": best["name"],
         "effect": best["effect"],
-        "next": f"已核对的选项里，先考虑 {best['name']}。" if panel["partial_panel"] else f"首选 {best['name']}。",
+        "next": ("已核对的选项里，先考虑" if panel["partial_panel"] else "首选") + f"「{best['name']}」。",
     }
     if len(entries) == 3:
         advice["option_index"] = position

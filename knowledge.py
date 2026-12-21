@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from collections.abc import Sequence
 
@@ -20,6 +21,20 @@ from .catalogue_entries import augment_name_key as augment_name_key
 from .catalogue_entries import canonical_name as canonical_name
 from .lineups import LineupRecord, fit_lineups, lineup_records
 from .season_rules import rules_for
+
+GUIDES_PER_PAGE = 6
+
+
+def guide_page(result, entries, page, *, fit=False):
+    count = len(entries)
+    pages = max(1, (count + GUIDES_PER_PAGE - 1) // GUIDES_PER_PAGE)
+    number = max(1, min(page, pages))
+    start = (number - 1) * GUIDES_PER_PAGE
+    selected = entries[start:start + GUIDES_PER_PAGE]
+    return {**result, "total": count, "page": number, "pages": pages,
+            "status": "ok" if count else "not_found",
+            **({"options": selected} if fit else {"matches": [{"query": result.get("query", ""), "entries": selected}]})}
+
 
 CATEGORY_RESOURCES = {
     "hero": ("herourl", "raceurl", "joburl"),
@@ -199,10 +214,41 @@ def reference_records(category: str, data: dict[str, dict], season: Season, star
 
 
 class OfficialKnowledge(OfficialCatalogue):
+    def local_augments(self, query: str) -> dict | None:
+        """Read-only panel lookup. Keep stale bundled data visibly separate from live advice."""
+        season = self.cached_season()
+        rows = self.cached_rows("hexurl")
+        if season and rows:
+            info = {"season": season.name, "version": season.version,
+                    "version_checked_at": self.resource_status("hexurl").get("checked_at"), "stale": False}
+        elif self.pack_compatible():
+            season, data, info = self.pack.reference(("hexurl",))
+            rows = data["hexurl"]
+        else:
+            return None
+        name = augment_name_key(query)
+        words = [key for word in query.split() if (key := normalize(word))]
+        hits = []
+        for record in reference_records("augment", {"hexurl": rows}, season, None):
+            title = augment_name_key(record.name)
+            fields = [title, normalize(record.facts["effect"]), normalize(record.facts.get("rarity") or "")]
+            if name and title == name:
+                score = 3
+            elif name and name in title:
+                score = 2
+            elif words and all(any(key in value for value in fields) for key in words):
+                score = 1
+            else:
+                continue
+            hits.append((score, record))
+        hits.sort(key=lambda item: item[0], reverse=True)
+        return {**info, "status": "ok" if hits else "not_found",
+                "matches": [{"query": query, "entries": [r.result() for _, r in hits[:6]]}]}
+
     async def lookup(self, category: str, names: list[str], stars: int | None = None,
-                     *, board: dict | None = None, tier: int | None = None) -> dict:
+                     *, board: dict | None = None, tier: int | None = None, page: int | None = None) -> dict:
         if category == "season" or (category == "auto" and not names):
-            _, _, result = await self.tables(())
+            _, _, result = self.lookup_pack(()) or await self.tables(())
             return result
         categories = tuple(CATEGORY_RESOURCES) if category == "auto" else (category,)
         resources = [resource for group in categories for resource in CATEGORY_RESOURCES[group]]
@@ -210,9 +256,16 @@ class OfficialKnowledge(OfficialCatalogue):
             resources.append("traiturl")
         if "lineup" in categories:
             resources.extend(("raceurl", "joburl"))
-        season, data, result = await self.tables(resources)
+        reference = self.lookup_pack(resources) if board is None else None
+        season, data, result = reference or await self.tables(resources)
         if season is None:
             return result
+        return await asyncio.to_thread(
+            self._search, category, categories, names, stars, board, tier, season, data, result, page,
+        )
+
+    @staticmethod
+    def _search(category, categories, names, stars, board, tier, season, data, result, page=None):
         available = [
             group for group in categories
             if all(resource in data for resource in CATEGORY_RESOURCES[group])
@@ -233,8 +286,18 @@ class OfficialKnowledge(OfficialCatalogue):
                     data["equipurl"], board, heroes=data["herourl"],
                     affiliations=data.get("raceurl", {}) | data.get("joburl", {}),
                     name_key=name_key_for(season),
+                    limit=2 if page is None else None,
                 )
+                if page is not None:
+                    return guide_page(result, options, page, fit=True)
                 return {**result, "options": options, "status": "ok" if options else "not_found"}
+            if page is not None:
+                query = names[0] if names else ""
+                terms = [key for word in query.split() if (key := normalize(word))]
+                ranked = [(record.library_score(terms), record) for record in records
+                          if isinstance(record, LineupRecord) and (not query or terms)]
+                ranked.sort(key=lambda pair: pair[0], reverse=True)
+                return guide_page({**result, "query": query}, [r.result() for score, r in ranked if score], page)
             if not names:
                 entries = [record.result() for record in records[:3]]
                 result["matches"] = [{"query": "", "entries": entries}]

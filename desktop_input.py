@@ -8,11 +8,11 @@ import sys
 import time
 from collections.abc import Collection
 from ctypes import wintypes
-from dataclasses import dataclass
 from pathlib import Path
 from threading import Event, Thread
 from typing import TYPE_CHECKING
 
+from .board_drag import BoardDrag, BoardPointer
 from .capture import Window, Windows, is_board_target, normalize_executable, windows_api
 
 if TYPE_CHECKING:
@@ -29,8 +29,13 @@ WS_EX_TOPMOST = 0x00000008
 WS_EX_TRANSPARENT = 0x00000020
 WS_EX_LAYERED = 0x00080000
 MOUSE_PASSTHROUGH = WS_EX_LAYERED | WS_EX_TRANSPARENT
+STYLE_PROPERTY = "jcc_yui_companion.mouse.original_style.v1"
+# A saved zero mask still needs a non-null window property.
+SAVED_STYLE = 1
 ERROR_INVALID_WINDOW_HANDLE = 1400
 INPUT_RETRY_SECONDS = 0.5
+MAX_UNEXPECTED_FAILURES = 4
+MONITOR_RESTART_SECONDS = 30
 HWND_BOTTOM = 1
 HWND_TOPMOST = -1
 POSITION_WITHOUT_ACTIVATING = 0x0001 | 0x0002 | 0x0010 | 0x0200
@@ -53,6 +58,7 @@ class DesktopWindows:
         self.capture = capture
         self.executable = normalize_executable(str(executable))
         user32 = ctypes.WinDLL("user32", use_last_error=True)
+        self.pointer = BoardPointer(capture, user32)
         self.find_window = user32.FindWindowExW
         self.find_window.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
         self.find_window.restype = wintypes.HWND
@@ -76,6 +82,15 @@ class DesktopWindows:
             wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT,
         ]
         self.set_window_pos.restype = wintypes.BOOL
+        self.get_prop = user32.GetPropW
+        self.get_prop.argtypes = [wintypes.HWND, wintypes.LPCWSTR]
+        self.get_prop.restype = wintypes.HANDLE
+        self.set_prop = user32.SetPropW
+        self.set_prop.argtypes = [wintypes.HWND, wintypes.LPCWSTR, wintypes.HANDLE]
+        self.set_prop.restype = wintypes.BOOL
+        self.remove_prop = user32.RemovePropW
+        self.remove_prop.argtypes = [wintypes.HWND, wintypes.LPCWSTR]
+        self.remove_prop.restype = wintypes.HANDLE
 
     def style(self, window: Window) -> int | None:
         if self.capture.window(window.handle) != window:
@@ -99,6 +114,33 @@ class DesktopWindows:
             raise ctypes.WinError(code)
         return True
 
+    def saved_style(self, window: Window) -> int:
+        if self.capture.window(window.handle) != window:
+            return 0
+        saved = self.get_prop(window.handle, STYLE_PROPERTY) or 0
+        allowed = SAVED_STYLE | MOUSE_PASSTHROUGH | WS_EX_TOPMOST
+        return saved if saved & SAVED_STYLE and not saved & ~allowed else 0
+
+    def save_style(self, window: Window, style: int) -> bool:
+        if self.capture.window(window.handle) != window:
+            return False
+        ctypes.set_last_error(0)
+        if self.set_prop(window.handle, STYLE_PROPERTY, style):
+            return True
+        code = ctypes.get_last_error()
+        if code == ERROR_INVALID_WINDOW_HANDLE:
+            return False
+        raise ctypes.WinError(code)
+
+    def forget_style(self, window: Window):
+        if self.capture.window(window.handle) != window:
+            return
+        ctypes.set_last_error(0)
+        if not self.remove_prop(window.handle, STYLE_PROPERTY):
+            code = ctypes.get_last_error()
+            if code and code != ERROR_INVALID_WINDOW_HANDLE:
+                raise ctypes.WinError(code)
+
     def overlaps(self, pet: Window, game: Window) -> bool:
         pet_bounds, game_bounds = wintypes.RECT(), wintypes.RECT()
         return (
@@ -112,18 +154,23 @@ class DesktopWindows:
     def _position(self, window: Window, after: int) -> bool:
         if self.capture.window(window.handle) != window:
             return False
+        ctypes.set_last_error(0)
         if not self.set_window_pos(window.handle, after, 0, 0, 0, 0, POSITION_WITHOUT_ACTIVATING):
             code = ctypes.get_last_error()
-            if code == ERROR_INVALID_WINDOW_HANDLE:
+            # Without an error code there is nothing to report; keep the saved style so a later pass retries.
+            if code in (0, ERROR_INVALID_WINDOW_HANDLE):
                 return False
             raise ctypes.WinError(code)
         return True
 
-    def lower_chat(self, window: Window) -> bool:
-        return self.capture.title(window).endswith(CHAT_TITLE_SUFFIX) and self._position(window, HWND_BOTTOM)
+    def is_chat(self, window: Window) -> bool:
+        return self.capture.title(window).endswith(CHAT_TITLE_SUFFIX)
 
-    def restore_chat(self, window: Window):
-        self._position(window, HWND_TOPMOST)
+    def lower_chat(self, window: Window) -> bool:
+        return self.is_chat(window) and self._position(window, HWND_BOTTOM)
+
+    def restore_chat(self, window: Window) -> bool:
+        return self._position(window, HWND_TOPMOST)
 
     def windows_by_class(self, window_class: str, title: str | None = None):
         handle = None
@@ -135,31 +182,29 @@ class DesktopWindows:
         path = self.capture.executable(window)
         return bool(path and normalize_executable(str(Path(path).resolve())) == self.executable)
 
-    def visible_overlays(self, game: Window, managed: Collection[Window] = ()) -> set[Window]:
-        owners: set[Window] = set()
+    def host_windows(self):
         for window in self.windows_by_class(PET_CLASS):
-            title = self.capture.title(window)
-            if title != PET_TITLE and not title.endswith(CHAT_TITLE_SUFFIX):
-                continue
-            if not self.overlaps(window, game):
-                continue
-            if ((self.style(window) or 0) & WS_EX_TOPMOST or window in managed) and self.belongs_to_host(window):
-                owners.add(window)
+            if (self.capture.title(window) == PET_TITLE or self.is_chat(window)) and self.belongs_to_host(window):
+                yield window
 
-        overlays = set(owners)
+    def touch_windows(self, owners: Collection[Window]):
         for touch in self.windows_by_class(TOUCH_CLASS, TOUCH_TITLE):
-            if not self.overlaps(touch, game):
-                continue
             owner = self.capture.window(self.get_window(touch.handle, GW_OWNER))
             if owner is not None and owner in owners and owner.process_id == touch.process_id:
-                overlays.add(touch)
-        return overlays
+                yield touch
 
+    def recovery_windows(self) -> set[Window]:
+        owners = set(self.host_windows())
+        return owners.union(self.touch_windows(owners))
 
-@dataclass
-class OverlayStyle:
-    original_passthrough: int | None = None
-    lowered: bool = False
+    def visible_overlays(self, game: Window, managed: Collection[Window] = ()) -> set[Window]:
+        owners = set(self.host_windows())
+        visible = {
+            window for window in owners
+            if self.overlaps(window, game) and (window in managed or (self.style(window) or 0) & WS_EX_TOPMOST)
+        }
+        # The host positions its touch surface independently of the character window.
+        return visible.union(touch for touch in self.touch_windows(owners) if self.overlaps(touch, game))
 
 
 class GameMousePassthrough:
@@ -168,8 +213,10 @@ class GameMousePassthrough:
         self.game_executable = game_executable
         self.foreground: Window | None = None
         self.game: Window | None = None
-        self.overlays: dict[Window, OverlayStyle] = {}
+        self.overlays: set[Window] = set()
         self.rescan_at = 0.0
+        self.adjusting = False
+        self.drag = BoardDrag()
 
     @classmethod
     def for_current_host(cls, game_executable: str) -> GameMousePassthrough | None:
@@ -178,14 +225,22 @@ class GameMousePassthrough:
         return None
 
     def _restore_overlay(self, window: Window):
-        previous = self.overlays[window]
-        if previous.original_passthrough is not None and (style := self.desktop.style(window)) is not None:
-            restored = (style & ~MOUSE_PASSTHROUGH) | previous.original_passthrough
-            if restored != style:
-                self.desktop.set_style(window, restored)
-        if previous.lowered:
-            self.desktop.restore_chat(window)
-        self.overlays.pop(window)
+        saved = self.desktop.saved_style(window)
+        if saved and (style := self.desktop.style(window)) is not None:
+            restored = (style & ~MOUSE_PASSTHROUGH) | (saved & MOUSE_PASSTHROUGH)
+            if restored == style or self.desktop.set_style(window, restored):
+                needs_topmost = saved & WS_EX_TOPMOST and not style & WS_EX_TOPMOST and self.desktop.is_chat(window)
+                if not needs_topmost or self.desktop.restore_chat(window):
+                    self.desktop.forget_style(window)
+        # A destroyed window loses its marker. A live one can transiently reject a read or write.
+        if saved and self.desktop.saved_style(window):
+            raise OSError("Desktop overlay restore is still pending")
+        self.overlays.discard(window)
+
+    def recover(self):
+        """Restore changes marked on live host windows before accepting a new board."""
+        self.overlays.update(window for window in self.desktop.recovery_windows() if self.desktop.saved_style(window))
+        self.restore()
 
     def restore(self):
         failure = None
@@ -197,54 +252,96 @@ class GameMousePassthrough:
         if failure is not None:
             raise failure
 
-    def update(self, enabled: bool, now: float) -> bool:
+    def _leave_board(self):
+        # End ownership before restoring windows. A failed restore must not revive the old drag.
+        self.drag.leave_board()
+        self.game = None
+        self.rescan_at = 0.0
+        self.restore()
+
+    def update(self, enabled: bool, now: float, *, adjust_until: float = 0.0, always_pass: bool = False) -> bool:
         api = self.desktop.capture
         foreground = api.foreground() if enabled else None
-        if foreground != self.foreground:
-            self.restore()
+        if foreground != self.foreground or (self.game is None and self.overlays):
+            self._leave_board()
             self.foreground = foreground
-            self.game = None
-            self.rescan_at = 0.0
+        if not enabled:
+            self.adjusting = False
+            return False
+        if self.game is None and (self.drag.held or self.adjusting) and not api.mouse_button_down():
+            self.drag.held = False
+            self.adjusting = False
         if foreground is None:
             return False
         if now >= self.rescan_at:
-            self.rescan_at = now + 0.25
             # The board can acquire its title after its foreground window is created.
             if not is_board_target(api, foreground, self.game_executable):
-                self.restore()
-                self.game = None
+                self._leave_board()
+                self.rescan_at = now + 0.25
                 return False
             self.game = foreground
-            visible = self.desktop.visible_overlays(foreground, self.overlays.keys())
-            for disappeared in self.overlays.keys() - visible:
-                self._restore_overlay(disappeared)
-            for overlay in visible:
-                self.overlays.setdefault(overlay, OverlayStyle())
-        if self.game is None or api.foreground() != self.game:
+        if self.game is None:
             return False
+        # Avoid changing the target of a drag that is already in progress.
+        held = api.mouse_button_down()
+        requested = now < adjust_until or api.position_chord()
+        if requested != self.adjusting and not held:
+            self.adjusting = requested
+            self.rescan_at = 0.0
+        if self.adjusting:
+            self.drag.held = held
+            self.drag.leave_board()
+            self.restore()
+            if now >= self.rescan_at:
+                self.rescan_at = now + 0.25
+            return False
+        was_passing = self.drag.passing
+        passing = self.drag.update(self.game, self.desktop.pointer, held, always_pass)
+        if not passing:
+            if self.overlays:
+                self.restore()
+            if now >= self.rescan_at:
+                self.rescan_at = now + 0.25
+            return True
+        if now >= self.rescan_at or not was_passing:
+            self.rescan_at = now + 0.25
+            visible = self.desktop.visible_overlays(foreground, self.overlays)
+            for disappeared in self.overlays - visible:
+                self._restore_overlay(disappeared)
+            self.overlays.update(visible)
+        if api.foreground() != self.game:
+            self._leave_board()
+            return False
+        # Enumerating the overlays can outlast a quick drop on the right side of the board.
+        if held and not always_pass and not api.mouse_button_down():
+            self.drag.update(self.game, self.desktop.pointer, False, False)
+            self.restore()
+            return True
+        return self._pass_overlays()
+
+    def _pass_overlays(self) -> bool:
         protected = bool(self.overlays)
         for overlay in tuple(self.overlays):
             style = self.desktop.style(overlay)
             if style is None:
-                self.overlays.pop(overlay)
+                if not self.desktop.saved_style(overlay):
+                    self.overlays.discard(overlay)
                 protected = False
                 continue
-            previous = self.overlays[overlay]
-            if previous.original_passthrough is None:
-                previous.original_passthrough = style & MOUSE_PASSTHROUGH
-            if not previous.lowered or style & WS_EX_TOPMOST:
-                if self.desktop.lower_chat(overlay):
-                    previous.lowered = True
-                    style = self.desktop.style(overlay)
-                    if style is None:
-                        self.overlays.pop(overlay)
-                        protected = False
-                        continue
-            added = MOUSE_PASSTHROUGH & ~style
-            if added:
-                if not self.desktop.set_style(overlay, style | added):
+            lower_chat = bool(style & WS_EX_TOPMOST) and self.desktop.is_chat(overlay)
+            if not lower_chat and style & MOUSE_PASSTHROUGH == MOUSE_PASSTHROUGH:
+                continue
+            if not self.desktop.saved_style(overlay):
+                original = SAVED_STYLE | (style & MOUSE_PASSTHROUGH) | (WS_EX_TOPMOST if lower_chat else 0)
+                if not self.desktop.save_style(overlay, original):
                     protected = False
                     continue
+            if lower_chat:
+                if not self.desktop.lower_chat(overlay) or (style := self.desktop.style(overlay)) is None:
+                    protected = False
+                    continue
+            if style & MOUSE_PASSTHROUGH != MOUSE_PASSTHROUGH:
+                protected = self.desktop.set_style(overlay, style | MOUSE_PASSTHROUGH) and protected
         return protected
 
 
@@ -256,16 +353,30 @@ class GameInputMonitor:
         self._thread: Thread | None = None
 
     def start(self):
-        if sys.platform == "win32" and not self.session.path_error:
+        if sys.platform == "win32":
+            if self._thread is not None and self._thread.is_alive():
+                # A thread left over from a slow stop would otherwise resume once the event clears.
+                return
             self._shutdown.clear()
-            self._thread = Thread(target=self._watch_game_input, name="jcc-desktop-input", daemon=True)
+            self._thread = Thread(target=self._run, name="jcc-desktop-input", daemon=True)
             self._thread.start()
 
     async def stop(self):
         self._shutdown.set()
         if self._thread is not None:
             await asyncio.to_thread(self._thread.join, 2.0)
-            self._thread = None
+            if not self._thread.is_alive():
+                self._thread = None
+
+    def _run(self):
+        while not self._shutdown.is_set():
+            self._watch_game_input()
+            with self.session.lock:
+                if self.session.input_issue != "failed":
+                    return
+            # Recreate the guard only after the previous one has restored its windows.
+            if self._shutdown.wait(MONITOR_RESTART_SECONDS):
+                return
 
     def _watch_game_input(self):
         session = self.session
@@ -279,45 +390,68 @@ class GameInputMonitor:
                 self.logger.info("猫娘计划版本或安装目录与桌宠鼠标放行不匹配")
                 return
             self.logger.info("金铲铲桌宠鼠标穿透已就绪")
+            recovered = False
+            unexpected_failures = 0
             while not self._shutdown.is_set():
                 now = time.monotonic()
                 with session.lock:
-                    active = session.input_enabled
+                    active = session.input_enabled and not session.path_error
+                    adjust_until = session.position_until
+                    always_pass = session.input_always_pass
                 try:
-                    current = guard.update(active, now)
-                except OSError as error:
+                    if not recovered:
+                        guard.recover()
+                        recovered = True
+                    current = guard.update(active, now, adjust_until=adjust_until, always_pass=always_pass)
+                except Exception as error:
+                    if not isinstance(error, OSError):
+                        unexpected_failures += 1
+                        if unexpected_failures >= MAX_UNEXPECTED_FAILURES:
+                            raise
                     with session.lock:
                         first_failure = session.input_issue != "failed"
                         session.input_issue = "failed"
                         session.input_game_pid = None
+                        session.position_active = False
                     if first_failure:
                         detail = getattr(error, "winerror", None) or type(error).__name__
                         self.logger.warning(f"金铲铲桌宠鼠标放行遇到临时错误，正在重试（{detail}）")
                     protected = False
-                    self._shutdown.wait(INPUT_RETRY_SECONDS)
+                    self._shutdown.wait(INPUT_RETRY_SECONDS * 2 ** max(0, unexpected_failures - 1))
                     continue
+                unexpected_failures = 0
                 if current != protected:
-                    self.logger.info("金铲铲桌宠正在放行鼠标" if current else "金铲铲桌宠已恢复鼠标交互")
+                    self.logger.info("金铲铲拖动保护已就绪" if current else "金铲铲拖动保护已暂停")
                     protected = current
                 with session.lock:
                     session.input_game_pid = guard.game.process_id if current and guard.game else None
+                    session.position_active = guard.adjusting is True
                     session.input_issue = ""
-                self._shutdown.wait(0.05 if active else 0.25)
+                if active and guard.game:
+                    self._shutdown.wait(0.012)
+                else:
+                    self._shutdown.wait(0.05 if active else 0.25)
         except OSError as error:
             with session.lock:
                 session.input_issue = "failed"
             detail = getattr(error, "winerror", None) or type(error).__name__
             self.logger.warning(f"金铲铲桌宠鼠标穿透不可用（{detail}）")
+        except Exception as error:
+            with session.lock:
+                session.input_issue = "failed"
+            self.logger.warning(f"金铲铲桌宠鼠标保护暂停，将在 {MONITOR_RESTART_SECONDS} 秒后重试（{type(error).__name__}）")
         finally:
             with session.lock:
                 session.input_game_pid = None
+                session.position_active = False
             if guard is not None:
                 for _ in range(3):
                     try:
                         guard.restore()
                         break
-                    except OSError:
-                        self._shutdown.wait(0.05)
+                    except Exception:
+                        # The shutdown event is usually already set here, so waiting on it would not pause.
+                        time.sleep(0.05)
                 else:
                     with session.lock:
                         session.input_issue = "failed"

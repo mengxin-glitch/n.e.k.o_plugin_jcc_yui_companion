@@ -7,7 +7,7 @@ import unicodedata
 
 from .augments import NEEDS as AUGMENT_NEEDS
 from .augments import OPTIONS_SCHEMA as AUGMENT_OPTIONS_SCHEMA
-from .augments import clean_options
+from .augments import clean_options, clean_rarity
 from .chase import SCHEMA as CHASE_SCHEMA
 from .chase import clean_chase
 from .equipment import REQUEST_SCHEMA as EQUIPMENT_REQUEST_SCHEMA
@@ -23,7 +23,10 @@ NUMBERS = {
     "level": (1, 20, "当前人口等级"),
     "level_up_cost": (1, 999, "从现在升到下一级还需要的金币"),
     "last_loss_damage": (1, 999, "玩家确认上一场玩家对战实际掉了多少血"),
-    "loss_streak": (0, 30, "当前连败场数"),
+    "loss_streak": (0, 30, "当前连败场数。看图时读金币旁连败图标上的数字，看不清就省略。"),
+    "win_streak": (0, 30, "当前连胜场数。看图时读金币旁连胜火焰上的数字，看不清就省略。"),
+    "bench_slots": (0, 12, "玩家明确报出的备战席空格数，满了填 0，不能用上场空位推算"),
+    "reserve_gold": (0, 999, "玩家指定这轮买牌后至少留多少金，允许花光填 0"),
     "open_slots": (0, 12, "玩家确认的空余上场位置，满员填 0，未知就省略"),
 }
 LISTS = {
@@ -36,7 +39,7 @@ LISTS = {
     "trait_targets": (4, "玩家想凑到下一档的羁绊名称"),
     "carry_items": (3, "当前主 C 已经穿着的装备。只填玩家确认或截图看清的装备。"),
 }
-FOCUSES = ("auto", "tempo", "lineup", "position", "synergy", "chase", "chase_count", "augment", "augment_observation", "equipment")
+FOCUSES = ("auto", "tempo", "shop", "target", "lineup", "position", "synergy", "chase", "chase_count", "augment", "augment_observation", "equipment")
 MEMBER_LOCATION = {
     "type": "string", "enum": list(MEMBER_LIMITS),
     "description": "明确在场上填 board，在备战席填 bench。不确定位置就省略。",
@@ -60,7 +63,7 @@ EQUIPMENT_UPDATE_SCHEMA = {
         "location": MEMBER_LOCATION,
         "equipment": {
             **MEMBER_SCHEMA["properties"]["equipment"],
-            "description": "变动后确认还穿着的装备。确定空装时填 [] 并将 equipment_complete 设为 true。",
+            "description": "只报普通装备时保留原纹章。报全套时包含纹章并设 equipment_complete=true，确认空装填 [] 并设为 true。",
         },
         "emblems": {
             **MEMBER_SCHEMA["properties"]["emblems"],
@@ -81,6 +84,7 @@ TOOL_PARAMETERS = {
             "description": (
                 "chase 判断要不要继续追牌、搜到多少停。玩家说「还追吗」时，即使没有重复牌名也用 chase。"
                 "chase_count 更新追牌张数或查还差几张，沿用当前追牌目标。"
+                "shop 算这轮按什么顺序买、总价和余钱，target 核对面板目标阵容有哪些已上场、在备战席或待确认。"
                 "tempo 查存钱、搜牌或升人口。lineup 查阵容。equipment 查弈子出装、比较装备或按现有散件建议合成。position 聊站位。"
                 "synergy 算羁绊档位和补位。augment 比较当前强化候选。augment_observation 记录实际看到的强化或刷新。"
                 "auto 根据局势给下一步。"
@@ -175,12 +179,12 @@ TOOL_PARAMETERS = {
         },
         "source": {
             "type": "string",
-            "enum": ["player", "screen", "example"],
-            "description": "player 是玩家口述确认的事实。screen 是刚收到的带编号截图，填写 screen_context。example 用于假设题。",
+            "enum": ["player", "screen", "shared", "example"],
+            "description": "player 是玩家口述。screen 用于有观察编号的画面。shared 用于实时语音刚看到的无编号共享棋盘。两种画面都填 screen_context。example 用于假设题。",
         },
         "observation_id": {
             "type": "string",
-            "description": "source=screen 时填写本次随截图收到的编号。",
+            "description": "source=screen 时填写本次观察编号。shared 时省略。",
         },
         "screen_context": {
             **SCREEN_CONTEXT_SCHEMA,
@@ -196,12 +200,21 @@ def round_key(value: str) -> tuple[int, int]:
     return int(stage), int(step)
 
 
+SPOKEN_DIGITS = str.maketrans("一二三四五六七八九两", "1234567892")
+ROUND_NUMBER = r"([1-9一二三四五六七八九两])"
+ROUND_PATTERN = re.compile(rf"\s*{ROUND_NUMBER}\s*[-–—杠]\s*{ROUND_NUMBER}\s*")
+
+
 def clean_round(value: object) -> str | None:
-    if isinstance(value, str):
-        match = re.fullmatch(r"\s*([1-9]\d?)\s*[-–—杠]\s*([1-9]\d?)\s*", unicodedata.normalize("NFKC", value))
-        if match:
-            return f"{match[1]}-{match[2]}"
-    return None
+    if not isinstance(value, str):
+        return None
+    match = ROUND_PATTERN.fullmatch(unicodedata.normalize("NFKC", value))
+    if not match:
+        return None
+    stage, step = (int(part.translate(SPOKEN_DIGITS)) for part in match.groups())
+    if step > 7:
+        return None
+    return f"{stage}-{step}"
 
 
 def clean_member_updates(value: object, schema: dict, changes: tuple[str, ...]) -> tuple[dict, ...]:
@@ -234,6 +247,14 @@ def clean_snapshot(value: object) -> dict:
         value_for_field = value.get(key)
         if type(value_for_field) is int and low <= value_for_field <= high:
             cleaned[key] = value_for_field
+    # A win streak and a loss streak cannot both run; the newer reading replaces the other.
+    if cleaned.get("win_streak") and cleaned.get("loss_streak"):
+        cleaned.pop("win_streak")
+        cleaned.pop("loss_streak")
+    elif cleaned.get("win_streak"):
+        cleaned["loss_streak"] = 0
+    elif cleaned.get("loss_streak"):
+        cleaned["win_streak"] = 0
     for key, (maximum, _) in LISTS.items():
         value_for_field = value.get(key)
         if isinstance(value_for_field, list):
@@ -241,7 +262,7 @@ def clean_snapshot(value: object) -> dict:
                 name.strip()[:36] for name in value_for_field[:maximum]
                 if isinstance(name, str) and normalize(name.strip()[:36])
             ]
-            cleaned[key] = tuple(names if key in ("items", "components") else dict.fromkeys(names))
+            cleaned[key] = tuple(names if key in INVENTORY_FIELDS else dict.fromkeys(names))
     for key, maximum in MEMBER_LIMITS.items():
         value_for_field = value.get(key)
         if isinstance(value_for_field, list):
@@ -267,8 +288,8 @@ def clean_snapshot(value: object) -> dict:
         cleaned["augment_options"] = clean_options(value["augment_options"])
     if value.get("augment_refreshed") is True:
         cleaned["augment_refreshed"] = True
-    if value.get("augment_offer_rarity") in AUGMENT_RARITY.values():
-        cleaned["augment_offer_rarity"] = value["augment_offer_rarity"]
+    if rarity := clean_rarity(value.get("augment_offer_rarity")):
+        cleaned["augment_offer_rarity"] = rarity
     if encounter := clean(value.get("opening_encounter"))[:60]:
         cleaned["opening_encounter"] = encounter
     if value.get("augment_need") in AUGMENT_NEEDS:

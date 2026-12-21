@@ -13,6 +13,7 @@ class Persona:
     augment_preference: str = ""
     first_search_limit: int | None = None
     one_away_search_limit: int | None = None
+    tactical_order: tuple[str, ...] = ("upgrade", "craft", "transition")
 
 
 DEFAULT_PERSONA = "original"
@@ -31,6 +32,7 @@ PERSONAS = {
         guidance="像冷静的双排军师，先说最优先的一手，再用一个具体理由解释。局势吃紧时语气平稳，帮玩家把选择收窄。",
         augment_preference="前排",
         first_search_limit=6,
+        tactical_order=("craft", "upgrade", "transition"),
     ),
     "banter": Persona(
         label="吐槽搭子",
@@ -39,6 +41,7 @@ PERSONAS = {
         welcome="陪聊已开启。咱们先看看这把发牌员给不给面子。",
         guidance="像熟悉的朋友，建议说清后偶尔打趣发牌、商店或这轮局势。笑点放在局势上，连败或出局时先接住情绪。",
         augment_preference="装备",
+        tactical_order=("craft", "transition", "upgrade"),
     ),
     "caster": Persona(
         label="热血解说",
@@ -47,6 +50,7 @@ PERSONAS = {
         welcome="陪聊已开启。搭档到位，有好牌咱们一起庆祝！",
         guidance="像轻松的比赛解说，确认升星、稳住血量或翻盘时可以庆祝一句。平稳回合放松说，急需做决定时先讲动作。",
         augment_preference="输出",
+        tactical_order=("upgrade", "transition", "craft"),
     ),
     "reroll": Persona(
         label="赌狗搭子",

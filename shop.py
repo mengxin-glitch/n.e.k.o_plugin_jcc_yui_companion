@@ -3,8 +3,15 @@
 from collections import defaultdict
 
 from .catalogue import clean
-from .catalogue_entries import NameKey, canonical_name, normalize, reported_champion
-from .chase import MIN_REFRESH_BUDGET, ready_bench_move
+from .catalogue_entries import (
+    NameKey,
+    canonical_name,
+    catalogue_cost,
+    champion_name_and_form,
+    normalize,
+    reported_champion,
+)
+from .chase import MIN_REFRESH_BUDGET, minimum_gold_floor, ready_bench_move
 
 SHOP_SIZE = 5
 SHOP_SCHEMA = {
@@ -68,6 +75,13 @@ def completing_offers(facts: dict, *, name_key: NameKey = canonical_name) -> lis
     for (name, form), cards in groups.items():
         owned = members.get(name, ())
         confirmed_pair = sum(member_form == form and stars == 1 for member_form, stars in owned) == 2
+        same_form = [stars for member_form, stars in owned if member_form == form]
+        if (same_form.count(2) == 2 and all(stars in (1, 2) for stars in same_form)
+                and (form or len(same_form) == len(owned)) and (name != target_name or plan.get("own") is None)):
+            gap = 3 - same_form.count(1)
+            if 0 < gap <= len(cards):
+                offers.append({"cards": cards, "need": gap, "stars": 3, "verify_champion": not form})
+                continue
         if form:
             reported_pair = name in pairs and len(owned) == 2 and all(
                 member_form == form and stars in (None, 1) for member_form, stars in owned
@@ -79,9 +93,9 @@ def completing_offers(facts: dict, *, name_key: NameKey = canonical_name) -> lis
             continue
         own = plan.get("own") if name == target_name else None
         needed = 3 ** (target - 1) - own if target and own is not None else 0
-        if name in pairs:
+        if name in pairs and (own is None or own % 3 == 2):
             offers.append({"cards": cards, "need": 1, "stars": 2})
-        elif confirmed_pair and (target, needed) != (2, 1):
+        elif confirmed_pair and (own is None or own % 3 == 2) and (target, needed) != (2, 1):
             # A missing form must be unambiguous in the current catalogue.
             offers.append({"cards": cards, "need": 1, "stars": 2, "verify_champion": True})
         if 0 < needed <= len(cards) and ((target, needed) != (2, 1) or name not in pairs):
@@ -113,6 +127,27 @@ def price_offers(offers: list[dict], catalogue_prices: dict[str, int], *, name_k
     return priced
 
 
+def unique_shop_prices(roster: dict, names: set[str], name_key: NameKey) -> dict[str, int]:
+    matches = defaultdict(list)
+    for row in roster.values():
+        name, _ = champion_name_and_form(row["name"])
+        matches[name_key(name)].append(catalogue_cost(row))
+    return {name: costs[0] for name in names if len(costs := matches.get(name_key(name), [])) == 1}
+
+
+def shop_floor(facts: dict, pace: dict, offers: list[dict]) -> int:
+    if "reserve_gold" in facts:
+        return facts["reserve_gold"]
+    # An already visible upgrade can save the board without risking a single refresh.
+    plan = facts.get("chase", {})
+    if offers and pace["priority"] == "survive" and plan.get("gold_floor", plan.get("match_gold_floor")) is None:
+        return 0
+    return minimum_gold_floor(
+        facts,
+        pressure=pace["priority"] in ("survive", "stabilize", "improve_board", "recheck_after_upgrade"),
+    )
+
+
 def compare_turn(
     facts: dict, synergies: dict, offers: list[dict], fallback: dict, pace: dict, *, name_key: NameKey = canonical_name,
 ) -> dict:
@@ -120,8 +155,7 @@ def compare_turn(
         return fallback
 
     gold = facts.get("gold")
-    plan = facts.get("chase", {})
-    floor = plan.get("gold_floor", plan.get("match_gold_floor", 0))
+    floor = shop_floor(facts, pace, offers)
     budget = max(0, (gold or 0) - floor)
     affordable = []
     for offer in offers:
@@ -234,5 +268,5 @@ def compare_turn(
         floor and gold is not None and gold - floor < MIN_REFRESH_BUDGET
         and fallback["priority"] == "stabilize" and facts.get("pairs")
     ):
-        return {"priority": "hold_gold", "next": f"按你定的 {floor} 金底线先停搜，用手上的牌打一轮。"}
+        return {"priority": "hold_gold", "next": f"先守住 {floor} 金，停搜一轮，用手上的牌补战力。"}
     return fallback

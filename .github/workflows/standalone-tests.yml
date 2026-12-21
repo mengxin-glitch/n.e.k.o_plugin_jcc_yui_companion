@@ -1,0 +1,62 @@
+# Python tests use the SDK stand-in. Only the UI rebuild needs the pinned host checkout.
+name: Standalone tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rebuild-panel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: companion
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Project-N-E-K-O/N.E.K.O
+          ref: 663106b85a5b538768566e40b56fb908851f0f50
+          path: host
+          persist-credentials: false
+          sparse-checkout: |
+            frontend/plugin-manager
+            static/plugin-ui-sdk
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: host/frontend/plugin-manager
+      - run: node companion/scripts/build-desktop.mjs host
+      - run: git -C companion diff --exit-code -- static/
+      - run: node host/frontend/plugin-manager/node_modules/playwright/cli.js install chromium --only-shell
+      - run: node companion/tests/render-panel.mjs host
+
+  pytest:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.11", "3.12", "3.13"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        if: matrix.python == '3.12'
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install pytest pillow numpy ruff
+      - name: Install Windows window-test dependency
+        if: runner.os == 'Windows'
+        run: python -m pip install pywin32
+      - run: python -m ruff check .
+      - run: python -m pytest tests -q
+      - run: node --test tests/desktop.test.mjs
+        if: matrix.python == '3.12'

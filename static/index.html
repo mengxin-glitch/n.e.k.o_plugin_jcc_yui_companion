@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Yui</title>
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <link rel="stylesheet" href="./neko-ui.css">
+  <link rel="stylesheet" href="./navigation.css">
+  <link rel="stylesheet" href="./desktop.css">
+  <link rel="modulepreload" href="./startup-locales.js">
+</head>
+<body class="jcc-loading">
+  <div id="root">
+    <div class="jcc-startup" role="status">
+      <div class="jcc-loader" aria-hidden="true"></div>
+      <h1 id="jcc-startup-title"></h1>
+      <p id="jcc-startup-message"></p>
+    </div>
+  </div>
+  <noscript><p class="jcc-no-script">Enable JavaScript to open the Yui panel.</p></noscript>
+  <script src="./neko-ui.js"></script>
+  <script src="./surfaces.js"></script>
+  <script type="module" src="./desktop.js"></script>
+</body>
+</html>

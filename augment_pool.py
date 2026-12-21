@@ -133,7 +133,17 @@ def observed_options(queries: tuple[dict, ...], observations: list[dict], record
     ]
 
 
-def reports_from_observations(queries: tuple[dict, ...], observations: list[dict], round_: str) -> dict:
+def conflicting_tier(round_: str) -> dict:
+    return {
+        "status": "conflicting_offer", "round": round_,
+        "question": f"{round_} 的强化条件有出入，能确认下这一轮三选一面板的档位吗？",
+    }
+
+
+def reports_from_observations(queries: tuple[dict, ...], observations: list[dict], round_: str,
+                              offer_rarity: str | None = None) -> dict:
+    if offer_rarity and panel_tiers(observations, []) - {offer_rarity}:
+        return conflicting_tier(round_)
     found = observed_options(queries, observations, [])
     if not any(found):
         return {}
@@ -237,10 +247,7 @@ def report(season: Season, records: list[Record], round_: str, *, queries: tuple
                 "message": f"{round_} 没有常规强化三选一。这版通常在 {'、'.join(rounds)} 选强化。",
             }
 
-    observed_tiers = set()
-    observed_tiers = panel_tiers(panel, records)
-    if not observed_tiers and not offer_rarity:
-        observed_tiers = panel_tiers(observations, records)
+    observed_tiers = panel_tiers(panel, records) or panel_tiers(observations, records)
     locked_tier = None
     if (lock := patch.encounters.get(encounter)) and round_ in lock[0]:
         locked_tier = lock[1]
@@ -249,9 +256,8 @@ def report(season: Season, records: list[Record], round_: str, *, queries: tuple
     tiers = observed_tiers | ({offer_rarity} if offer_rarity else set())
     if len(tiers) > 1:
         return {
-            **result, "status": "conflicting_offer",
+            **result, **conflicting_tier(round_),
             "matches": named_results(queries, records, None, "excluded", observations),
-            "question": f"{round_} 的强化条件有出入，能确认下这一轮三选一面板的档位吗？",
         }
 
     offered_tier = next(iter(tiers), None)

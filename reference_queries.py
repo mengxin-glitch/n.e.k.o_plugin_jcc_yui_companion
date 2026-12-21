@@ -3,19 +3,28 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import TYPE_CHECKING
 
-from .augments import existing_skill_crit, resolve_option
-from .catalogue_entries import catalogue_cost, champion_name_and_form, name_key_for
+from .advisor import MATCH_FACT_TOPICS, advice_facts, required_tables, tables_for, topic_facts
+from .advisor import advise as run_advisor
+from .advisor import clean_request as clean_advisor_request
+from .augment_comparison import augment_reference
+from .catalogue_entries import name_key_for
 from .equipment import TABLES as EQUIPMENT_TABLES
 from .equipment import analyze as analyze_equipment
-from .knowledge import CATEGORY_RESOURCES, OfficialKnowledge, clean, normalize, reference_records
+from .equipment import cached_equipment
+from .knowledge import CATEGORY_RESOURCES, OfficialKnowledge, clean, normalize
 from .personas import DEFAULT_PERSONA
 from .pool import catalogue_roster, copy_estimate, holdings, reported_pool
 from .pool import report as pool_report
+from .prompts import ADVISOR_GUIDE
+from .season_rules import chat_names_for, spoken_advice
+from .shop import unique_shop_prices
 from .synergies import TABLES as SYNERGY_TABLES
 from .synergies import analyze as analyze_synergies
 from .synergies import member_emblems
+from .tactical_dialogue import analysis_decision
 
 if TYPE_CHECKING:
     from .companion import CompanionSession
@@ -25,6 +34,36 @@ class ReferenceQueries:
     def __init__(self, session: CompanionSession):
         self.session = session
         self.catalogue = OfficialKnowledge()
+
+    def current_tables(self, result: dict) -> bool:
+        for key, revision in result.get("table_revisions", {}).items():
+            table = self.catalogue.resource_status(key)
+            if table.get("revision") != revision or table.get("status") != "current":
+                return False
+        return True
+
+    def table_guard(self, result: dict):
+        """Retain only the consulted revisions for a short-lived spoken follow-up."""
+        stamp = {"table_revisions": dict(result.get("table_revisions", {}))}
+        return lambda: self.current_tables(stamp)
+
+    async def warm(self) -> None:
+        """Fetch the tables live questions use most, so the first answer does not wait on the site."""
+        try:
+            async with asyncio.timeout(30):
+                await self.catalogue.recheck_restored_index()
+                # Keep the first board usable when the larger guides arrive late.
+                for resources in (
+                    ("equipurl", "herourl"), ("raceurl", "joburl", "hexurl"), ("traiturl", "missionurl", "lineup"),
+                ):
+                    season, _, report = await self.catalogue.tables(resources)
+                    if not season or (report.get("stale") and not self.catalogue.cached_season()):
+                        break
+        except Exception as error:
+            self.session.host.logger.info(f"金铲铲资料预取未完成（{type(error).__name__}）")
+        await self.catalogue.save_library()
+        if self.session.local_board:
+            await self.session.local_board.refresh_icons(preload=True)
 
     async def knowledge(self, *, category: str = "auto", names: list[str] | None = None,
                         stars: int | None = None, tier: int | None = None, **_):
@@ -45,6 +84,8 @@ class ReferenceQueries:
                 result = await self.catalogue.lookup(category, queries, stars, tier=tier)
         except TimeoutError:
             return {"status": "unavailable", "message": "这次查询官网超时，请稍后再试。"}
+        if chat_names := chat_names_for(self.catalogue.cached_season()):
+            result = {**result, "chat_names": chat_names}
         if self.session.persona_id != DEFAULT_PERSONA and result.get("answer_guide"):
             result = {**result, "answer_guide": self.session.reply_guide() + result["answer_guide"]}
         return result
@@ -136,18 +177,13 @@ class ReferenceQueries:
         if reference.get("stale"):
             return {}
         name_key = name_key_for(season)
-        matches: dict[str, list[int]] = {}
-        for row in catalogue_roster(data.get("herourl", {})).values():
-            name, _ = champion_name_and_form(row["name"])
-            matches.setdefault(name_key(name), []).append(catalogue_cost(row))
-        return {name: prices[0] for name in names if len(prices := matches.get(name_key(name), [])) == 1}
+        return unique_shop_prices(catalogue_roster(data.get("herourl", {})), names, name_key)
 
     async def augment_reference(self, facts: dict) -> dict:
         options = facts.get("augment_options", [])
         if not options:
             return {}
         board = facts.get("board", ())
-        targets = facts.get("targets", ())
         carry_items = facts.get("carry_items", [])
         tables = ["hexurl"]
         if board:
@@ -159,35 +195,10 @@ class ReferenceQueries:
                 season, data, info = await self.catalogue.tables(tables)
         except TimeoutError:
             season, data, info = None, {}, {"status": "unavailable", "message": "这轮官网强化查询超时。"}
-        name_key = name_key_for(season)
-        if len(targets) == 1:
-            target = name_key(targets[0])
-            carriers = [
-                member for member in board if target in (
-                    name_key(member["name"]), normalize(member.get("form", "") + member["name"]),
-                )
-            ]
-            if len(carriers) == 1 and "equipment" in carriers[0]:
-                carry_items = carriers[0]["equipment"]
-        stale = bool(info.get("stale"))
-        records = reference_records("augment", data, season, None) if season and "hexurl" in data else []
-        picks = [
-            resolve_option({"name": name}, records, stale) for name in facts.get("augment_picks", ())
-        ]
-        reference = {
-            **info,
-            "entries": [resolve_option(option, records, stale) for option in options],
-            "skill_crit_source": existing_skill_crit(picks, carry_items, data.get("equipurl", {}), name_key=name_key),
-        }
-        reference.pop("answer_guide", None)
-        if season and facts.get("board") and all(table in data for table in SYNERGY_TABLES):
-            synergies = analyze_synergies(season, data, facts)
-            reference["active_traits"] = [
-                trait["name"] for trait in synergies["traits"] if trait.get("active_tier") and trait["thresholds"] != [1]
-            ]
-        return reference
+        return augment_reference(facts, season, data, info)
 
-    async def equipment_reference(self, facts: dict, request: dict, *, include_revisions: bool = False) -> tuple[dict, dict]:
+    async def equipment_reference(self, facts: dict, request: dict, *, include_revisions: bool = False,
+                                  cached_only: bool = False) -> tuple[dict, dict]:
         if mode := request.get("other_mode"):
             message = f"{mode}的弈子与装备资料还待核对。"
             return {"status": "unknown", "mode": mode}, {"priority": "equipment_reference", "next": message}
@@ -196,15 +207,114 @@ class ReferenceQueries:
         ):
             return {}, {"priority": "equipment_clarify", "question": "你想给哪名弈子配装备，或者想知道哪件给谁？"}
         resources = (*EQUIPMENT_TABLES, "hexurl") if facts.get("augment_picks") else EQUIPMENT_TABLES
-        try:
-            async with asyncio.timeout(10):
-                season, data, reference = await self.catalogue.tables(resources, include_revisions=include_revisions)
-        except TimeoutError:
-            season, data, reference = None, {}, {}
+        if cached_only:
+            season = self.catalogue.cached_season()
+            data = {key: rows for key in resources if (rows := self.catalogue.cached_rows(key))}
+            reference = {"status": "ok", "version": season.version if season else None,
+                         "table_revisions": {key: self.catalogue.resource_status(key)["revision"] for key in data}}
+        else:
+            try:
+                async with asyncio.timeout(10):
+                    season, data, reference = await self.catalogue.tables(resources, include_revisions=include_revisions)
+            except TimeoutError:
+                season, data, reference = None, {}, {}
         reference.pop("answer_guide", None)
         if season is None or not all(data.get(key) for key in ("herourl", "equipurl")):
             return {**reference, "status": "unavailable"}, {
                 "priority": "equipment_reference", "next": "暂时读不到本赛季的弈子与装备图鉴。",
             }
-        evaluation, rules = analyze_equipment(season, data, facts, request)
+        evaluation, rules = await asyncio.to_thread(analyze_equipment, season, data, facts, request)
+        if reference.get("stale"):
+            evaluation = cached_equipment(evaluation)
+            rules = {"priority": "equipment_reference", "next": "目前只有缓存资料，合成前先核对游戏里的效果和预览。"}
         return {**reference, **evaluation}, rules
+
+    async def advise(self, *, topic: str, category: str | None = None, cost: int | None = None,
+                     kind: str | None = None, names: list | None = None, champion: str | None = None,
+                     opponent: list | None = None, carousel: list | None = None, use_match: bool = True, **_):
+        """Chat entry for the shared catalogue and advice; the panel calls advice() with the same request."""
+        request = clean_advisor_request({
+            "topic": topic, "category": category, "cost": cost, "kind": kind, "names": names,
+            "champion": champion, "opponent": opponent, "carousel": carousel,
+        })
+        if not request["topic"]:
+            return {"status": "invalid_topic", "message": "请指定要看的资料库或建议类型。"}
+        facts: dict = {}
+        scout = None
+        uses_match = use_match is not False and request["topic"] in MATCH_FACT_TOPICS
+        if uses_match:
+            with self.session.lock:
+                if self.session.match_needs_confirmation:
+                    return {"status": "match_confirmation", "message": "请先确认已经开了新一局，还是继续刚才那局。"}
+                generation = self.session.match_generation
+                facts, _ = self.session.match.advice_view(time.monotonic())
+                if topic == "matchup" and opponent is None:
+                    scout = self.session.current_scout(time.monotonic())
+                    if scout:
+                        request["opponent"] = scout.screen["opponent_units"]
+        result = await self.advice(facts, request, include_revisions=True)
+        if uses_match:
+            with self.session.lock:
+                current, _ = self.session.match.advice_view(time.monotonic())
+                keys = topic_facts(request)
+                if (self.session.match_needs_confirmation or generation != self.session.match_generation
+                        or (scout and (scout is not self.session.current_scout(time.monotonic())
+                                       or request["opponent"] != scout.screen["opponent_units"]))
+                        or advice_facts(current, keys) != advice_facts(facts, keys)):
+                    return {"status": "expired", "message": "这局的信息已经更新，请按最新局面再查一次。"}
+        revisions = result.get("table_revisions", {})
+        result = {key: value for key, value in result.items() if key != "table_revisions"}
+        if any(self.catalogue.resource_status(key).get("revision") != value for key, value in revisions.items()):
+            return {"status": "expired", "message": "图鉴刚刚更新，请按最新资料再查一次。"}
+        guide = ADVISOR_GUIDE
+        if scout:
+            result["opponent_source"] = "screen"
+        if self.session.persona_id != DEFAULT_PERSONA:
+            guide = self.session.reply_guide() + guide
+        chat_names = chat_names_for(self.catalogue.cached_season())
+        return {**spoken_advice(result, chat_names), "chat_names": chat_names, "answer_guide": guide}
+
+    def remember_advice(self, arguments: dict, result: dict) -> None:
+        """Remember only a live result actually returned to the current caller."""
+        topic = arguments.get("topic")
+        if arguments.get("use_match") is False or topic not in MATCH_FACT_TOPICS:
+            return
+        decision = analysis_decision(topic, result)
+        if decision is None:
+            return
+        revisions = {
+            resource: revision for resource in tables_for(clean_advisor_request(arguments))
+            if (revision := self.catalogue.resource_status(resource).get("revision")) is not None
+        }
+        session = self.session
+        with session.lock:
+            now = time.monotonic()
+            scout = session.current_scout(now) if result.get("opponent_source") == "screen" else None
+            if result.get("opponent_source") == "screen" and not scout:
+                return
+            session.remember_decision(
+                decision.spoken(result.get("chat_names", {})), now, scout_token=scout.token if scout else "",
+                current=lambda: self.current_tables({"table_revisions": revisions}),
+            )
+
+    async def advice(self, facts: dict, request: dict, *, include_revisions: bool = False) -> dict:
+        """Load the tables a topic needs and run it. Results carry season, version, source and check time."""
+        try:
+            async with asyncio.timeout(11):
+                season, data, reference = await self.catalogue.tables(
+                    tables_for(request), include_revisions=include_revisions,
+                )
+        except TimeoutError:
+            return {"status": "unavailable", "topic": request["topic"], "message": "这次查询官网超时，请稍后再试。"}
+        reference.pop("answer_guide", None)
+        missing = [table for table in required_tables(request) if table not in data]
+        if season is None or missing:
+            message = "暂时读不到本赛季需要的官网资料。"
+            if "herourl" in missing and request["topic"] == "matchup":
+                message = "弈子图鉴还没加载好，暂时判断不了对面谁是主力。可以先查装备，稍后再问对位。"
+            return {
+                **reference, "status": "unavailable", "topic": request["topic"],
+                "message": reference.get("message") or message,
+            }
+        result = await asyncio.to_thread(run_advisor, season, data, facts, request)
+        return {**reference, **result, "topic": request["topic"]}

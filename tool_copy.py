@@ -6,33 +6,51 @@ COMPANION_ACTION_DESCRIPTION = (
     "look=明确请你看金铲铲棋盘，截取一张。"
     "watch=明确开启边看边聊，允许定时取图。quiet=停止看图，继续陪聊。"
     "review=局内回看刚才的建议或已发生的操作，也可查指定回合。"
-    "finish=玩家明确说打完了或请求赛后复盘，结束本局。stop=结束陪伴。status=查询陪伴状态。"
+    "follow_up=接最近一次战术建议，填写 follow_up。"
+    "finish=玩家明确说打完了或请求赛后复盘，结束本局。stop=结束陪伴。status=查询陪伴状态和最新本地读盘候选。"
     "reaction=玩家明确报出单轮或整局胜负，填写 outcome 并回应情绪，继续陪伴。"
     "persona=玩家明确要求切换金铲铲陪玩人设，填写 persona。"
-    "game_mode=玩家明确要求切换聊天模式，填写 game_mode。"
-    "restore_mouse=恢复桌宠和聊天浮窗的鼠标点按。pass_mouse=让挡住棋盘的桌宠和聊天浮窗放行鼠标。"
+    "game_mode=玩家明确要求切换聊天模式，填写 game_mode；切到游戏聊天并说了在玩什么时同时填 game。"
+    "auto_mouse=默认直接拖角色和对话框，从棋盘开始拖装备时自动让开。"
+    "restore_mouse=关闭插件的拖动保护。pass_mouse=全程穿透，挡住棋盘的桌宠和聊天浮窗都放行鼠标。"
+    "adjust_position=临时允许拖动角色和对话框，20 秒后恢复放行。finish_position=提前结束临时调整。"
 )
 
 COMPANION_DETAILS_DESCRIPTION = "look 时带上玩家想确认的问题，以及玩家明确说的是谁的棋盘。finish 时可填写玩家说的名次或关键回合。"
 
 COMPANION_ROUND_DESCRIPTION = "review 时可填玩家要回看的回合，例如 4-2。问刚才的建议时省略。"
 
-COMPANION_REVIEW_TOPIC_DESCRIPTION = "review 时按玩家的问题筛选强化或配装记录。其他回顾省略。"
+COMPANION_REVIEW_TOPIC_DESCRIPTION = "review 时按玩家的问题筛选强化、配装或商店记录。问上轮买了什么选 shop，优先引用玩家确认的 shop_feedback。其他回顾省略。"
 
 COMPANION_TOOL_DESCRIPTION = (
+    "玩家紧接战术建议问「那给谁呢」「换一个呢」「为什么呀」「再说一次」时，优先用 action=follow_up，"
+    "分别填 follow_up 为 recipient、alternative、why、repeat。局面变化或提供新条件时重新分析。"
     "管理金铲铲之战陪伴。玩家明确要求开场、看棋盘、切换陪伴方式、查状态或结束时调用。"
     "文字或实时语音再次说「陪我玩」「陪我打一把」时仍用 start，保留本局。明确说「我开新一局了」才用 new_match。"
     "玩家在文字或实时语音明确说「这把切吐槽搭子」等要求时，用 action=persona 并填写对应的 persona。"
     "玩家说「切赌狗」或「开赌狗模式」时，切换到赌狗搭子（reroll）。只聊赌牌打法时用 jcc_coach。"
     "玩家明确说「切到游戏模式」「切回日常」或「恢复自动切换」时，用 game_mode 操作和对应的 game、daily 或 auto。"
-    "询问当前是什么聊天模式时用 status，根据 game_chat 的 preference 和 active 回答。"
+    "玩家说「我在玩原神，切游戏模式」时，game_mode=game 并填 game=原神。"
+    "询问当前是什么聊天模式时用 status，根据 game_chat 的 preference、active 和 game 回答。"
+    "玩家说「让我挪一下你」「我要调整聊天框位置」「恢复直接拖动」用 auto_mouse，提醒角色锁定时先解锁。"
+    "明确说「临时调整」用 adjust_position，说「调好了」且正在临时调整时用 finish_position。"
     "询问有哪些人设、各自偏好或会怎么判断时用 status，按 personas 的 approach 回答。"
     "玩家说「这轮赢了」「这轮输了」「我吃鸡了」时，用 reaction 记下明确的结果。"
     "只有明确表示要结束或复盘时才用 finish，已知整局结果可以一并填写 outcome。"
     "只做切换时不执行 start 或其他对局操作。"
     "问「刚才推荐了哪个强化」「我在 4-2 选了什么」「刚才是谁建议搜多少金」时用 review。"
-    "需要看画面时按玩家指示选 look 或 watch。观察结果会另行送达，等实际收到画面再评论。"
-    "首次单次看图返回 vision_confirmation 时，告知截图去向并等明确同意，再用 look 传 confirm_vision=true。"
+    "玩家说「看对位」「看看对面怎么站」「看我装备」「散件怎么合」或「找这套阵容的视频」时，"
+    "不要先让玩家手填棋子和装备清单。优先用 look 抓当前棋盘，把这些要求写进 details。"
+    "已经开启 watch 时直接沿用最新画面，等观察结果送达后继续调用 jcc_coach 或 jcc_videos。"
+    "首次使用 look 或 watch 需要按返回提示取得一次明确同意。"
+    "其他需要看画面时按玩家指示选 look 或 watch。观察结果会另行送达，等实际收到画面再评论。"
+    "问当前装备、商店、金币、回合先用 status 查 local_board。age 是秒数，item_bar 是左侧栏候选。"
+    "问谁在场上、备战席、几星或谁穿了什么时用 status 查 roster，缺少记录再请玩家确认或重新看棋盘。"
+    "问攻略站位、主C或出装用 status 查 local_board.guide_units，几级上什么看 guide_steps，比较各行看 guide_options。"
+    "问买谁、能不能全拿、还剩多少金用 jcc_coach 的 shop。问目标阵容还差谁用 target。"
+    "追问能合什么时再查一次 status，只按这次的 possible_recipes 说候选组合。"
+    "只报告读到的字段，缺失就说没看清。装备归属、商店是否买走及棋盘归属都要核实，玩家口述优先。"
+    "返回 vision_confirmation 时，告知截图去向和使用范围，等待玩家下一句明确同意。原操作是 look 就确认单次，是 watch 就确认连续，传 confirm_vision=true。"
     "玩家问现在该怎么打时用 jcc_coach。查当前版本的具体资料用 jcc_knowledge。"
 )
 
@@ -46,14 +64,27 @@ KNOWLEDGE_TOOL_DESCRIPTION = (
     "单独查共享牌库用 jcc_pool。追牌中的「还差几张」用 jcc_coach 的 chase_count。"
 )
 
+ADVISOR_TOOL_DESCRIPTION = (
+    "金铲铲之战资料库和配装参谋，面板与聊天共用。topic=library 浏览弈子、羁绊、装备或强化的完整清单。"
+    "craft 按手里散件列出能合什么、合给谁、先合哪件。loadout 给已穿装备打适配分。"
+    "strength 给装备或强化打强度分。augments 看已选强化和候选能不能搭。"
+    "matchup 按玩家报的对手棋子分析伤害类型和针对装备。问刚侦察的对手时省略 opponent，使用仍有效的画面。"
+    "玩家说找视频时用 jcc_videos。"
+    "emblems 看补哪个纹章能开下一档羁绊。"
+    "单个条目的效果用 jcc_knowledge，这轮三选一选哪个用 jcc_coach 的 augment。"
+)
+
 COACH_TOOL_DESCRIPTION = (
     "金铲铲之战对局教练。玩家问这轮该留钱、搜牌、升人口、合装备、改站位、凑羁绊或转阵容时优先调用。"
     "传入本轮玩家确认的字段和所问方向。已确认的追牌目标可跨回合，局势数字按本轮更新。"
+    "这轮买谁、买完剩多少、为什么跳过某张用 focus=shop。面板目标阵容还差谁、哪些已上场用 target。"
+    "玩家报出这轮留钱线填 reserve_gold，备战席空格填 bench_slots。已有商店记录时追问可省略 snapshot。"
     "商店能买的牌填 shop。刷新或买走商店牌后填 shop_changed。"
     "玩家说做过的关键行动、花费与结果时调用此工具并填 review，也可补记之前的回合。"
     "玩家明确纠正本局的当前回合时填 snapshot.round_corrected=true 和正确的 round。回看旧回合时用 review。"
     "收到 round_confirmation 或 match_confirmation 时，先确认玩家是否开了新一局，再给对局建议。"
-    "问海克斯怎么选、强化三选一时用 augment，按面板顺序填实际候选 augment_options。"
+    "问眼前海克斯怎么选先用 jcc_companion 的 status 看 augment_panel.cards 和 rules。"
+    "玩家口述候选时用 augment，按面板顺序填实际候选 augment_options。"
     "看不清完整说明时，传能看清的名称或完整效果。一项未知时继续对照其余已经核对的候选。"
     "已确认单个主 C 时，把名字填到 targets，已穿装备可以写在对应弈子上。"
     "只说看到了哪些强化、在查询前记录实际候选或确认刷新时，用 augment_observation。"
@@ -72,7 +103,7 @@ COACH_TOOL_DESCRIPTION = (
     "只问升星后怎么补羁绊时优先带星级和已知位置。玩家同时要更新追牌数量时再带购买信息。"
     "问某弈子出装、装备给谁、用散件合什么或对比几件装备时用 equipment。"
     "配装对象或对比的装备填顶层 equipment。"
-    "「给她合哪个」和「刚才这件给谁」用 equipment.follow_up 接最近的实局配装问题。"
+    "「给她合哪个」用 equipment.follow_up 接最近的实局配装问题。只追问刚才建议的理由、备选或给谁时用 jcc_companion 的 follow_up。"
     "空闲成装与散件分别填 snapshot.items 和 components。已穿装备填在对应弈子上，保留重复项。"
     "只有确知弈子所有已穿装备才填 equipment_complete=true。"
     "玩家确认某只弈子换了装备时用 snapshot.equipment_updates，场上名单省略。"
@@ -85,8 +116,19 @@ COACH_TOOL_DESCRIPTION = (
     "purchase.basis 复用上一条 facts.chase.own_reference。手上没有编号时先用 chase_count 查一次。"
     "同一笔购买的重试沿用原编号。提示重新核对时问买完后总数，有总数再填 own。"
     "在 snapshot.chase 填本次新确认的追牌信息。追这张牌期间的留钱底线填 match_gold_floor，仅本轮填 gold_floor。"
-    "假设题用 example。记录实战回合时用 player。看图建议用 screen，并附截图里的观察编号。"
+    "假设题用 example，口述用 player。带编号看图用 screen，附观察编号。实时语音刚看到的无编号共享棋盘用 source=shared，"
+    "填写 screen_context 和刚看清的 snapshot。遇到 shared_unavailable 按提示处理，禁止把画面当成玩家口述。"
+    "玩家说「看对位」「看看对面」「看装备」时，先让 jcc_companion 用 look 抓当前棋盘，"
+    "收到画面后用 source=screen 或 source=shared 分析，不要先要求玩家逐个输入棋子。"
     "玩家刚补充信息或更正数字时重算，缺重要信息只问一个最关键的问题。"
+)
+
+VIDEOS_TOOL_DESCRIPTION = (
+    "按当前金铲铲阵容、主 C、弈子或问题找 Bilibili 实战视频。"
+    "玩家说「找这套阵容的视频」「有没有这个主 C 的教学」时调用。"
+    "如果刚看过棋盘并且已经有目标，query 可以省略。"
+    "如果还不知道阵容，先用 jcc_companion 的 look 看一眼，再把看清的阵容或主 C 填入 query。"
+    "只返回少量标题、作者和链接，并说明视频只是参考。"
 )
 
 POOL_TOOL_DESCRIPTION = (

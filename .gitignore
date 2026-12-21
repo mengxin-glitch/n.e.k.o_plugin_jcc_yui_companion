@@ -17,7 +17,9 @@ store.db
 /data/
 /cache/
 *.neko-plugin
+/outputs/
 *.log
 .env
 .env.*
 .DS_Store
+pytest-of-*/

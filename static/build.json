@@ -1,0 +1,29 @@
+{
+  "host": {
+    "commit": "663106b85a5b538768566e40b56fb908851f0f50",
+    "files": {
+      "frontend/plugin-manager/src/components/plugin/hosted/ui-kit/runtime.js": "996cedf028fca3667ae000f60c3df9a2b60017d8dd059557e891e3ef768b8e25",
+      "frontend/plugin-manager/src/components/plugin/hosted/ui-kit/styles.css": "4767fad84ac0eb1e2c87e8a774680acb071596aa32d4d67b84bc8cd0a13cf1fa",
+      "static/plugin-ui-sdk/display.js": "bca4bb9a6fccdeab17bff5b13f725c51b324485196865d963d5d8392fd4d5fe2"
+    }
+  },
+  "sources": {
+    "ui/panel.tsx": "07b8e73ce7c22a8534f48681839e3e39c62a2ef50372333c190296eaf9edf5df",
+    "ui/tactics-types.tsx": "713e0ada4b62a08bf8e71d1c1fc875996d11831c9e2effe9a928d954db620be3",
+    "ui/tactics-kit.tsx": "f95204f8fdad45d989a2de15d29e2b88398804f843ad3e2f57362df5d179426b",
+    "ui/tactics-library.tsx": "50f2e8b16045f2a67ef0bb1d26ffbb2c8c0d717aa681c1ec01ed703893dab7a1",
+    "ui/tactics-lineups.tsx": "9cfb275b362fa178ba7ef8aaee997aeb502ad2154e88b1480d76590ab864ab1c",
+    "ui/tactics-advisor.tsx": "d4ce80ba1206ec1139ea67f3abcacaf543fdc266ba1b92ca63c25a7374f40a8c",
+    "ui/tactics-roster.tsx": "704c4195402b1eba67ff51a1009e6b9e843d21662b793c0e06b9da209733ce0f",
+    "ui/tactics-figures.tsx": "2a417f45575814386ab053b5cbe6f64fd2f66a5f59f544dfd34e9b97fe170a1d",
+    "ui/tactics-augments.tsx": "594e2fb22e7e2334c4961e00be6108268a3279e2e3df9f2e5aedd732b0fbb385",
+    "ui/tactics-shop-feedback.tsx": "af17ccefc894498793edc279f9b2fe292c525b5ea2a5da522929426979871960",
+    "ui/tactics-shop.tsx": "b74d4fa03cfe6cabffa06e901fb8f112b4dfbbe8545aa04ccabc649c6cb1fc5c",
+    "ui/tactics-next.tsx": "0b07ae5d567cc95941850e25d08b50c38abf9f3a29092e81ab6c8767005be77b",
+    "ui/tactics.tsx": "d708dd7cf6b71813f475c0b28945ab0e6cc3997febcc01cbbc3c9dd6331e78c3",
+    "ui/desktop-dock.tsx": "894f9e13e6f201105219d29bf4d4d7c2f415b2e898bd7a98d1c27ae231e12f38",
+    "ui/desktop.tsx": "4c9ee46658ddad02d02c3b0a3a7beea9727f8f71fef6e0db6941c65a26bfae89",
+    "i18n/en.json": "9b8877f2f0a321470b4616a664c643731fbd7a34c126a1ec45389c50a4ef8099",
+    "i18n/zh-CN.json": "3ee3a711a5d51b42982695de19d3ffb384c5acb3f7bcd4ddf5d0739a04df160b"
+  }
+}

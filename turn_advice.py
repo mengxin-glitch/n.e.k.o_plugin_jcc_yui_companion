@@ -6,6 +6,7 @@ from collections.abc import Callable
 
 from .catalogue_entries import NameKey, canonical_name
 from .chase import chase_advice, ready_bench_move
+from .lineups import lineup_advice
 from .match_input import CONFLICT_LABELS, round_key
 from .personas import DEFAULT_PERSONA, PERSONAS, Persona
 from .pool import copy_estimate
@@ -102,6 +103,8 @@ def turn_advice(
     pace = pace_advice(facts, focus)
     if pace["priority"] == "ended":
         return pace
+    if pace["priority"] == "match_board":
+        return {**pace, **lineup_advice(references.get("official_lineups", {}), references.get("chat_names", {}))}
     synergies = references.get("official_synergies", {})
     if focus == "synergy" and (move := ready_bench_move(facts, synergies)):
         return {"priority": "synergy", "next": move}

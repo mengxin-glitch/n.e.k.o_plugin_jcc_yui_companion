@@ -4,7 +4,7 @@
 id = "jcc_yui_companion"
 name = "Yui 金铲铲陪伴"
 type = "plugin"
-version = "0.9.48"
+version = "0.10.37"
 entry = "plugin.plugins.jcc_yui_companion:YuiJccCompanion"
 description = "让 Yui 在 Windows 上陪你打金铲铲之战，结合实战给出弈子配装、选强化、补羁绊和追牌建议。"
 short_description = "Yui 的金铲铲之战端游陪伴插件"
@@ -18,8 +18,12 @@ supported = ">=0.1.0,<0.2.0"
 default_locale = "en"
 locales_dir = "i18n"
 
+[plugin.store]
+enabled = true
+
 [plugin.ui]
 enabled = true
+expose_legacy_static_panel = false
 
 [[plugin.ui.panel]]
 id = "main"
@@ -39,30 +43,107 @@ permissions = ["state:read", "action:call"]
 # Keep panel action IDs available without duplicating their Python schemas.
 [[plugin.entries]]
 id = "companion_control"
+metadata = { agent_auto = false }
+
+[[plugin.entries]]
+id = "companion_vision"
+metadata = { agent_auto = false }
+
+[[plugin.entries]]
+id = "test_local_board"
+metadata = { agent_auto = false }
+
+[[plugin.entries]]
+id = "tactics_identify"
+metadata = { agent_auto = false }
+
+[[plugin.entries]]
+id = "tactics_figure_edit"
+metadata = { agent_auto = false }
 
 [[plugin.entries]]
 id = "set_launch_invitation"
+metadata = { agent_auto = false }
+
+[[plugin.entries]]
+id = "set_event_narration"
+metadata = { agent_auto = false }
 
 [[plugin.entries]]
 id = "set_game_chat_mode"
+metadata = { agent_auto = false }
 
 [[plugin.entries]]
 id = "set_companion_persona"
+metadata = { agent_auto = false }
 
 [[plugin.entries]]
 id = "answer_launch_invitation"
+metadata = { agent_auto = false }
+
+[[plugin.entries]]
+id = "tactics_window"
+metadata = { agent_auto = false }
+
+[[plugin.entries]]
+id = "tactics_explain"
+metadata = { agent_auto = false }
+
+[[plugin.entries]]
+id = "tactics_auto_explain"
+metadata = { agent_auto = false }
 
 [[plugin.entries]]
 id = "tactics_lineups"
+metadata = { agent_auto = false }
 
 [[plugin.entries]]
 id = "tactics_equipment"
+metadata = { agent_auto = false }
 
 [[plugin.entries]]
 id = "tactics_reaction"
+metadata = { agent_auto = false }
 
 [[plugin.entries]]
 id = "tactics_ask_reaction"
+metadata = { agent_auto = false }
+
+[[plugin.entries]]
+id = "tactics_shop_feedback"
+metadata = { agent_auto = false }
+
+[[plugin.entries]]
+id = "tactics_search"
+metadata = { agent_auto = false }
+
+[[plugin.entries]]
+id = "tactics_refresh_catalogue"
+metadata = { agent_auto = false }
+
+[[plugin.entries]]
+id = "tactics_analyze"
+metadata = { agent_auto = false }
+
+[[plugin.entries]]
+id = "tactics_pick_lineup"
+metadata = { agent_auto = false }
+
+[[plugin.entries]]
+id = "tactics_ask_lineup"
+metadata = { agent_auto = false }
+
+[[plugin.entries]]
+id = "tactics_videos"
+metadata = { agent_auto = false }
+
+[[plugin.entries]]
+id = "tactics_matchup"
+metadata = { agent_auto = false }
+
+[[plugin.entries]]
+id = "jcc_coach"
+metadata = { agent_auto = false }
 
 [plugin_runtime]
 enabled = true
@@ -72,4 +153,8 @@ startup_failure = "fail"
 
 [permissions.require]
 "plugin_sdk.main_agent.messages:push" = { reason = "提交陪玩邀请、看图反馈和聊天模式提示，并把确认要看的棋盘交给角色会话。" }
-"system.network:connect" = { reason = "查询金铲铲之战官网的公开赛季和图鉴资料。", hosts = ["jcc.qq.com", "game.gtimg.cn"] }
+"system.network:connect" = { reason = "查询官网图鉴、B 站攻略和本机猫娘计划当前角色的语音连接状态。", hosts = ["jcc.qq.com", "game.gtimg.cn", "api.bilibili.com", "127.0.0.1"] }
+
+[permissions.ask]
+"system.process:spawn" = { reason = "可选。接受游戏浮窗或聊天卡片邀请时，用系统安装的 Edge 打开本机金铲铲战术面板。" }
+"plugin_sdk.main_agent.conversations:read" = { reason = "可选。面板打开时接收当前角色的输入、回复和播放事件，只使用状态与临时编号，不保存聊天正文。" }

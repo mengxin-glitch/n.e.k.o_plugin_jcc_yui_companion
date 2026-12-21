@@ -8,7 +8,9 @@
         "role_name": {
           "type": "string",
           "title": "角色名称",
-          "description": "填写猫娘计划里的角色名。修改后重新启动插件。",
+          "description": "填写猫娘计划里已有的角色名，最多 60 个英文字符或 30 个汉字。修改后重新启动插件。",
+          "minLength": 1,
+          "maxLength": 60,
           "default": "YUI"
         },
         "persona": {
@@ -21,8 +23,14 @@
         "invite_on_launch": {
           "type": "boolean",
           "title": "打开金铲铲时邀请我",
-          "description": "游戏切到前台后，可以在角色聊天或陪伴面板回应邀请。在陪伴面板切换会立即生效，在这里修改后重新启动插件。",
+          "description": "自动模式检测到一个未最小化的棋盘，或游戏切到前台几秒后，Yui 会发出邀请。可在角色聊天或陪伴面板回应。在面板切换立即生效，在这里修改后重新启动插件。",
           "default": true
+        },
+        "auto_explain": {
+          "type": "boolean",
+          "title": "自动讲解战术分析",
+          "description": "开启后，陪伴中主动查询本局阵容、配装、对位或强化时，会把有效的新建议交给角色简短讲解。",
+          "default": false
         },
         "game_chat_mode": {
           "type": "string",
@@ -31,12 +39,50 @@
           "enum": ["auto", "game", "daily"],
           "default": "auto"
         },
+        "game_chat_game": {
+          "type": "string",
+          "title": "手动游戏聊天时的游戏",
+          "description": "选择「游戏」模式时按这款游戏聊天。留空时用正在运行的游戏。也可以直接对角色说「切游戏模式，我在玩原神」。",
+          "default": ""
+        },
+        "game_profiles": {
+          "type": "array",
+          "title": "自定义游戏",
+          "description": "每项填游戏名和程序。程序可以写 .exe 文件名（例如 eldenring.exe），也可以写完整路径；写完整路径时只认这个位置。保存后重启插件。",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {"type": "string", "title": "游戏名"},
+              "executables": {"type": "array", "title": "游戏程序", "items": {"type": "string"}}
+            },
+            "required": ["name", "executables"]
+          },
+          "default": []
+        },
         "game_chat_executables": {
           "type": "array",
-          "title": "其他游戏程序",
-          "description": "添加游戏实际运行的 .exe 完整路径。用于自动切换聊天模式，保存后重启插件。",
+          "title": "其他游戏程序（旧设置）",
+          "description": "旧版设置，填 .exe 完整路径，仍然有效。新加游戏建议用「自定义游戏」。保存后重启插件。",
           "items": {"type": "string"},
           "default": []
+        },
+        "auto_detect_common_games": {
+          "type": "boolean",
+          "title": "自动识别常见游戏",
+          "description": "自动模式下，除了金铲铲之战，也按进程识别英雄联盟、原神、无畏契约等常见游戏并切到游戏聊天。保存后重启插件。",
+          "default": true
+        },
+        "game_chat_notice": {
+          "type": "boolean",
+          "title": "自动切换时提示",
+          "description": "自动进入或退出游戏聊天时，在桌宠旁显示一行提示。保存后重启插件。",
+          "default": true
+        },
+        "plain_capture_only": {
+          "type": "boolean",
+          "title": "仅普通截图",
+          "description": "开启后，插件遇到黑图也不会启动 Windows 图形捕获，部分游戏窗口可能无法识别。可在陪伴页随时切换。宿主屏幕分享独立控制。",
+          "default": false
         },
         "watch_interval_seconds": {
           "type": "integer",
@@ -45,6 +91,29 @@
           "minimum": 45,
           "maximum": 300,
           "default": 90
+        },
+        "narration": {
+          "type": "object",
+          "title": "自动事件播报",
+          "description": "建议在陪伴面板调整，保存后立即生效。在这里修改后重启插件。",
+          "properties": {
+            "preview": {
+              "type": "boolean",
+              "title": "静默预演事件播报",
+              "description": "继续识别并在面板展示本来要播出的事件。此设置控制自动事件播报。",
+              "default": false
+            },
+            "muted_events": {
+              "type": "array",
+              "title": "静音的事件",
+              "items": {
+                "type": "string",
+                "enum": ["match_win", "match_loss", "health_drop", "star_up", "level_up", "augment_picked", "item_changed", "round_changed", "health_recovered", "tactical_tip"]
+              },
+              "uniqueItems": true,
+              "default": []
+            }
+          }
         },
         "game_executable": {
           "type": "string",

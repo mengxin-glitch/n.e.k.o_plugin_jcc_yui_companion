@@ -17,7 +17,7 @@ from .catalogue_entries import (
 )
 from .knowledge import WEBSITE, Season, clean, normalize, trait_details, trait_effect_index
 from .pool import catalogue_roster
-from .season_rules import UNVERIFIED_RULES, SeasonRules, rules_for
+from .season_rules import SeasonRules, rules_for
 
 TABLES = ("herourl", "raceurl", "joburl")
 MEMBER_LIMITS = {"board": 16, "bench": 12}
@@ -328,7 +328,7 @@ def analyze(season: Season, data: dict[str, dict], facts: dict) -> dict:
         if item["count"] != item["possible_count"] and item["count_basis"] == "星级总和":
             notes.append(f"{item['name']}按总星级计数。请补充未确认的星级或形态。")
     relevant = visible | {key for unit in bench for key in unit.possible_traits}
-    unverified_specials = patch is UNVERIFIED_RULES and any(
+    unverified_specials = not patch.special_traits_verified and any(
         re.search(r"基于其总星级|占用[2-9二三四五]个弈子栏位|选择.{0,12}客串", clean(definitions[key].get("prefix")))
         for key in relevant
     )
