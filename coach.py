@@ -89,6 +89,7 @@ class MatchCoach:
             context = session.decision_context()
             revision = session.watch_revision
             role, path, pid, since = session.role, session.game_executable, session.match_board_pid, session.vision_since
+            scope = session.capture_scope()
 
         def authorized_locked():
             return (session.mode == "watching" and time.monotonic() < session.watch_until
@@ -101,7 +102,7 @@ class MatchCoach:
             with session.lock:
                 return authorized_locked()
 
-        shared = await read_shared_board(session.host, role, path, pid, since=since, authorized=authorized)
+        shared = await read_shared_board(session.host, role, path, pid, since=since, authorized=authorized, scope=scope)
         with session.lock:
             now = time.monotonic()
             session.expire_watch(now)

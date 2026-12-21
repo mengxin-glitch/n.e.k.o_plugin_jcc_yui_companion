@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from PIL import Image
 from plugin.plugins.jcc_yui_companion import coach, companion, local_board, observation, shared_screen
-from plugin.plugins.jcc_yui_companion.capture import Frame, Window
+from plugin.plugins.jcc_yui_companion.capture import CaptureUnavailable, Frame, Window
 from plugin.plugins.jcc_yui_companion.companion import CompanionSession
 from plugin.plugins.jcc_yui_companion.look_feedback import LookStatus
 from plugin.plugins.jcc_yui_companion.reference_queries import ReferenceQueries
@@ -321,7 +321,7 @@ def test_host_frame_gets_one_number_and_no_second_upload(game, requested):
         assert game.host.bus.frames.get.await_args.kwargs["max_count"] == 1
         game.host.ctx.images.upload.assert_not_awaited()
         game.fallback.assert_not_called()
-        game.local.assert_called_once_with("", fingerprint_only=True)
+        game.local.assert_called_once_with("", game.session.capture_scope(), fingerprint_only=False)
         parts = game.host.push_message.call_args.kwargs["parts"]
         assert len(parts) == 1 and current.token in parts[0]["text"] and "共享画面" in parts[0]["text"]
         state = await game.session.companion(action="status", from_panel=True)
@@ -344,6 +344,56 @@ def test_untrusted_frames_only_allow_normal_authorized_window_fallback(game, bad
     game.host.ctx.images.upload.assert_awaited_once_with(b"verified-window", mime="image/jpeg", timeout=3.0)
     assert not game.session.screen_observation.shared_id
     assert game.host.push_message.call_count == 1
+
+
+@pytest.mark.parametrize("early", [True, False])
+def test_mismatched_sharing_reuses_only_the_local_frame_from_this_tick(game, early):
+    frame = Frame(b"current-window", bytes(336), BOARD)
+    game.local.return_value = frame
+    session = game.session
+    if early:
+        session.next_watch = time.monotonic() + 40
+        session.last_frame = bytes([130] * 336)
+        session.local_board = Mock()
+    asyncio.run(game.observer.observe_board())
+    game.local.assert_called_once()
+    game.fallback.assert_not_called()
+    if early:
+        session.local_board.schedule.assert_called_once()
+        assert session.local_board.schedule.call_args.args == (frame,)
+        game.host.ctx.images.upload.assert_not_awaited()
+        game.host.push_message.assert_not_called()
+    else:
+        game.host.ctx.images.upload.assert_awaited_once_with(frame.jpeg, mime="image/jpeg", timeout=3.0)
+        assert not session.screen_observation.shared_id
+
+
+@pytest.mark.parametrize("issue", ["dark", "moved", "paused", "retired"])
+def test_failed_shared_check_does_not_start_a_second_capture_or_leak_pixels(game, issue):
+    def fail(*args, **kwargs):
+        if issue == "dark":
+            raise CaptureUnavailable(LookStatus.DARK_FRAME)
+        if issue == "moved":
+            game.api.foreground.return_value = Window(15, 18)
+        if issue == "paused":
+            game.session.set_mode("quiet")
+        if issue == "retired":
+            game.session.retire_capture()
+        return Frame(b"do-not-send", bytes(336), BOARD)
+
+    game.local.side_effect = fail
+    asyncio.run(game.observer.observe_board())
+    game.local.assert_called_once()
+    game.fallback.assert_not_called()
+    game.host.ctx.images.upload.assert_not_awaited()
+    game.host.push_message.assert_not_called()
+
+
+def test_direct_voice_comparison_keeps_only_fingerprints_and_never_sends_a_second_image(game):
+    asyncio.run(game.tools["jcc_coach"](source="shared", screen_context=OWN, snapshot={"gold": 37}))
+    game.local.assert_called_once_with("", game.session.capture_scope(), fingerprint_only=True)
+    game.fallback.assert_not_called()
+    game.host.ctx.images.upload.assert_not_awaited()
 
 
 @pytest.mark.parametrize("case", ["mouse", "hidden", "other_pid", "launcher", "other_role", "voice_off", "quiet"])

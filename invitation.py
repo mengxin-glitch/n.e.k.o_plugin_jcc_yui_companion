@@ -32,7 +32,7 @@ MATCH_CHANGE_TEXT = "检测到新的金铲铲游戏窗口。可以在陪伴面�
 INVITATION_HTML = f"""
 <strong>开金铲铲啦，这把要我陪你吗？</strong>
 <p>接受邀请会同时打开金铲铲战术面板。</p>
-<p>边看边聊会在空闲时约每 6 秒在本机识别前台棋盘，最长 90 分钟，可随时暂停。{VISION_NOTICE}</p>
+<p>边看边聊会在空闲时约每 6 秒在本机识别前台棋盘，最长 90 分钟，可随时暂停。遇到黑图时可能保持窗口捕获，Windows 会显示边框。{VISION_NOTICE}</p>
 <div class="choices">
   <button type="button" data-neko-action="watch">边看边聊</button>
   <button type="button" data-neko-action="accept">安静陪聊</button>

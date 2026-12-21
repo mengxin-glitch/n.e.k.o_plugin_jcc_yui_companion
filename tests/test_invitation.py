@@ -259,7 +259,7 @@ def test_invitation_to_game_exit_keeps_own_facts_and_delivers_each_event_once(mo
     monkeypatch.setattr(invitation, "windows_api", lambda: windows)
     monkeypatch.setattr(game_chat, "running_game", lambda _: ("jcc" if windows.current == BOARD else None, True))
     frames = iter(bytes([shade] * 336) for shade in (25, 80, 140))
-    monkeypatch.setattr(observation, "capture_game", lambda _: Frame(b"mock", next(frames), BOARD))
+    monkeypatch.setattr(observation, "capture_game", lambda path, scope: Frame(b"mock", next(frames), BOARD))
     monkeypatch.setattr(observation, "is_current_board_window", lambda *_: windows.current == BOARD)
     host = Mock()
     host.push_message.return_value = {"submitted": True}

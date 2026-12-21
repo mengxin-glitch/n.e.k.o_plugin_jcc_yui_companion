@@ -114,6 +114,8 @@ const chatModes = ["auto", "game", "daily"]
 
 
 
+
+
 function boardReadingStatus({ state, t }) {
   const local = _optionalChain([state, 'optionalAccess', _ => _.local_board])
   const age = _optionalChain([state, 'optionalAccess', _2 => _2.last_board_age])
@@ -227,65 +229,66 @@ function boardReadingStatus({ state, t }) {
   const mode = control ? _optionalChain([state, 'optionalAccess', _30 => _30.mode]) : undefined
   const gameChat = changeChatMode ? _optionalChain([state, 'optionalAccess', _31 => _31.game_chat]) : undefined
   const active = mode === "quiet" || mode === "watching"
-  const matchNeedsConfirmation = _optionalChain([state, 'optionalAccess', _32 => _32.match_needs_confirmation]) === true
-  const inviteToken = mode !== "watching" && !matchNeedsConfirmation && answerInvitation ? _optionalChain([state, 'optionalAccess', _33 => _33.launch_invitation]) : undefined
+  const capture = _optionalChain([state, 'optionalAccess', _32 => _32.capture_stats])
+  const matchNeedsConfirmation = _optionalChain([state, 'optionalAccess', _33 => _33.match_needs_confirmation]) === true
+  const inviteToken = mode !== "watching" && !matchNeedsConfirmation && answerInvitation ? _optionalChain([state, 'optionalAccess', _34 => _34.launch_invitation]) : undefined
   const canStartWatching = !matchNeedsConfirmation && (mode === "idle" || mode === "quiet")
-  const watchAction = inviteToken ? answerInvitation : canStartWatching && _optionalChain([state, 'optionalAccess', _34 => _34.vision_tokens, 'optionalAccess', _35 => _35.watch]) ? vision : undefined
-  const facts = _nullishCoalesce(_optionalChain([state, 'optionalAccess', _36 => _36.match_facts]), () => ( {}))
+  const watchAction = inviteToken ? answerInvitation : canStartWatching && _optionalChain([state, 'optionalAccess', _35 => _35.vision_tokens, 'optionalAccess', _36 => _36.watch]) ? vision : undefined
+  const facts = _nullishCoalesce(_optionalChain([state, 'optionalAccess', _37 => _37.match_facts]), () => ( {}))
   const statusTone = mode === "watching" ? "success" : mode === "quiet" ? "info" : "default"
-  const gameWindowStatus = _optionalChain([state, 'optionalAccess', _37 => _37.board_window_available])
+  const gameWindowStatus = _optionalChain([state, 'optionalAccess', _38 => _38.board_window_available])
     ? "panel.boardDetected"
-    : _optionalChain([state, 'optionalAccess', _38 => _38.game_detected])
+    : _optionalChain([state, 'optionalAccess', _39 => _39.game_detected])
       ? "panel.launcherDetected"
       : "panel.gameNotDetected"
-  const gameWindowTone = _optionalChain([state, 'optionalAccess', _39 => _39.board_window_available]) ? "success" : _optionalChain([state, 'optionalAccess', _40 => _40.game_detected]) ? "info" : "default"
-  const installation = _optionalChain([state, 'optionalAccess', _41 => _41.board_window_available]) ? undefined : _optionalChain([state, 'optionalAccess', _42 => _42.game_installation])
-  const installationTone = _optionalChain([installation, 'optionalAccess', _43 => _43.status]) === "board_available"
+  const gameWindowTone = _optionalChain([state, 'optionalAccess', _40 => _40.board_window_available]) ? "success" : _optionalChain([state, 'optionalAccess', _41 => _41.game_detected]) ? "info" : "default"
+  const installation = _optionalChain([state, 'optionalAccess', _42 => _42.board_window_available]) ? undefined : _optionalChain([state, 'optionalAccess', _43 => _43.game_installation])
+  const installationTone = _optionalChain([installation, 'optionalAccess', _44 => _44.status]) === "board_available"
     ? "success"
-    : _optionalChain([installation, 'optionalAccess', _44 => _44.status]) === "launcher_only" || _optionalChain([installation, 'optionalAccess', _45 => _45.status]) === "configured_missing" ? "warning" : "default"
-  const dedicatedUrl = !props.desktop && _optionalChain([state, 'optionalAccess', _46 => _46.dedicated_panel_available]) && _optionalChain([props, 'access', _47 => _47.host, 'optionalAccess', _48 => _48.origin])
+    : _optionalChain([installation, 'optionalAccess', _45 => _45.status]) === "launcher_only" || _optionalChain([installation, 'optionalAccess', _46 => _46.status]) === "configured_missing" ? "warning" : "default"
+  const dedicatedUrl = !props.desktop && _optionalChain([state, 'optionalAccess', _47 => _47.dedicated_panel_available]) && _optionalChain([props, 'access', _48 => _48.host, 'optionalAccess', _49 => _49.origin])
     ? new URL(`/plugin/${encodeURIComponent(props.plugin.id)}/ui/`, props.host.origin)
     : undefined
-  _optionalChain([dedicatedUrl, 'optionalAccess', _49 => _49.searchParams, 'access', _50 => _50.set, 'call', _51 => _51("locale", props.locale)])
+  _optionalChain([dedicatedUrl, 'optionalAccess', _50 => _50.searchParams, 'access', _51 => _51.set, 'call', _52 => _52("locale", props.locale)])
 
   let statusMessage = mode ? t(`mode.${mode}.hint`) : t("panel.startPlugin")
   if (matchNeedsConfirmation) {
-    statusMessage = _optionalChain([state, 'optionalAccess', _52 => _52.match_confirmation_round])
+    statusMessage = _optionalChain([state, 'optionalAccess', _53 => _53.match_confirmation_round])
       ? t("panel.confirmEarlierRound", { round: state.match_confirmation_round })
       : t("panel.confirmMatch")
   } else if (inviteToken) {
     statusMessage = t("panel.invite")
-  } else if (_optionalChain([state, 'optionalAccess', _53 => _53.waiting_for_board])) {
+  } else if (_optionalChain([state, 'optionalAccess', _54 => _54.waiting_for_board])) {
     statusMessage = t("panel.waitingForBoard")
-  } else if (_optionalChain([state, 'optionalAccess', _54 => _54.look_status])) {
+  } else if (_optionalChain([state, 'optionalAccess', _55 => _55.look_status])) {
     statusMessage = t(`look.${state.look_status}`, {
       role: _nullishCoalesce(state.role, () => ( "Yui")), defaultValue: t("panel.waitingForBoard"),
     })
     if (state.look_failed) statusMessage = t("look.failed", { message: statusMessage })
-  } else if (_optionalChain([state, 'optionalAccess', _55 => _55.look_pending]) || _optionalChain([state, 'optionalAccess', _56 => _56.look_feedback])) {
+  } else if (_optionalChain([state, 'optionalAccess', _56 => _56.look_pending]) || _optionalChain([state, 'optionalAccess', _57 => _57.look_feedback])) {
     statusMessage = _nullishCoalesce(state.look_feedback, () => ( t("panel.waitingForBoard")))
-  } else if (_optionalChain([state, 'optionalAccess', _57 => _57.local_board, 'optionalAccess', _58 => _58.status]) === "lobby") {
+  } else if (_optionalChain([state, 'optionalAccess', _58 => _58.local_board, 'optionalAccess', _59 => _59.status]) === "lobby") {
     statusMessage = t("panel.lobby")
-  } else if (_optionalChain([installation, 'optionalAccess', _59 => _59.status]) === "configured_missing") {
+  } else if (_optionalChain([installation, 'optionalAccess', _60 => _60.status]) === "configured_missing") {
     statusMessage = t("panel.installationHint.configured_missing")
-  } else if (mode === "idle" && _optionalChain([state, 'optionalAccess', _60 => _60.invite_on_launch]) && !state.board_window_available) {
-    statusMessage = _optionalChain([installation, 'optionalAccess', _61 => _61.status]) === "launcher_only"
+  } else if (mode === "idle" && _optionalChain([state, 'optionalAccess', _61 => _61.invite_on_launch]) && !state.board_window_available) {
+    statusMessage = _optionalChain([installation, 'optionalAccess', _62 => _62.status]) === "launcher_only"
       ? t("panel.installationHint.launcher_only")
       : t(state.game_detected ? "panel.waitingForBoardWindow" : "panel.waitingForGameWindow")
   }
 
   const monitorStatus = mode !== undefined && (
-    mode !== "idle" || _optionalChain([state, 'optionalAccess', _62 => _62.invite_on_launch]) === true || _optionalChain([state, 'optionalAccess', _63 => _63.look_pending]) === true || Boolean(_optionalChain([state, 'optionalAccess', _64 => _64.position_seconds]))
-    || Boolean(_optionalChain([state, 'optionalAccess', _65 => _65.look_status])) || _optionalChain([equipment, 'optionalAccess', _66 => _66.status]) === "checking" || matchNeedsConfirmation
-    || _optionalChain([gameChat, 'optionalAccess', _67 => _67.preference]) === "auto"
+    mode !== "idle" || _optionalChain([state, 'optionalAccess', _63 => _63.invite_on_launch]) === true || _optionalChain([state, 'optionalAccess', _64 => _64.look_pending]) === true || Boolean(_optionalChain([state, 'optionalAccess', _65 => _65.position_seconds]))
+    || Boolean(_optionalChain([state, 'optionalAccess', _66 => _66.look_status])) || _optionalChain([equipment, 'optionalAccess', _67 => _67.status]) === "checking" || matchNeedsConfirmation
+    || _optionalChain([gameChat, 'optionalAccess', _68 => _68.preference]) === "auto"
   )
-  const installationStatus = _optionalChain([state, 'optionalAccess', _68 => _68.game_installation, 'optionalAccess', _69 => _69.status])
-  const gameDiagnostic = _optionalChain([state, 'optionalAccess', _70 => _70.board_window_available])
+  const installationStatus = _optionalChain([state, 'optionalAccess', _69 => _69.game_installation, 'optionalAccess', _70 => _70.status])
+  const gameDiagnostic = _optionalChain([state, 'optionalAccess', _71 => _71.board_window_available])
     ? {
         key: "game", label: t("panel.diagnostic.game"), tone: "success",
         status: t("panel.diagnostic.game.boardReady"), detail: t("panel.diagnostic.game.boardReadyHint"),
       }
-    : _optionalChain([state, 'optionalAccess', _71 => _71.game_detected])
+    : _optionalChain([state, 'optionalAccess', _72 => _72.game_detected])
       ? {
           key: "game", label: t("panel.diagnostic.game"), tone: "info",
           status: t("panel.diagnostic.game.launcher"), detail: t("panel.diagnostic.game.enterMatch"),
@@ -316,8 +319,8 @@ function boardReadingStatus({ state, t }) {
                   : t("panel.diagnostic.game.startHint"),
               }
   const boardDiagnostic = boardReadingStatus(props)
-  const voiceConnection = _optionalChain([state, 'optionalAccess', _72 => _72.voice, 'optionalAccess', _73 => _73.connection])
-  const voiceActivity = _optionalChain([state, 'optionalAccess', _74 => _74.voice, 'optionalAccess', _75 => _75.activity]) && state.voice.activity !== "idle"
+  const voiceConnection = _optionalChain([state, 'optionalAccess', _73 => _73.voice, 'optionalAccess', _74 => _74.connection])
+  const voiceActivity = _optionalChain([state, 'optionalAccess', _75 => _75.voice, 'optionalAccess', _76 => _76.activity]) && state.voice.activity !== "idle"
     ? t(`panel.voiceActivity.${state.voice.activity}`, { defaultValue: t("panel.diagnostic.voice.noActivity") })
     : undefined
   const voiceDiagnostic = {
@@ -336,18 +339,18 @@ function boardReadingStatus({ state, t }) {
           : voiceConnection === "unknown" || !voiceConnection
             ? t("panel.diagnostic.voice.unknownHint")
             : _nullishCoalesce(voiceActivity, () => ( t("panel.diagnostic.voice.noActivity"))),
-    note: _optionalChain([state, 'optionalAccess', _76 => _76.voice, 'optionalAccess', _77 => _77.receipts]) === false && !(state.mode === "watching" && voiceConnection === "connected")
+    note: _optionalChain([state, 'optionalAccess', _77 => _77.voice, 'optionalAccess', _78 => _78.receipts]) === false && !(state.mode === "watching" && voiceConnection === "connected")
       ? t("panel.diagnostic.voice.receiptsMissingShort")
       : undefined,
   }
-  const tacticalTipsMuted = _nullishCoalesce(_optionalChain([narrationSettings, 'optionalAccess', _78 => _78.muted_events, 'access', _79 => _79.includes, 'call', _80 => _80("tactical_tip")]), () => ( false))
+  const tacticalTipsMuted = _nullishCoalesce(_optionalChain([narrationSettings, 'optionalAccess', _79 => _79.muted_events, 'access', _80 => _80.includes, 'call', _81 => _81("tactical_tip")]), () => ( false))
   const narrationDiagnostic = mode !== "watching"
     ? {
         key: "narration", label: t("panel.diagnostic.narration"), tone: "info",
         status: t("panel.diagnostic.narration.notWatching"),
         detail: t("panel.diagnostic.narration.notWatchingHint"),
       }
-    : _optionalChain([narrationSettings, 'optionalAccess', _81 => _81.preview])
+    : _optionalChain([narrationSettings, 'optionalAccess', _82 => _82.preview])
       ? {
           key: "narration", label: t("panel.diagnostic.narration"), tone: "info",
           status: t("panel.diagnostic.narration.preview"),
@@ -365,7 +368,7 @@ function boardReadingStatus({ state, t }) {
             status: t("panel.diagnostic.narration.muted"),
             detail: t("panel.diagnostic.narration.mutedHint"),
           }
-        : voiceConnection === "connected" && _optionalChain([state, 'optionalAccess', _82 => _82.voice, 'optionalAccess', _83 => _83.receipts]) !== true
+        : voiceConnection === "connected" && _optionalChain([state, 'optionalAccess', _83 => _83.voice, 'optionalAccess', _84 => _84.receipts]) !== true
           ? {
               key: "narration", label: t("panel.diagnostic.narration"), tone: "warning",
               status: t("panel.diagnostic.narration.receiptsMissing"),
@@ -385,13 +388,13 @@ function boardReadingStatus({ state, t }) {
   const dedicatedPanelDiagnostic = {
     key: "panel",
     label: t("panel.diagnostic.panel"),
-    tone: _optionalChain([state, 'optionalAccess', _84 => _84.dedicated_panel_available]) ? "success" : _optionalChain([state, 'optionalAccess', _85 => _85.dedicated_panel_available]) === false ? "warning" : "default",
-    status: _optionalChain([state, 'optionalAccess', _86 => _86.dedicated_panel_available])
+    tone: _optionalChain([state, 'optionalAccess', _85 => _85.dedicated_panel_available]) ? "success" : _optionalChain([state, 'optionalAccess', _86 => _86.dedicated_panel_available]) === false ? "warning" : "default",
+    status: _optionalChain([state, 'optionalAccess', _87 => _87.dedicated_panel_available])
       ? t("panel.diagnostic.panel.registered")
-      : _optionalChain([state, 'optionalAccess', _87 => _87.dedicated_panel_available]) === false
+      : _optionalChain([state, 'optionalAccess', _88 => _88.dedicated_panel_available]) === false
         ? t("panel.diagnostic.panel.unavailable")
         : t("panel.diagnostic.panel.unknown"),
-    detail: _optionalChain([state, 'optionalAccess', _88 => _88.dedicated_panel_available])
+    detail: _optionalChain([state, 'optionalAccess', _89 => _89.dedicated_panel_available])
       ? t("panel.diagnostic.panel.registeredHint")
       : t("panel.diagnostic.panel.unavailableHint"),
   }
@@ -400,7 +403,7 @@ function boardReadingStatus({ state, t }) {
   const clearError = () => setError("")
   const personaLabel = (persona) => t(`persona.${persona.id}.label`, { defaultValue: persona.label })
   const sourceLabel = (source) => t(`panel.source.${source}`, { defaultValue: source })
-  const latestFact = Object.values(_nullishCoalesce(_optionalChain([state, 'optionalAccess', _89 => _89.match_fact_provenance]), () => ( {})))
+  const latestFact = Object.values(_nullishCoalesce(_optionalChain([state, 'optionalAccess', _90 => _90.match_fact_provenance]), () => ( {})))
     .sort((left, right) => left.age_seconds - right.age_seconds)[0]
   // Show check times in the plugin language rather than the browser default.
   const formatTime = (value) => {
@@ -443,9 +446,9 @@ function boardReadingStatus({ state, t }) {
       } finally {
         refreshing = false
       }
-    }, _optionalChain([state, 'optionalAccess', _90 => _90.position_seconds]) ? 1000 : 2000)
+    }, _optionalChain([state, 'optionalAccess', _91 => _91.position_seconds]) ? 1000 : 2000)
     return () => clearInterval(timer)
-  }, [props.api, monitorStatus, props.desktop, Boolean(_optionalChain([state, 'optionalAccess', _91 => _91.position_seconds]))])
+  }, [props.api, monitorStatus, props.desktop, Boolean(_optionalChain([state, 'optionalAccess', _92 => _92.position_seconds]))])
 
   async function toggleFocusMode() {
     clearError()
@@ -473,7 +476,7 @@ function boardReadingStatus({ state, t }) {
                 , gameChat && (
                   h(_pluginui.StatusBadge, { tone: gameChat.active ? "info" : "default",}
                     , t(gameChat.active ? "gameChat.activeGame" : "gameChat.activeDaily")
-                    , gameChat.active && _optionalChain([gameChat, 'access', _92 => _92.game, 'optionalAccess', _93 => _93.name]) && ` · ${gameChat.game.name}`
+                    , gameChat.active && _optionalChain([gameChat, 'access', _93 => _93.game, 'optionalAccess', _94 => _94.name]) && ` · ${gameChat.game.name}`
                   )
                 )
                 , h(_pluginui.StatusBadge, { tone: gameWindowTone,}
@@ -484,12 +487,12 @@ function boardReadingStatus({ state, t }) {
                     , t(`panel.installation.${installation.status}`)
                   )
                 )
-                , _optionalChain([state, 'optionalAccess', _94 => _94.position_seconds]) || _optionalChain([state, 'optionalAccess', _95 => _95.position_active])
+                , _optionalChain([state, 'optionalAccess', _95 => _95.position_seconds]) || _optionalChain([state, 'optionalAccess', _96 => _96.position_active])
                   ? h(_pluginui.StatusBadge, { tone: "info",}, t("panel.moving"))
-                  : _optionalChain([state, 'optionalAccess', _96 => _96.mouse_passthrough]) && h(_pluginui.StatusBadge, { tone: "success",}
+                  : _optionalChain([state, 'optionalAccess', _97 => _97.mouse_passthrough]) && h(_pluginui.StatusBadge, { tone: "success",}
                       , t(state.mouse_always_pass ? "panel.mouseReady" : "panel.dragReady")
                     )
-                , _optionalChain([state, 'optionalAccess', _97 => _97.role]) && h(_pluginui.Text, null, t("panel.role", { role: state.role }))
+                , _optionalChain([state, 'optionalAccess', _98 => _98.role]) && h(_pluginui.Text, null, t("panel.role", { role: state.role }))
               )
               , h(_pluginui.Inline, { gap: 8, wrap: true,}
                 , dedicatedUrl && floating && h(_pluginui.ActionButton, { action: floating, values: { action: "open" }, onResult: clearError, onError: showError,}
@@ -523,13 +526,31 @@ function boardReadingStatus({ state, t }) {
                 ))
               )
             )
-            , _optionalChain([state, 'optionalAccess', _98 => _98.watch_expired]) && mode === "quiet" && (
+            , control && typeof _optionalChain([state, 'optionalAccess', _99 => _99.plain_capture_only]) === "boolean" && (
+              h(_pluginui.Stack, { gap: 6,}
+                , h(_pluginui.Inline, { gap: 8, wrap: true,}
+                  , h(_pluginui.ActionButton, { action: control, values: { action: state.plain_capture_only ? "capture_auto" : "capture_plain" },
+                    onResult: clearError, onError: showError,}
+                    , t(state.plain_capture_only ? "panel.captureAuto" : "panel.capturePlain")
+                  )
+                  , _optionalChain([capture, 'optionalAccess', _100 => _100.active]) && h(_pluginui.StatusBadge, { tone: "info",}, t("panel.captureActive"))
+                )
+                , h(_pluginui.Text, null, t(state.plain_capture_only ? "panel.capturePlainHint" : "panel.captureAutoHint"))
+                , capture && (capture.ordinary > 0 || capture.dark > 0 || capture.opened > 0) && (
+                  h(_pluginui.Text, null, t("panel.captureStats", {
+                    ordinary: capture.ordinary, dark: capture.dark, opened: capture.opened,
+                    reused: capture.reused, ms: capture.last_ms,
+                  }))
+                )
+              )
+            )
+            , _optionalChain([state, 'optionalAccess', _101 => _101.watch_expired]) && mode === "quiet" && (
               h(_pluginui.Alert, { tone: "info", message: t("panel.watchExpired"),} )
             )
-            , _optionalChain([state, 'optionalAccess', _99 => _99.mouse_passthrough_issue]) && (
+            , _optionalChain([state, 'optionalAccess', _102 => _102.mouse_passthrough_issue]) && (
               h(_pluginui.Alert, { tone: "warning", message: t(`mouse.${state.mouse_passthrough_issue}`),} )
             )
-            , (watchAction || active) && !_optionalChain([state, 'optionalAccess', _100 => _100.vision_acknowledged]) && (
+            , (watchAction || active) && !_optionalChain([state, 'optionalAccess', _103 => _103.vision_acknowledged]) && (
               h(_pluginui.Alert, { tone: "info", message: t("panel.visionNotice"),} )
             )
 
@@ -537,7 +558,7 @@ function boardReadingStatus({ state, t }) {
               , watchAction && (
                 h(_pluginui.ActionButton, {
                   action: watchAction,
-                  values: inviteToken ? { token: inviteToken, decision: "watch", show_panel: true } : { action: "watch", token: _optionalChain([state, 'optionalAccess', _101 => _101.vision_tokens, 'optionalAccess', _102 => _102.watch]) },
+                  values: inviteToken ? { token: inviteToken, decision: "watch", show_panel: true } : { action: "watch", token: _optionalChain([state, 'optionalAccess', _104 => _104.vision_tokens, 'optionalAccess', _105 => _105.watch]) },
                   confirm: inviteToken ? undefined : t("panel.watchConfirm"),
                   tone: "primary",
                   onResult: clearError,
@@ -573,7 +594,7 @@ function boardReadingStatus({ state, t }) {
               )
               , control && active && !inviteToken && !matchNeedsConfirmation && (
                 h(Fragment, null
-                  , vision && _optionalChain([state, 'optionalAccess', _103 => _103.vision_tokens, 'optionalAccess', _104 => _104.look]) && (
+                  , vision && _optionalChain([state, 'optionalAccess', _106 => _106.vision_tokens, 'optionalAccess', _107 => _107.look]) && (
                     h(_pluginui.ActionButton, {
                       action: vision,
                       values: { action: "look", token: state.vision_tokens.look },
@@ -610,7 +631,7 @@ function boardReadingStatus({ state, t }) {
                   )
                 )
               )
-              , control && _optionalChain([state, 'optionalAccess', _105 => _105.mouse_assist]) && (state.mouse_always_pass || state.position_seconds) && !state.mouse_passthrough_issue && (
+              , control && _optionalChain([state, 'optionalAccess', _108 => _108.mouse_assist]) && (state.mouse_always_pass || state.position_seconds) && !state.mouse_passthrough_issue && (
                 h(_pluginui.ActionButton, {
                   action: control,
                   values: { action: state.position_seconds ? "finish_position" : "adjust_position" },
@@ -636,7 +657,7 @@ function boardReadingStatus({ state, t }) {
                   , t(state.mouse_assist && !state.mouse_always_pass ? "panel.passMouse" : "panel.autoMouse")
                 )
               )
-              , control && _optionalChain([state, 'optionalAccess', _106 => _106.mouse_assist]) && !state.position_seconds && (
+              , control && _optionalChain([state, 'optionalAccess', _109 => _109.mouse_assist]) && !state.position_seconds && (
                 h(_pluginui.ActionButton, {
                   action: control,
                   values: { action: "restore_mouse" },
@@ -695,7 +716,7 @@ function boardReadingStatus({ state, t }) {
           )
         )
 
-        , _optionalChain([state, 'optionalAccess', _107 => _107.voice]) && !state.voice.receipts && state.mode === "watching" && state.voice.connection === "connected" && (
+        , _optionalChain([state, 'optionalAccess', _110 => _110.voice]) && !state.voice.receipts && state.mode === "watching" && state.voice.connection === "connected" && (
           h('div', { className: "jcc-voice-status", role: "status",}
             , h(_pluginui.Text, null, t("panel.voiceWatchHelp"))
           )
@@ -705,15 +726,15 @@ function boardReadingStatus({ state, t }) {
             , h(_pluginui.ActionButton, { action: localTest, values: {}, tone: "default", onResult: clearError, onError: showError,}
               , t("panel.localTest")
             )
-            , _optionalChain([state, 'optionalAccess', _108 => _108.local_test]) === "ready" && h(_pluginui.StatusBadge, { tone: "success",}, t("panel.localReady"))
-            , _optionalChain([state, 'optionalAccess', _109 => _109.figure_model]) === "ready" && h(_pluginui.StatusBadge, { tone: "success",}, t("panel.figureReady"))
-            , _optionalChain([state, 'optionalAccess', _110 => _110.figure_model]) === "unavailable" && h(_pluginui.StatusBadge, { tone: "warning",}, t("panel.figureFailed"))
-            , _optionalChain([state, 'optionalAccess', _111 => _111.local_test]) === "failed" && h(_pluginui.StatusBadge, { tone: "warning",}, t("panel.localFailed"))
-            , _optionalChain([state, 'optionalAccess', _112 => _112.local_test]) === "backend_missing" && h(_pluginui.StatusBadge, { tone: "warning",}, t("panel.localBackendMissing"))
-            , _optionalChain([state, 'optionalAccess', _113 => _113.local_test]) === "checking" && h(_pluginui.Text, null, t("panel.localChecking"))
+            , _optionalChain([state, 'optionalAccess', _111 => _111.local_test]) === "ready" && h(_pluginui.StatusBadge, { tone: "success",}, t("panel.localReady"))
+            , _optionalChain([state, 'optionalAccess', _112 => _112.figure_model]) === "ready" && h(_pluginui.StatusBadge, { tone: "success",}, t("panel.figureReady"))
+            , _optionalChain([state, 'optionalAccess', _113 => _113.figure_model]) === "unavailable" && h(_pluginui.StatusBadge, { tone: "warning",}, t("panel.figureFailed"))
+            , _optionalChain([state, 'optionalAccess', _114 => _114.local_test]) === "failed" && h(_pluginui.StatusBadge, { tone: "warning",}, t("panel.localFailed"))
+            , _optionalChain([state, 'optionalAccess', _115 => _115.local_test]) === "backend_missing" && h(_pluginui.StatusBadge, { tone: "warning",}, t("panel.localBackendMissing"))
+            , _optionalChain([state, 'optionalAccess', _116 => _116.local_test]) === "checking" && h(_pluginui.Text, null, t("panel.localChecking"))
           )
         )
-        , _optionalChain([state, 'optionalAccess', _114 => _114.live]) && (
+        , _optionalChain([state, 'optionalAccess', _117 => _117.live]) && (
           h('details', { className: "jcc-call-history",}
             , h('summary', null
               , t("panel.toolActivity"), " · "  , state.live.in_progress
@@ -755,7 +776,7 @@ function boardReadingStatus({ state, t }) {
           )
         )
 
-        , _optionalChain([state, 'optionalAccess', _115 => _115.recent_events]) && state.recent_events.length > 0 && (
+        , _optionalChain([state, 'optionalAccess', _118 => _118.recent_events]) && state.recent_events.length > 0 && (
           h(_pluginui.Card, null
             , h(_pluginui.Stack, { gap: 8,}
               , h(_pluginui.Inline, { gap: 8, align: "center", justify: "space-between", wrap: true,}
@@ -783,7 +804,7 @@ function boardReadingStatus({ state, t }) {
                 , h(_pluginui.Heading, null, t("panel.eventNarration"))
                 , h(_pluginui.StatusBadge, { tone: narration.pending_count ? "info" : "default",}
                   , t(
-                    `panel.eventNarration.${_nullishCoalesce(_optionalChain([narration, 'access', _116 => _116.last_decision, 'optionalAccess', _117 => _117.action]), () => ( "idle"))}`,
+                    `panel.eventNarration.${_nullishCoalesce(_optionalChain([narration, 'access', _119 => _119.last_decision, 'optionalAccess', _120 => _120.action]), () => ( "idle"))}`,
                     { defaultValue: t("panel.eventNarration.idle") },
                   )
                 )
@@ -818,7 +839,7 @@ function boardReadingStatus({ state, t }) {
                     , h(_pluginui.Text, null, t("panel.narrationPreviewHint"))
                   )
                   , h(_pluginui.Inline, { gap: 8, wrap: true,}
-                    , _optionalChain([narration, 'access', _118 => _118.event_types, 'optionalAccess', _119 => _119.map, 'call', _120 => _120((event) => {
+                    , _optionalChain([narration, 'access', _121 => _121.event_types, 'optionalAccess', _122 => _122.map, 'call', _123 => _123((event) => {
                       const enabled = !narrationSettings.muted_events.includes(event)
                       return (
                         h(_pluginui.ActionButton, {
@@ -842,7 +863,7 @@ function boardReadingStatus({ state, t }) {
           )
         )
 
-        , invitation && typeof _optionalChain([state, 'optionalAccess', _121 => _121.invite_on_launch]) === "boolean" && (
+        , invitation && typeof _optionalChain([state, 'optionalAccess', _124 => _124.invite_on_launch]) === "boolean" && (
           h(_pluginui.Card, null
             , h(_pluginui.Inline, { gap: 12, wrap: true, align: "center", justify: "space-between",}
               , h(_pluginui.Stack, { gap: 4,}
@@ -892,7 +913,7 @@ function boardReadingStatus({ state, t }) {
         , h(_pluginui.Card, null
           , h(_pluginui.Stack, { gap: 8,}
             , h(_pluginui.Heading, null, t("panel.dataTitle"))
-            , _optionalChain([state, 'optionalAccess', _122 => _122.catalogue])
+            , _optionalChain([state, 'optionalAccess', _125 => _125.catalogue])
               ? h(_pluginui.Text, null, t(state.catalogue.stale ? "panel.catalogueStale" : "panel.catalogueVersion", {
                   season: state.catalogue.season,
                   version: state.catalogue.version,
@@ -903,7 +924,7 @@ function boardReadingStatus({ state, t }) {
               version: _nullishCoalesce(equipment.version, () => ( "")),
               time: formatTime(equipment.checked_at),
             }))
-            , control && _optionalChain([state, 'optionalAccess', _123 => _123.catalogue, 'optionalAccess', _124 => _124.issues, 'optionalAccess', _125 => _125.filter, 'call', _126 => _126(({ resource }) => resource !== "equipurl"), 'access', _127 => _127.map, 'call', _128 => _128((issue) => (
+            , control && _optionalChain([state, 'optionalAccess', _126 => _126.catalogue, 'optionalAccess', _127 => _127.issues, 'optionalAccess', _128 => _128.filter, 'call', _129 => _129(({ resource }) => resource !== "equipurl"), 'access', _130 => _130.map, 'call', _131 => _131((issue) => (
               h(_pluginui.Text, { key: issue.resource,}, t(
                 issue.status === "stale" && issue.checked_at ? "panel.catalogueTableStale" : "panel.catalogueTableUnavailable",
                 {

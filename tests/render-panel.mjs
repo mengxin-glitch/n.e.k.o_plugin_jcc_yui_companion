@@ -32,6 +32,8 @@ function context(id, locale, messages) {
   const state = main ? {
     role: "YUI", mode: "quiet", mouse_assist: true, game_installation: { status: "board_available" },
     game_detected: true, board_window_available: true, dedicated_panel_available: true,
+    plain_capture_only: false,
+    capture_stats: { active: true, ordinary: 0, dark: 1, opened: 1, reused: 8, last_ms: 62 },
     last_board_source: "shared", last_board_age: 3,
     local_board: {
       status: "read", age: 3, round: "4-1", gold: 38, health: 63,
@@ -118,7 +120,10 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
             states.main.state.mode = body.args.decision === "watch" ? "watching" : "quiet";
             delete states.main.state.launch_invitation;
           } else if (action === "companion_control") {
-            if (body.args.action === "adjust_position") states.main.state.position_seconds = 20;
+            if (["capture_auto", "capture_plain"].includes(body.args.action)) {
+              states.main.state.plain_capture_only = body.args.action === "capture_plain";
+              delete states.main.state.capture_stats;
+            } else if (body.args.action === "adjust_position") states.main.state.position_seconds = 20;
             else if (body.args.action === "finish_position") delete states.main.state.position_seconds;
             else if (body.args.action === "pass_mouse") states.main.state.mouse_always_pass = true;
             else if (body.args.action === "auto_mouse") {
@@ -452,6 +457,15 @@ for (const [locale, width] of [["zh-CN", 1280], ["en", 390]]) {
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
       await page.locator(".jcc-nav-button").filter({ hasText: messages["desktop.companion"] }).click();
       assert.deepEqual(acceptedInvitations, ["watch"]);
+      await page.getByText(messages["panel.captureActive"], { exact: true }).waitFor();
+      await page.getByText(messages["panel.captureStats"].replace("{ordinary}", "0").replace("{dark}", "1")
+        .replace("{opened}", "1").replace("{reused}", "8").replace("{ms}", "62"), { exact: true }).waitFor();
+      await page.getByText(messages["panel.capturePlain"], { exact: true }).click();
+      await page.getByText(messages["panel.capturePlainHint"], { exact: true }).waitFor();
+      assert.equal(await page.getByText(messages["panel.captureActive"], { exact: true }).count(), 0);
+      await page.getByText(messages["panel.captureAuto"], { exact: true }).click();
+      await page.getByText(messages["panel.captureAutoHint"], { exact: true }).waitFor();
+      assert.equal(states.main.state.mode, "watching");
       const diagnostics = page.locator(".jcc-runtime-diagnostics");
       const narrationDiagnostic = diagnostics.locator(".jcc-diagnostic").filter({
         hasText: messages["panel.diagnostic.narration"],

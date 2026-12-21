@@ -167,18 +167,27 @@ def register_tools(
     async def advisor_reply(**arguments):
         return chat_result(await references.advise(**arguments))
 
+    def video_context(arguments: dict) -> tuple:
+        # The same spoken request ("this lineup") can refer to different boards between turns.
+        query = arguments.get("query")
+        if isinstance(query, str) and query.strip():
+            return "explicit", " ".join(query.split())[:40]
+        with session.lock:
+            if session.match_needs_confirmation:
+                return session.match_generation, None
+            target = session.shop_target() if session.shop_target else None
+            if target and target.get("name"):
+                return session.match_generation, target["name"][:40]
+            facts, _ = session.match.advice_view(time.monotonic())
+            names = list(facts.get("targets", ()))
+            names.extend(member["name"] for member in facts.get("board", ())
+                         if isinstance(member, dict) and member.get("name"))
+            return session.match_generation, " ".join(list(dict.fromkeys(names))[:3])[:40]
+
     async def videos_reply(query: str = "", **_):
-        query = " ".join(query.split())[:40] if isinstance(query, str) else ""
-        if not query:
-            with session.lock:
-                facts, _ = session.match.advice_view(time.monotonic())
-                targets = list(facts.get("targets", ()))
-                board = [
-                    member.get("name", "")
-                    for member in facts.get("board", ())
-                    if isinstance(member, dict) and member.get("name")
-                ]
-            query = " ".join(dict.fromkeys(targets + board)[:3])
+        _, query = video_context({"query": query})
+        if query is None:
+            return {"status": "match_confirmation", "message": "请先确认是新一局还是继续刚才那局，或直接说出想找的阵容。"}
         if not query:
             return {
                 "status": "query_required",
@@ -260,7 +269,7 @@ def register_tools(
         parameters=VIDEOS_PARAMETERS,
         handler=live.wrap(
             VIDEOS_TOOL, videos_reply, budget=READ_ONLY_BUDGET_SECONDS,
-            parameters=VIDEOS_PARAMETERS, cache_version=reference_version,
+            parameters=VIDEOS_PARAMETERS, cache_context=video_context, cache_version=reference_version,
         ),
         timeout=14,
         role=session.role,

@@ -58,6 +58,8 @@ type CompanionState = {
   look_failed?: boolean
   look_feedback?: string
   vision_acknowledged?: boolean
+  plain_capture_only?: boolean
+  capture_stats?: { active: boolean; ordinary: number; dark: number; opened: number; reused: number; last_ms: number }
   local_test?: string
   figure_model?: string
   local_board?: {
@@ -218,6 +220,7 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
   const mode = control ? state?.mode : undefined
   const gameChat = changeChatMode ? state?.game_chat : undefined
   const active = mode === "quiet" || mode === "watching"
+  const capture = state?.capture_stats
   const matchNeedsConfirmation = state?.match_needs_confirmation === true
   const inviteToken = mode !== "watching" && !matchNeedsConfirmation && answerInvitation ? state?.launch_invitation : undefined
   const canStartWatching = !matchNeedsConfirmation && (mode === "idle" || mode === "quiet")
@@ -514,6 +517,24 @@ export default function Panel(props: PluginSurfaceProps<CompanionState> & { desk
                 ))}
               </div>
             </section>
+            {control && typeof state?.plain_capture_only === "boolean" && (
+              <Stack gap={6}>
+                <Inline gap={8} wrap>
+                  <ActionButton action={control} values={{ action: state.plain_capture_only ? "capture_auto" : "capture_plain" }}
+                    onResult={clearError} onError={showError}>
+                    {t(state.plain_capture_only ? "panel.captureAuto" : "panel.capturePlain")}
+                  </ActionButton>
+                  {capture?.active && <StatusBadge tone="info">{t("panel.captureActive")}</StatusBadge>}
+                </Inline>
+                <Text>{t(state.plain_capture_only ? "panel.capturePlainHint" : "panel.captureAutoHint")}</Text>
+                {capture && (capture.ordinary > 0 || capture.dark > 0 || capture.opened > 0) && (
+                  <Text>{t("panel.captureStats", {
+                    ordinary: capture.ordinary, dark: capture.dark, opened: capture.opened,
+                    reused: capture.reused, ms: capture.last_ms,
+                  })}</Text>
+                )}
+              </Stack>
+            )}
             {state?.watch_expired && mode === "quiet" && (
               <Alert tone="info" message={t("panel.watchExpired")} />
             )}

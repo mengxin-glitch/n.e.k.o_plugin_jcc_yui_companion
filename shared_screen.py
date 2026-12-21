@@ -10,9 +10,10 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from .capture import Window, capture_game, is_board_target, windows_api
+from .capture import CaptureUnavailable, Frame, Window, capture_game, is_board_target, windows_api
 from .host_ports import main_port
 from .voice_status import connection_state, read_connection
+from .window_capture import WindowCapture
 
 MAX_FRAME_AGE = 5.0
 READ_TIMEOUT = 0.35
@@ -27,6 +28,14 @@ class SharedBoard:
     fingerprint: bytes
     window: Window
     jpeg: bytes = field(default=b"", repr=False)
+
+
+@dataclass
+class WindowCheck:
+    """One observation only. The fallback is always from the verified local game window."""
+    attempted: bool = False
+    frame: Frame | None = field(default=None, repr=False)
+    observed_at: float = 0.0
 
 
 def frame_reader(host):
@@ -82,7 +91,8 @@ def major_change(current: bytes, previous: bytes | None) -> bool:
 
 
 async def read_shared_board(host, role: str, path: str, pid: int | None, *, since: float,
-                            authorized: Callable[[], bool]) -> SharedBoard | None:
+                            authorized: Callable[[], bool], scope: WindowCapture,
+                            check: WindowCheck | None = None) -> SharedBoard | None:
     """Only inspect an authorized, recent screen frame. Never forward the received pixels."""
     try:
         read = frame_reader(host)
@@ -126,14 +136,24 @@ async def read_shared_board(host, role: str, path: str, pid: int | None, *, sinc
         fingerprint = await asyncio.to_thread(_fingerprint, record.image_base64)
         if not fingerprint or not still_authorized() or foreground_board(path, pid) != window:
             return None
-        local = await asyncio.to_thread(capture_game, path, fingerprint_only=True)
-        if local is None or local.window != window or not matches_board(fingerprint, local.fingerprint):
+        if check is not None:
+            check.attempted = True
+        local = await asyncio.to_thread(capture_game, path, scope, fingerprint_only=check is None)
+        if (local is None or local.window != window or not still_authorized()
+                or foreground_board(path, pid) != window or not scope.allowed(window)):
             return None
         age = time.time() - record.captured_at
-        if not 0 <= age <= MAX_FRAME_AGE or not still_authorized() or foreground_board(path, pid) != window:
+        if not 0 <= age <= MAX_FRAME_AGE or not matches_board(fingerprint, local.fingerprint):
+            if check is not None and local.jpeg:
+                check.frame = local
+                check.observed_at = time.monotonic()
             return None
         return SharedBoard(record.frame_id, time.monotonic() - age, fingerprint, window,
                            base64.b64decode(record.image_base64, validate=True))
+    except CaptureUnavailable:
+        if check is not None:
+            raise
+        return None
     except Exception as error:
         # This interface is optional in older hosts. Never log image data or exception text.
         host.logger.debug(f"金铲铲共享画面暂不可用（{type(error).__name__}）")

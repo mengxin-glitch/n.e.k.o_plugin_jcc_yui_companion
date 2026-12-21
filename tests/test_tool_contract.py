@@ -1,6 +1,7 @@
 import asyncio
 import re
 import threading
+import time
 from inspect import signature
 from string import Formatter
 from unittest.mock import AsyncMock, Mock
@@ -11,6 +12,7 @@ from plugin.plugins.jcc_yui_companion.coach import MatchCoach
 from plugin.plugins.jcc_yui_companion.companion import CompanionSession
 from plugin.plugins.jcc_yui_companion.personas import PERSONAS
 from plugin.plugins.jcc_yui_companion.reference_queries import ReferenceQueries
+from plugin.plugins.jcc_yui_companion.tactics import TacticsPanel
 from plugin.plugins.jcc_yui_companion.tool_registration import register_tools
 from plugin.sdk.plugin import NekoPluginBase
 
@@ -237,6 +239,67 @@ def test_advisor_cache_never_answers_across_a_new_match_or_the_confirmation_gate
         # A pending new match must reach the advisor instead of a cached answer.
         assert (await handler(topic="craft"))["status"] == "match_confirmation"
         assert len(calls) == 2
+
+    asyncio.run(check())
+
+
+def test_spoken_video_request_uses_selected_lineup_or_current_unique_units_only(monkeypatch):
+    host = Mock()
+    session = CompanionSession(host)
+    references = ReferenceQueries(session)
+    panel = TacticsPanel(session, references)
+    search = AsyncMock(return_value={"status": "ok", "videos": []})
+    monkeypatch.setattr(tool_registration.BilibiliSearch, "search", search)
+    register_tools(host, session, references, MatchCoach(session, references, host.logger))
+    video = next(c.kwargs["handler"] for c in host.register_llm_tool.call_args_list if c.kwargs["name"] == "jcc_videos")
+
+    async def check():
+        assert (await video())["status"] == "query_required"
+        search.assert_not_awaited()
+        session.match.update({"targets": ("金克丝",), "board": tuple(
+            {"name": name} for name in ("布隆", "金克丝", "安妮", "梅尔")
+        )}, "player", time.monotonic())
+        assert (await video())["status"] == "ok"
+        search.assert_awaited_once_with("金克丝 布隆 安妮")
+        panel.target = session.match_id, {"name": "测试阵容", "lineup_id": "7"}
+        await video(query="   ")
+        search.assert_awaited_with("测试阵容")
+        session.require_match_confirmation()
+        assert (await video())["status"] == "match_confirmation"
+        assert search.await_count == 2
+        await video(query="  扎克   教学 ")
+        search.assert_awaited_with("扎克 教学")
+        session.reset_match()
+        assert (await video())["status"] == "query_required"
+        assert search.await_count == 3
+
+    asyncio.run(check())
+
+
+def test_delayed_video_for_an_old_lineup_is_never_reused_for_a_new_question(monkeypatch):
+    host = Mock()
+    session = CompanionSession(host)
+    references = ReferenceQueries(session)
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def search(self, query):
+        if query == "安妮":
+            started.set()
+            await release.wait()
+        return {"status": "ok", "keyword": query}
+
+    monkeypatch.setattr(tool_registration.BilibiliSearch, "search", search)
+    register_tools(host, session, references, MatchCoach(session, references, host.logger))
+    video = next(c.kwargs["handler"] for c in host.register_llm_tool.call_args_list if c.kwargs["name"] == "jcc_videos")
+
+    async def check():
+        session.match.update({"targets": ("安妮",)}, "player", time.monotonic())
+        first = asyncio.create_task(video())
+        await asyncio.wait_for(started.wait(), 1)
+        session.match.update({"targets": ("布隆",)}, "player", time.monotonic())
+        assert (await video())["keyword"] == "布隆"
+        release.set()
+        assert (await first)["status"] == "expired"
 
     asyncio.run(check())
 

@@ -9,6 +9,7 @@ game_chat_executables = []
 auto_detect_common_games = true
 game_chat_notice = true
 watch_interval_seconds = 90
+plain_capture_only = false
 game_executable = ""
 
 [companion.narration]

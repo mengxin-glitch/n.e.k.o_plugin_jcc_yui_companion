@@ -1,5 +1,11 @@
 # Yui 金铲铲陪伴
 
+**0.10.35 截图边框与语音查视频**。普通截图能看清棋盘时，Yui 会继续使用它。开启「边看边聊」后，普通截图遇到黑图才会启动 Windows 系统捕获。连续读盘会复用同一游戏窗口的捕获会话，每次取新画面，减少反复开关边框。系统边框可能常亮。切出游戏、暂停观察或长时间没有取图时会释放会话。单独「看一眼」用完即关。
+
+仍然闪时，在「陪伴」页的「运行状态」下方看「系统捕获启动」和「复用」次数。可以点「仅普通截图」对照。若棋盘变黑或读不到，点「恢复自动截图方式」。这个选择会保存。猫娘计划自身的屏幕分享需要单独关闭。若系统捕获启动次数一直为零，仍出现整个屏幕亮灭，请记录触发时的动作和游戏显示模式，便于另查。
+
+说「帮我找这套阵容的教学视频」时，Yui 会优先用面板选定的有效目标阵容。没有目标阵容时，再从本局已知目标和上场弈子里取最多三个不同的名字。换局待确认时可以直接说想查的阵容。
+
 **0.10.31 本地棋盘识别补强**。暗色棋盘增加只用于定位的血条线索，不能据此判断弈子名字、装备或敌我归属。视觉模型回复较慢时，只在同一张画面、同一回合和短时限内核对先前的外观特征，不覆盖新棋盘信息。确认一颗弈子后会跳到下一个待标记位置，快捷名单也会带入目标阵容里的弈子。离线对照和限制见 [3D 弈子识别说明](docs/figure-recognition.md)。
 
 **0.10.30 阵容库和强化选择**。小窗点「阵容」可翻看全部赛季攻略，按主 C、任意弈子、羁绊或装备查找，空格分隔多个条件。点「按本局持牌和装备推荐」按已确认的持牌和装备排序。点「站位与运营」看详细攻略，设为目标后回小窗看缺牌。首页仍只预览三套。
@@ -75,6 +81,8 @@ In the companion panel, set **Chat mode** to **Auto** to follow the Golden Spatu
 **语音共享棋盘**。接受「边看边聊」后，在猫娘计划开启语音控制和「屏幕分享」，选金铲铲棋盘窗口并勾选「记住窗口」。切回棋盘后可以直接问「这三个海克斯选哪个」。专属面板顶部会显示最近一次使用了语音共享还是窗口截图，以及距今秒数。宿主单独管理共享范围，部分情况下窗口丢失可能切为全屏。结束时在猫娘计划里关闭屏幕分享。
 
 **Voice sharing.** Choose **Watch and chat**, start a voice call in N.E.K.O., then share the Golden Spatula window and enable **Remember window**. The panel reports the source and age of the last board check. N.E.K.O. manages screen sharing separately and may switch to the whole screen if a window disappears. Stop sharing in N.E.K.O. when finished.
+
+**Capture border.** If ordinary screenshots are blank, Watch and chat can keep one Windows capture session open for the foreground game window. A steady border may remain visible. In the companion panel, try **Use basic screenshots only** to compare. Choose **Restore automatic capture method** if the board becomes unreadable. This preference persists across restarts.
 
 审核说明包含所需权限、数据去向和复测步骤。[审核说明](REVIEW.md)
 
@@ -207,7 +215,7 @@ The companion page’s **Runtime status** shows game detection, the latest board
 
 面板顶部按钮在「本局」「阵容」「装备」「对位」「视频」「资料库」之间切换。「阵容」里的「问阵容」先选怎么找：按本局手牌推荐、输入想玩的主C/羁绊/阵容名，或浏览官网攻略。官网攻略带坐标时，阵容卡会画出 4×7 站位格子，金色边框是主C，可以翻转前后排。点「定为目标阵容」后，「本局」会按已确认的弈子显示已有几只、还缺哪些。开新一局时目标会清空，继续本局时保留。「问 Yui 这套怎么玩」会把攻略内容和缺牌情况发到角色聊天，也可以附一句自己的问题。
 
-「视频」按阵容、弈子或问题搜索 B 站视频，搜索词会自动加上「金铲铲」。面板通过 B 站未公开的网页搜索接口查询，使用临时访客标识和搜索词。接口失效时，面板会给出 B 站搜索页链接。
+「视频」区和聊天工具都能按阵容、弈子或问题搜索 B 站视频。查询会自动加上「金铲铲」，通过 B 站网页搜索接口发送临时访客标识和搜索词。说「搜这套」时，搜索词可能包含目标阵容名或本局弈子名。接口失效时可以使用返回的 B 站搜索页链接。
 
 在「对位」区填写侦察到的对手弈子并运行分析，可查看对手威胁、活跃羁绊、同行弈子，以及当前背包可做的针对装备。结果结合本局已确认的阵容、装备和官网资料。没有录入对手时，Yui 会提示补充；图鉴匹配不上的名字也会单独提示。「本局」里的「阵容当前需求」和「选秀建议」可分别按按钮运行。顶部连胜或连败只显示当前对局已确认的识别结果。
 

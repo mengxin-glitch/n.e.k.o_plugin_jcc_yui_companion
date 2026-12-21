@@ -7,12 +7,13 @@ import io
 import ntpath
 import re
 import sys
+import time
 from ctypes import wintypes
 from dataclasses import dataclass
 from functools import cache
 
 from .look_feedback import LOOK_TEXT, LookStatus
-from .window_capture import grab_window
+from .window_capture import WindowCapture, grab_window
 
 RENDERER_TITLE = "jkchess_hd"
 RENDERER_EXECUTABLE = RENDERER_TITLE + ".exe"
@@ -246,7 +247,7 @@ def _encode_window(api: Windows, window: Window, screenshot, fingerprint_only: b
         return Frame(jpeg=output.getvalue(), fingerprint=fingerprint, window=window)
 
 
-def capture_game(configured_path: str = "", *, fingerprint_only: bool = False) -> Frame | None:
+def capture_game(configured_path: str = "", scope: WindowCapture | None = None, *, fingerprint_only: bool = False) -> Frame | None:
     if sys.platform != "win32":
         raise CaptureUnavailable(LookStatus.WINDOWS_REQUIRED)
 
@@ -260,25 +261,53 @@ def capture_game(configured_path: str = "", *, fingerprint_only: bool = False) -
 
     from PIL import ImageGrab
 
-    if api.foreground() != window:
+    def current():
+        return (not scope or scope.allowed(window)) and api.foreground() == window
+
+    if not current():
         return None
     if api.mouse_button_down():
         raise MouseBusy(LookStatus.MOUSE_BUSY)
+    started = time.monotonic()
     try:
-        try:
-            with ImageGrab.grab(window=window.handle) as screenshot:
-                return _encode_window(api, window, screenshot, fingerprint_only)
-        except CaptureUnavailable as error:
-            if error.status != LookStatus.DARK_FRAME:
-                raise
-        if api.foreground() != window or not is_board_target(api, window, configured_path):
+        # On GPU boards that consistently return a black client, avoid a second grab every tick.
+        if not scope or not scope.active(window):
+            try:
+                with ImageGrab.grab(window=window.handle) as screenshot:
+                    frame = _encode_window(api, window, screenshot, fingerprint_only)
+                if scope and frame:
+                    scope.note("ordinary", started)
+                return frame if current() else None
+            except CaptureUnavailable as error:
+                if error.status != LookStatus.DARK_FRAME:
+                    raise
+                if scope:
+                    scope.note("dark", started)
+                    if scope.plain_only:
+                        raise
+        if not current() or not is_board_target(api, window, configured_path):
             return None
         if api.mouse_button_down():
             raise MouseBusy(LookStatus.MOUSE_BUSY)
-        fallback = grab_window(api, window)
+        fallback = scope.grab(api, window) if scope else grab_window(api, window)
         if fallback is None:
+            if not current():
+                return None
+            if api.mouse_button_down():
+                raise MouseBusy(LookStatus.MOUSE_BUSY)
+            if scope:
+                scope.note("failed", started)
             raise CaptureUnavailable(LookStatus.DARK_FRAME)
-        with fallback:
-            return _encode_window(api, window, fallback, fingerprint_only)
+        try:
+            with fallback:
+                frame = _encode_window(api, window, fallback, fingerprint_only)
+        except CaptureUnavailable as error:
+            # A live GPU pool can itself return black frames. Give ordinary capture a chance to recover.
+            if scope and error.status == LookStatus.DARK_FRAME:
+                scope.note("failed", started)
+            raise
+        if scope and frame:
+            scope.note("graphics", started)
+        return frame if current() and is_board_target(api, window, configured_path) else None
     except (OSError, TypeError, ValueError) as error:
         raise CaptureUnavailable(LookStatus.CAPTURE_ERROR) from error

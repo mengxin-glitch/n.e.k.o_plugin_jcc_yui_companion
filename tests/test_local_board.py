@@ -129,7 +129,7 @@ def test_lobby_skips_automatic_upload_then_reads_next_board(board, monkeypatch):
     reader.ocr.read = Mock(side_effect=[{"lobby": True}, {"round": "1-2", "gold": 3}])
     monkeypatch.setattr(observation, "check_launch_invitation", AsyncMock())
     monkeypatch.setattr(observation, "read_shared_board", AsyncMock(return_value=None))
-    monkeypatch.setattr(observation, "capture_game", lambda _: FRAME)
+    monkeypatch.setattr(observation, "capture_game", lambda path, scope: FRAME)
     monkeypatch.setattr(observation, "is_current_board_window", lambda *_: True)
     observer = observation.BoardObservation(host, session)
 
@@ -162,7 +162,7 @@ def test_model_lobby_keeps_panel_and_next_local_scan_in_sync(board, monkeypatch)
     session.screen_observation = ScreenObservation("room", now, fingerprint=FRAME.fingerprint)
     session.next_watch = now + session.watch_interval
     reader.reading = BoardReading({"gold": 22}, now - 1, FRAME.fingerprint, reader._context(), "")
-    monkeypatch.setattr(local_board, "capture_game", lambda _: FRAME)
+    monkeypatch.setattr(local_board, "capture_game", lambda path, scope: FRAME)
     reader.ocr.read = Mock(return_value={"round": "1-2", "gold": 3})
 
     async def check():
@@ -221,7 +221,7 @@ def test_automatic_scan_keeps_the_same_frame_when_ocr_takes_two_seconds(board, m
     host.push_message.return_value = {"submitted": True}
     monkeypatch.setattr(observation, "check_launch_invitation", AsyncMock())
     monkeypatch.setattr(observation, "read_shared_board", AsyncMock(return_value=None))
-    monkeypatch.setattr(observation, "capture_game", lambda _: FRAME)
+    monkeypatch.setattr(observation, "capture_game", lambda path, scope: FRAME)
     monkeypatch.setattr(observation, "is_current_board_window", lambda *_: True)
     reader.ocr.read = Mock(return_value={"round": "3-2", "item_bar": ["反曲之弓"], "worn_groups": [
         {"x": 36, "y": 47, "equipment": ["羊刀"]},
@@ -255,7 +255,7 @@ def test_automatic_lobby_check_yields_to_new_actions_and_slow_ocr(board, monkeyp
     host.push_message.return_value = {"submitted": True}
     monkeypatch.setattr(observation, "check_launch_invitation", AsyncMock())
     monkeypatch.setattr(observation, "read_shared_board", AsyncMock(return_value=None))
-    monkeypatch.setattr(observation, "capture_game", lambda _: FRAME)
+    monkeypatch.setattr(observation, "capture_game", lambda path, scope: FRAME)
     monkeypatch.setattr(observation, "is_current_board_window", lambda *_: True)
     observer = observation.BoardObservation(host, session)
     started, release = asyncio.Event(), asyncio.Event()

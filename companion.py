@@ -62,6 +62,7 @@ from .shop_advice import shopping_context
 from .tactical_cues import tactical_cue
 from .tactical_dialogue import FOLLOW_UP_SECONDS, Decision, RememberedDecision
 from .voice_status import VoiceStatus
+from .window_capture import WindowCapture
 
 if TYPE_CHECKING:
     from plugin.sdk.plugin import NekoPluginBase
@@ -78,6 +79,7 @@ EVENT_MERGE_SECONDS = 8
 INVITE_SETTING = "companion.invite_on_launch"
 PERSONA_SETTING = "companion.persona"
 EXPLAIN_SETTING = "companion.auto_explain"
+PLAIN_CAPTURE_SETTING = "companion.plain_capture_only"
 
 
 @dataclass
@@ -124,6 +126,9 @@ class CompanionSession:
         self.launch_scan_lock = asyncio.Lock()
         # Shared by chat tools, the observation timer, and the Windows mouse monitor.
         self.lock = Lock()
+        self.plain_capture_only = False
+        self._window_capture: WindowCapture | None = None
+        self.capture_closed = False
         self.mode = "idle"
         self.pending_look: LookRequest | None = None
         self.look_result: LookStatus | None = None
@@ -288,6 +293,7 @@ class CompanionSession:
         settings = config.get("companion")
         if isinstance(settings, dict):
             self.auto_explain = settings.get("auto_explain") is True
+            self.plain_capture_only = settings.get("plain_capture_only") is True
             self.game_chat.configure(settings)
             self.event_narration.configure(NarrationSettings.from_config(settings.get("narration")))
             self.invite_on_launch = settings.get("invite_on_launch") is not False
@@ -320,7 +326,51 @@ class CompanionSession:
             guide += PERSONA_REPLY_GUIDE.format(label=persona.label, guidance=persona.guidance)
         return guide
 
+    def retire_capture(self) -> WindowCapture | None:
+        """Invalidate queued reads immediately. Joining a worker requires releasing the session lock."""
+        scope, self._window_capture = self._window_capture, None
+        if scope:
+            scope.stop()
+        return scope
+
+    def capture_scope(self) -> WindowCapture:
+        """Take a capture authorization snapshot while holding the companion lock."""
+        watching = self.mode == "watching" and not self.match_outcome
+        if self._window_capture and self._window_capture.watching == watching:
+            return self._window_capture
+        self.retire_capture()
+        request = self.pending_look
+        generation, role, path = self.match_generation, self.role, self.game_executable
+
+        def authorized(window):
+            with self.lock:
+                if (self.capture_closed or not self.vision_acknowledged or self.path_error or self.waiting_for_board
+                        or self.match_needs_confirmation or self.match_board_pid not in (None, window.process_id)
+                        or (generation, role, path) != (self.match_generation, self.role, self.game_executable)):
+                    return False
+                now = time.monotonic()
+                if watching:
+                    return self.mode == "watching" and now < self.watch_until and not self.match_outcome
+                return request is not None and self.pending_look is request and now < request.expires_at
+
+        self._window_capture = WindowCapture(authorized, watching=watching, plain_only=self.plain_capture_only)
+        return self._window_capture
+
+    async def set_plain_capture(self, enabled: bool):
+        async with self._settings_lock:
+            try:
+                await self.host.config.set(PLAIN_CAPTURE_SETTING, enabled, timeout=3.0)
+            except SdkError:
+                return Err(SdkError("截图设置保存失败，请重试。"))
+            with self.lock:
+                self.plain_capture_only = enabled
+                previous = self.retire_capture()
+            if previous:
+                await asyncio.to_thread(previous.join)
+        return Ok({"plain_capture_only": enabled})
+
     def set_mode(self, mode: str):
+        self.retire_capture()
         if mode == "idle":
             self.input_enabled = False
             self.input_always_pass = False
@@ -346,6 +396,8 @@ class CompanionSession:
         self.next_watch = 0.0
 
     def clear_observation(self):
+        if self.mode != "watching" or self.match_needs_confirmation or self.match_outcome:
+            self.retire_capture()
         self.retire_tips()
         if self.local_board:
             self.local_board.clear()
@@ -360,6 +412,7 @@ class CompanionSession:
         self.screen_observation = None
 
     def reset_match(self, *, keep_plan: bool = False):
+        self.retire_capture()
         self.pending_tip = None
         if self.local_board:
             self.local_board.clear()
@@ -426,6 +479,7 @@ class CompanionSession:
         for event in events:
             if event.get("type") in MATCH_OUTCOMES:
                 self.match_outcome = "zero_health" if event["type"] == "match_loss" else event["type"]
+                self.retire_capture()
                 if self.local_board:
                     self.local_board.clear()
                 self.event_narration.settle_match()
@@ -467,6 +521,7 @@ class CompanionSession:
             self.waiting_for_board = False
         elif self.match_board_pid is not None and not self.waiting_for_board:
             self.waiting_for_board = True
+            self.retire_capture()
             if self.local_board:
                 self.local_board.clear()
             self.vision_since = wall_time()
@@ -499,6 +554,8 @@ class CompanionSession:
             self.set_mode("watching")
             self.watch_until = until
         message = f"边看边聊已开启。空闲时约每 6 秒在本机读盘，普通看图间隔 {self.watch_interval} 秒。共享棋盘明显变化时可提前分析。"
+        if not self.plain_capture_only:
+            message += "遇到黑图时会复用前台游戏窗口的系统捕获，可能持续显示边框。"
         if not self.vision_acknowledged:
             self.vision_acknowledged = True
             message += VISION_NOTICE
@@ -523,7 +580,8 @@ class CompanionSession:
                     and now < pending.expires_at):
                 self.vision_confirmation = VisionConfirmation(action, details, now + LOOK_CONFIRM_SECONDS, self.launch.number)
                 scope = (
-                    f"空闲时约每 6 秒在本机识别前台棋盘，最长 {WATCH_DURATION_SECONDS // 60} 分钟，随时可暂停。要开启吗？"
+                    f"空闲时约每 6 秒在本机识别前台棋盘，最长 {WATCH_DURATION_SECONDS // 60} 分钟，随时可暂停。"
+                    "遇到黑图时可能保持窗口捕获，Windows 会显示边框。要开启吗？"
                     if action == "watch" else "这次只看一张，确认吗？"
                 )
                 return {
@@ -570,6 +628,7 @@ class CompanionSession:
 
     def expire_watch(self, now: float):
         if self.mode == "watching" and now >= self.watch_until:
+            self.retire_capture()
             self.retire_tips()
             self.mode = "quiet"
             self.event_narration.clear()
@@ -682,6 +741,7 @@ class CompanionSession:
     def pause_for_game_exit(self) -> str:
         """Stop screenshots after 金铲铲之战 closes; keep the match record for a relaunch."""
         with self.lock:
+            self.retire_capture()
             self.position_until = 0.0
             self.position_active = False
             self.input_game_pid = None
@@ -786,6 +846,7 @@ class CompanionSession:
                 match_round = self.match.view(now)[0].get("round") if outcome not in MATCH_OUTCOMES else None
                 if outcome in MATCH_OUTCOMES:
                     self.match_outcome = outcome
+                    self.retire_capture()
                     self.event_narration.settle_match()
                     self.recent_events = tuple(
                         event for event in self.recent_events if event["type"] == outcome
@@ -871,6 +932,10 @@ class CompanionSession:
                     },
                 }
                 invitation = self.invitation
+                if from_panel:
+                    result["plain_capture_only"] = self.plain_capture_only
+                    if self._window_capture:
+                        result["capture_stats"] = self._window_capture.diagnostics()
                 if from_panel and not self.match_needs_confirmation:
                     result["vision_tokens"] = self._panel_tokens.copy()
                 if self.local_board and (reading := self.local_board.view(

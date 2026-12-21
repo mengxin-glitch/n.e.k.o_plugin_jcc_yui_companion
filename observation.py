@@ -22,7 +22,7 @@ from .prompts import (
     SHARED_OBSERVATION_GUIDE,
     WEARER_POSITION_GUIDE,
 )
-from .shared_screen import CHECK_INTERVAL, MIN_COMMENT_INTERVAL, major_change, read_shared_board
+from .shared_screen import CHECK_INTERVAL, MIN_COMMENT_INTERVAL, WindowCheck, major_change, read_shared_board
 
 if TYPE_CHECKING:
     from plugin.sdk.plugin import NekoPluginBase
@@ -233,26 +233,38 @@ class BoardObservation:
 
         try:
             shared = None
+            check = WindowCheck()
+            with session.lock:
+                if not self._still_wanted(key, request) or role != session.role:
+                    return
+                scope = session.capture_scope()
             if session.vision_acknowledged and not (request and request.shared_retry):
                 shared = await read_shared_board(
                     self.host, role, session.game_executable, session.match_board_pid, since=session.vision_since,
-                    authorized=authorized,
+                    authorized=authorized, scope=scope, check=check,
                 )
             if early and shared is None:
                 with session.lock:
                     if session.local_board and self._still_wanted(key, request):
-                        session.local_board.schedule()
+                        if not check.attempted:
+                            session.local_board.schedule()
+                        elif check.frame:
+                            session.local_board.schedule(check.frame, captured_at=check.observed_at)
+                        else:
+                            session.local_board.capture_missed("window")
                 return
             with session.lock:
                 if not self._still_wanted(key, request):
                     return
-            frame = shared or await asyncio.to_thread(capture_game, session.game_executable)
+            frame = shared or check.frame
+            if not check.attempted and frame is None:
+                frame = await asyncio.to_thread(capture_game, session.game_executable, scope)
             if frame is None:
                 with session.lock:
                     if session.local_board and self._still_wanted(key, request):
                         session.local_board.capture_missed("window")
                 return
-            captured_at = shared.observed_at if shared else time.monotonic()
+            captured_at = shared.observed_at if shared else check.observed_at or time.monotonic()
             scan = None
             with session.lock:
                 if not self._still_wanted(key, request):

@@ -753,11 +753,13 @@ class LocalBoardReader:
                 if not self._active(context, now) or session.pending_look:
                     return
                 previous_reading = self.reading
+                if frame is None:
+                    scope = session.capture_scope()
             observed_at = now if captured_at is None else captured_at
             if not 0 <= now - observed_at <= READING_TTL:
                 return
             if frame is None:
-                frame = await asyncio.to_thread(capture_game, path)
+                frame = await asyncio.to_thread(capture_game, path, scope)
             if not frame or pid not in (None, frame.window.process_id) or foreground_board(path, pid) != frame.window:
                 with session.lock:
                     if context == self._context():

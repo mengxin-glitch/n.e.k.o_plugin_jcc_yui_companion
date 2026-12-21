@@ -78,6 +78,12 @@
           "description": "自动进入或退出游戏聊天时，在桌宠旁显示一行提示。保存后重启插件。",
           "default": true
         },
+        "plain_capture_only": {
+          "type": "boolean",
+          "title": "仅普通截图",
+          "description": "开启后，插件遇到黑图也不会启动 Windows 图形捕获，部分游戏窗口可能无法识别。可在陪伴页随时切换。宿主屏幕分享独立控制。",
+          "default": false
+        },
         "watch_interval_seconds": {
           "type": "integer",
           "title": "主动聊棋间隔（秒）",
